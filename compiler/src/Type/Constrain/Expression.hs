@@ -704,7 +704,7 @@ renameLocal from to (Can.Expr nid region expr) =
           Can.Access inner f -> Can.Access (go inner) f
           other -> other
 
--- | A predicate with D822's signatures on its operators: @+ - *@ from two
+-- | A predicate with D822's signatures on its operators: @+ - * //@ from two
 -- 'Int's to an 'Int', the six comparisons from two 'Int's to a 'Bool', @&&@
 -- and @||@ on 'Bool's, and @==@ and @/=@ between two conditions on 'Bool's
 -- (geng-lang @m4-refine-t1.md@ Dnene17). Only what the checker sees changes;
@@ -735,7 +735,7 @@ intSignature op =
       sig left right answer = Just (Can.Forall Map.empty (Can.TLambda left (Can.TLambda right answer)))
    in case Name.toChars op of
         o
-          | o `elem` ["+", "-", "*"] -> sig canInt canInt canInt
+          | o `elem` ["+", "-", "*", "//"] -> sig canInt canInt canInt
           | o `elem` ["<", "<=", ">", ">=", "==", "/="] -> sig canInt canInt canBool
           | o `elem` ["&&", "||"] -> sig canBool canBool canBool
         _ -> Nothing

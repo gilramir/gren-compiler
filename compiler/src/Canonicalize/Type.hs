@@ -574,14 +574,16 @@ checkFieldNames (A.At _ tipe) =
     _ ->
       Result.ok ()
 
--- | The lowercase names a predicate reads, each where it is read.
+-- | The lowercase names a predicate reads, each where it is read. A call's
+-- function is not read as a value (@not@, a measure, @modBy@), so it is not
+-- among them.
 bareNames :: Src.Expr -> [A.Located Name.Name]
 bareNames (A.At region expr) =
   case expr of
     Src.Var Src.LowVar name -> [A.At region name]
     Src.Negate inner -> bareNames inner
     Src.Binops segments final -> concatMap (\(e, _, _) -> bareNames e) segments ++ bareNames final
-    Src.Call func args -> bareNames func ++ concatMap (bareNames . snd) args
+    Src.Call _ args -> concatMap (bareNames . snd) args
     Src.Access inner _ -> bareNames inner
     Src.Parens _ inner _ -> bareNames inner
     _ -> []
@@ -991,6 +993,20 @@ canonicalizePredicate env scope (A.At region expression) =
                     annotation = Can.Forall Map.empty (Can.TLambda argType (Can.TType ModuleName.basics answer []))
                  in Result.ok (Can.at region (Can.Call (Can.at funcRegion (Can.VarForeign (Env._home env) name annotation)) [carg]))
               else Result.throw (Error.RefinementNotMeasure funcRegion (Name.fromChars "") name)
+    Src.Call (A.At funcRegion (Src.Var Src.LowVar name)) [(_, divisor), (_, dividend)] ->
+      -- A remainder of two sums (geng-lang @m4-refine-wrap.md@ §WR5,
+      -- Dgmk6), read by the checker as it reads one in code: a method of
+      -- `Integral`, whose instance the type at this use chooses, as in a
+      -- body.
+      case Map.lookup name (Env._methods env) of
+        Just (Env.Specific home (Env.Method className param annotation))
+          | home == ModuleName.basics && Name.toChars name `elem` remainders ->
+              do
+                cd <- canonicalizePredicate env scope divisor
+                cn <- canonicalizePredicate env scope dividend
+                Result.ok (Can.at region (Can.Call (Can.at funcRegion (Can.VarMethod (Can.Class home className) param name annotation)) [cd, cn]))
+        _ ->
+          Result.throw (Error.RefinementNotCore funcRegion name)
     Src.Call (A.At funcRegion (Src.Var Src.LowVar name)) [(_, arg)] ->
       do
         case Map.lookup name (Env._vars env) of
@@ -1172,7 +1188,13 @@ predicateOperator env region op =
 -- and the lowering writes it as a body's operator is written (§RF18).
 operators :: [String]
 operators =
-  ["+", "-", "*", "<", "<=", ">", ">=", "==", "/=", "&&", "||"]
+  ["+", "-", "*", "//", "<", "<=", ">", ">=", "==", "/=", "&&", "||"]
+
+-- | The remainders a predicate may call, each of two sums, divisor first
+-- (geng-lang @m4-refine-wrap.md@ §WR5, Dgmk6).
+remainders :: [String]
+remainders =
+  ["modBy", "divFloor", "remainderBy"]
 
 -- | What §RF13.4's layers said that a chain does not: a @*@ multiplies at
 -- most two values, @size * stride@ but not @a * b * c@, which the checker

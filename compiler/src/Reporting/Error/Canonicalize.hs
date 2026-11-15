@@ -603,7 +603,7 @@ toReport source err =
           ( D.reflow $
               "This refinement uses `" ++ Name.toChars name ++ "`, and it does not name core's:",
             D.reflow $
-              "In a refinement, `not`, `True`, `False` and the operators mean what core's Basics defines, since the checker reads them as that. Make sure nothing in this module hides them."
+              "In a refinement, `not`, `modBy`, `divFloor`, `remainderBy`, `True`, `False` and the operators mean what core's Basics defines, since the checker reads them as that. Make sure nothing in this module hides them."
           )
     MeasureBroken region name rule ->
       Report.Report "NOT A MEASURE" region [] $

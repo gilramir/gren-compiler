@@ -205,7 +205,9 @@ upTo here@(A.Position r c) end chars =
 -- (a measure, @Bytes.length b@), @True@, @False@, @not@, unary @-@, the
 -- operators @+ - * < <= > >= == /= && ||@ and parentheses; and since
 -- Dnene13 a name's fields, @m.index@, alone or as a measure's argument,
--- @Array.length m.items@ (geng-lang @m4-refine-t1.md@ TO5).
+-- @Array.length m.items@ (geng-lang @m4-refine-t1.md@ TO5); and since
+-- Dgmk6, @//@ and the remainders @modBy@, @divFloor@ and @remainderBy@ of
+-- two operands (geng-lang @m4-refine-wrap.md@ §WR5).
 --
 -- The operators are read as a chain, @Src.Binops@, as the expression parser
 -- reads them, and canonicalization gives them their precedence, so a predicate
@@ -252,7 +254,13 @@ chainOperator start ops current currentEnd commentsBefore =
 
 predicateOperators :: [Name.Name]
 predicateOperators =
-  map Name.fromChars ["+", "-", "*", "<", "<=", ">", ">=", "==", "/=", "&&", "||"]
+  map Name.fromChars ["+", "-", "*", "//", "<", "<=", ">", ">=", "==", "/=", "&&", "||"]
+
+-- | The remainders a predicate may call with two operands (geng-lang
+-- @m4-refine-wrap.md@ §WR5).
+remainders :: [Name.Name]
+remainders =
+  map Name.fromChars ["modBy", "divFloor", "remainderBy"]
 
 operand :: Parser E.TParenthesis (Src.Expr, A.Position)
 operand =
@@ -292,6 +300,16 @@ operand =
                     comments <- Space.chompAndCheckIndent E.TParenthesisSpace E.TParenthesisPredicate
                     (arg, argEnd) <- operand
                     return (A.at start argEnd (Src.Call func [(comments, arg)]), argEnd)
+              | name `elem` remainders ->
+                  -- @modBy d n@, @divFloor d n@ and @remainderBy d n@, each
+                  -- operand a literal, a name or a parenthesized chain
+                  -- (geng-lang @m4-refine-wrap.md@ §WR5).
+                  do
+                    commentsD <- Space.chompAndCheckIndent E.TParenthesisSpace E.TParenthesisPredicate
+                    (divisor, _) <- operand
+                    commentsN <- Space.chompAndCheckIndent E.TParenthesisSpace E.TParenthesisPredicate
+                    (dividend, dividendEnd) <- operand
+                    return (A.at start dividendEnd (Src.Call func [(commentsD, divisor), (commentsN, dividend)]), dividendEnd)
               | otherwise ->
                   -- A name followed by a name is a call: a measure of the
                   -- program's own, written bare in its module or exposed by
