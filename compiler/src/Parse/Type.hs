@@ -306,9 +306,9 @@ operand =
                   -- (geng-lang @m4-refine-wrap.md@ §WR5).
                   do
                     commentsD <- Space.chompAndCheckIndent E.TParenthesisSpace E.TParenthesisPredicate
-                    (divisor, _) <- operand
+                    (divisor, _) <- remainderOperand
                     commentsN <- Space.chompAndCheckIndent E.TParenthesisSpace E.TParenthesisPredicate
-                    (dividend, dividendEnd) <- operand
+                    (dividend, dividendEnd) <- remainderOperand
                     return (A.at start dividendEnd (Src.Call func [(commentsD, divisor), (commentsN, dividend)]), dividendEnd)
               | otherwise ->
                   -- A name followed by a name is a call: a measure of the
@@ -344,6 +344,29 @@ operand =
 
 -- | A name's fields, each @.field@ glued to what it reads, as the expression
 -- parser's @accessible@ reads them (Dnene13).
+-- | A remainder's divisor or dividend: a name and its fields, a negation of
+-- one, or any other operand. A name is never read as a call here, so that in
+-- @modBy d n@ the @d@ is not taken as applied to @n@ (found by the
+-- formatter's random modules); a measure of a name, @Array.length a@, is
+-- still read as one, since its head says it is a call (geng-lang
+-- @m4-refine-wrap.md@ §WR9).
+remainderOperand :: Parser E.TParenthesis (Src.Expr, A.Position)
+remainderOperand =
+  do
+    start <- getPosition
+    oneOf
+      E.TParenthesisPredicate
+      [ do
+          name <- Var.lower E.TParenthesisPredicate
+          end <- getPosition
+          predicateFields start (A.at start end (Src.Var Src.LowVar name)) end,
+        do
+          word1 0x2D {---} E.TParenthesisPredicate
+          (inner, end) <- remainderOperand
+          return (A.at start end (Src.Negate inner), end),
+        operand
+      ]
+
 predicateFields :: A.Position -> Src.Expr -> A.Position -> Parser E.TParenthesis (Src.Expr, A.Position)
 predicateFields start expr end =
   oneOfWithFallback
