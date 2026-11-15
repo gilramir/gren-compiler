@@ -70,6 +70,11 @@ data Error
   | -- | A @\@measure@ that breaks one of its rules (geng-lang
     -- @m4-refine-t1.md@ TO14): where, the measure's name, and the rule.
     MeasureBroken A.Region Name.Name MeasureRule
+  | -- | A @\@candidate@ whose annotation refines nothing, one the module
+    -- exposes, and a use of one (geng-lang @m4-refine-wrap.md@ §WR11).
+    CandidateAsksNothing A.Region Name.Name
+  | CandidateExposed A.Region Name.Name
+  | CandidateUsed A.Region Name.Name
   | ConstraintNotAClass A.Region Name.Name
   | ConstraintVarUnbound A.Region Name.Name Name.Name
   | DeriveComponentIsFunction A.Region Name.Name Int [Name.Name]
@@ -604,6 +609,39 @@ toReport source err =
               "This refinement uses `" ++ Name.toChars name ++ "`, and it does not name core's:",
             D.reflow $
               "In a refinement, `not`, `modBy`, `divFloor`, `remainderBy`, `True`, `False` and the operators mean what core's Basics defines, since the checker reads them as that. Make sure nothing in this module hides them."
+          )
+    CandidateAsksNothing region name ->
+      Report.Report "CANDIDATE ASKS NOTHING" region [] $
+        Code.toSnippet
+          source
+          region
+          Nothing
+          ( D.reflow $
+              "`" ++ Name.toChars name ++ "` is declared `@candidate`, and its annotation refines nothing:",
+            D.reflow $
+              "A candidate asks the checker whether the refinements in its annotation hold, without requiring them. Refine something in it, as in `(ok : Bool where r.size <= 4)`, or take the attribute away."
+          )
+    CandidateExposed region name ->
+      Report.Report "EXPOSED CANDIDATE" region [] $
+        Code.toSnippet
+          source
+          region
+          Nothing
+          ( D.reflow $
+              "`" ++ Name.toChars name ++ "` is declared `@candidate`, and this module exposes it:",
+            D.reflow $
+              "A candidate's refinements are asked, not proved, so nothing outside this module may call it and rely on them. Take it out of the module's `exposing` list; with `exposing (..)`, list what the module exposes instead."
+          )
+    CandidateUsed region name ->
+      Report.Report "CANDIDATE USED" region [] $
+        Code.toSnippet
+          source
+          region
+          Nothing
+          ( D.reflow $
+              "This uses `" ++ Name.toChars name ++ "`, which is declared `@candidate`:",
+            D.reflow $
+              "A candidate's refinements are asked, not proved, so nothing may call it, pass it on or otherwise use it: a refinement it could not show would become a fact its user relied on. Use a function without the attribute here."
           )
     MeasureBroken region name rule ->
       Report.Report "NOT A MEASURE" region [] $

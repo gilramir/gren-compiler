@@ -274,12 +274,15 @@ data Module = Module
     _affines :: [A.Located Name],
     -- | The values declared under @\@measure@ (geng-lang @m4-refine-t1.md@
     -- TO14): functions a refinement's predicate may call.
-    _measures :: [A.Located Name]
+    _measures :: [A.Located Name],
+    -- | The values declared under @\@candidate@ (geng-lang
+    -- @m4-refine-wrap.md@ §WR11): refinements asked, not required.
+    _candidates :: [A.Located Name]
   }
   deriving (Show)
 
 getName :: Module -> Name
-getName (Module maybeName _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) =
+getName (Module maybeName _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) =
   case maybeName of
     Just (A.At _ name) ->
       name

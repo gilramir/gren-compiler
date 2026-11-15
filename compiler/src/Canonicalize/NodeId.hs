@@ -30,6 +30,7 @@ module Canonicalize.NodeId
     defNodes,
     refinements,
     exprRefinements,
+    defExprs,
   )
 where
 
@@ -116,6 +117,38 @@ childNodes e =
       exprNodes record ++ concatMap (\(Can.FieldUpdate _ v) -> exprNodes v) (Map.elems fields)
     Can.Record fields -> concatMap exprNodes (Map.elems fields)
     _ -> []
+
+-- | Every expression in a definition's body, itself and each it holds, nested
+-- @let@s' included, in numbering order: what a check that a name is never
+-- used reads (geng-lang @m4-refine-wrap.md@ §WR11).
+defExprs :: Can.Def -> [Can.Expr]
+defExprs d =
+  case d of
+    Can.Def _ _ _ body -> exprs body
+    Can.TypedDef _ _ _ body _ _ -> exprs body
+
+exprs :: Can.Expr -> [Can.Expr]
+exprs e@(Can.Expr _ _ value) =
+  e
+    : case value of
+      Can.Array items -> concatMap exprs items
+      Can.Negate inner -> exprs inner
+      Can.Annotated inner _ -> exprs inner
+      Can.Binop _ _ _ left right -> exprs left ++ exprs right
+      Can.Lambda _ body -> exprs body
+      Can.Call func args -> concatMap exprs (func : args)
+      Can.If branches final ->
+        concatMap (\(c, b) -> exprs c ++ exprs b) branches ++ exprs final
+      Can.Let ld body -> defExprs ld ++ exprs body
+      Can.LetRec ds body -> concatMap defExprs ds ++ exprs body
+      Can.LetDestruct _ v body -> exprs v ++ exprs body
+      Can.Case scrutinee branches ->
+        exprs scrutinee ++ concatMap (\(Can.CaseBranch _ b) -> exprs b) branches
+      Can.Access record _ -> exprs record
+      Can.Update record fields ->
+        exprs record ++ concatMap (\(Can.FieldUpdate _ v) -> exprs v) (Map.elems fields)
+      Can.Record fields -> concatMap exprs (Map.elems fields)
+      _ -> []
 
 -- | Every signature's names and refinements in a module, nested @let@s
 -- included, in numbering order.

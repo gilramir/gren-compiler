@@ -92,10 +92,10 @@ checkModule (Module maybeHeader imports infixes decls) =
   let (values, classes, instances, unions, aliases, topLevelComments) = categorizeDecls [] [] [] [] [] [] 0 decls
    in case maybeHeader of
         Just (Header name exports docs comments) ->
-          Src.Module (Just name) exports (toDocs docs decls) imports values classes instances unions aliases infixes topLevelComments comments (capabilities decls) (inlines decls) (affines decls) (measures decls)
+          Src.Module (Just name) exports (toDocs docs decls) imports values classes instances unions aliases infixes topLevelComments comments (capabilities decls) (inlines decls) (affines decls) (measures decls) (candidates decls)
         Nothing ->
           let comments = SC.HeaderComments [] [] [] [] [] []
-           in Src.Module Nothing (A.At A.one Src.Open) (Src.NoDocs A.one) imports values classes instances unions aliases infixes topLevelComments comments (capabilities decls) (inlines decls) (affines decls) (measures decls)
+           in Src.Module Nothing (A.At A.one Src.Open) (Src.NoDocs A.one) imports values classes instances unions aliases infixes topLevelComments comments (capabilities decls) (inlines decls) (affines decls) (measures decls) (candidates decls)
 
 categorizeDecls ::
   [(Src.SourceOrder, A.Located Src.Value)] ->
@@ -123,6 +123,7 @@ categorizeDecls values classes instances unions aliases topLevelComments index d
         Decl.Capability _ value -> categorizeDecls ((index, value) : values) classes instances unions aliases topLevelComments (index + 1) otherDecls
         Decl.Inline _ value -> categorizeDecls ((index, value) : values) classes instances unions aliases topLevelComments (index + 1) otherDecls
         Decl.Measure _ value -> categorizeDecls ((index, value) : values) classes instances unions aliases topLevelComments (index + 1) otherDecls
+        Decl.Candidate _ value -> categorizeDecls ((index, value) : values) classes instances unions aliases topLevelComments (index + 1) otherDecls
         Decl.Class _ class_ -> categorizeDecls values ((index, class_) : classes) instances unions aliases topLevelComments (index + 1) otherDecls
         Decl.Instance _ instance_ -> categorizeDecls values classes ((index, instance_) : instances) unions aliases topLevelComments (index + 1) otherDecls
         Decl.Affine _ union -> categorizeDecls values classes instances ((index, union) : unions) aliases topLevelComments (index + 1) otherDecls
@@ -139,6 +140,12 @@ capabilities decls =
 inlines :: [Decl.Decl] -> [A.Located Name.Name]
 inlines decls =
   [name | Decl.Inline _ (A.At _ (Src.Value name _ _ _ _)) <- decls]
+
+-- | The values declared under @\@candidate@ (geng-lang @m4-refine-wrap.md@
+-- §WR11).
+candidates :: [Decl.Decl] -> [A.Located Name.Name]
+candidates decls =
+  [name | Decl.Candidate _ (A.At _ (Src.Value name _ _ _ _)) <- decls]
 
 -- | The values declared under @\@measure@ (geng-lang @m4-refine-t1.md@ TO14).
 measures :: [Decl.Decl] -> [A.Located Name.Name]
@@ -171,6 +178,7 @@ getDocComments decls comments =
         Decl.Capability c (A.At _ (Src.Value n _ _ _ _)) -> getDocComments otherDecls (addComment c n comments)
         Decl.Inline c (A.At _ (Src.Value n _ _ _ _)) -> getDocComments otherDecls (addComment c n comments)
         Decl.Measure c (A.At _ (Src.Value n _ _ _ _)) -> getDocComments otherDecls (addComment c n comments)
+        Decl.Candidate c (A.At _ (Src.Value n _ _ _ _)) -> getDocComments otherDecls (addComment c n comments)
         Decl.Class c (A.At _ (Src.Class n _ _ _)) -> getDocComments otherDecls (addComment c n comments)
         Decl.Instance _ _ -> getDocComments otherDecls comments
         Decl.Union c (A.At _ (Src.Union n _ _ _ _)) -> getDocComments otherDecls (addComment c n comments)

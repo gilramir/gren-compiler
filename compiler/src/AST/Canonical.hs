@@ -431,7 +431,12 @@ data Module = Module
     -- | Each constructor's doc comment, by name, its text trimmed (geng-lang
     -- @m4-refine-t1.md@ TO24): lowering gives it its Core constructor, for
     -- the refinement checker's reasons. No other stage reads it.
-    _ctorDocs :: Map.Map Name Name
+    _ctorDocs :: Map.Map Name Name,
+    -- | The values declared under @\@candidate@ (geng-lang
+    -- @m4-refine-wrap.md@ §WR11), held to a candidate's rules: lowering lists
+    -- them in Core, and the refinement checker asks their refinements
+    -- without requiring them.
+    _candidates :: Set.Set Name
   }
 
 -- | A fallback marked as meant (geng-lang @m4-refine-t1.md@ TO23): the

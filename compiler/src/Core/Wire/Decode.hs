@@ -1020,6 +1020,15 @@ moduleBodyP =
     if not (strictlyAscending (map (spanStart . _meantSpan) meant))
       then failAt meantAt "meant is not sorted by where each mark starts, or has two that start together"
       else pure ()
+    candidatesAt <- offset
+    candidates <- repQual "candidates" 22
+    case [q | q@(QualName home n) <- candidates, home /= name || not (Set.member n bound)] of
+      [] -> pure ()
+      QualName home n : _ ->
+        failAt candidatesAt ("candidates names " ++ Name.toChars (ModuleName._module home) ++ "." ++ Name.toChars n ++ ", which is not a binding of this module")
+    if List.sort candidates /= candidates || length (List.nub candidates) /= length candidates
+      then failAt candidatesAt "candidates is not sorted by name, or names one binding twice"
+      else pure ()
     pure
       Module
         { _moduleName = name,
@@ -1037,7 +1046,8 @@ moduleBodyP =
           _moduleSignatures = signatures,
           _moduleTyped = typed,
           _moduleMeasures = measures,
-          _moduleMeant = meant
+          _moduleMeant = meant,
+          _moduleCandidates = candidates
         }
 
 -- | A @meant@ mark (geng-lang @m4-refine-t1.md@ TO23): its reason and its

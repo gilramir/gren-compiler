@@ -17,6 +17,7 @@ import Canonicalize.Environment.Local qualified as Local
 import Canonicalize.Expression qualified as Expr
 import Canonicalize.Implicit qualified as Implicit
 import Canonicalize.Instance qualified as Instance
+import Canonicalize.Candidate qualified as Candidate
 import Canonicalize.Measure qualified as Measure
 import Canonicalize.Pattern qualified as Pattern
 import Canonicalize.Type qualified as Type
@@ -50,7 +51,7 @@ type Result i w a =
 -- MODULES
 
 canonicalize :: Pkg.Name -> Map.Map ModuleName.Raw I.Interface -> Src.Module -> Result i [W.Warning] Can.Module
-canonicalize pkg ifaces modul@(Src.Module _ exports docs imports valuesWithSourceOrder classes instances unions _ (_, binops) _ _ capabilities inlines affines measures) =
+canonicalize pkg ifaces modul@(Src.Module _ exports docs imports valuesWithSourceOrder classes instances unions _ (_, binops) _ _ capabilities inlines affines measures candidates) =
   do
     checkClassesAreFirstParty pkg (fmap snd classes)
     checkInlinesAreCore pkg inlines
@@ -98,8 +99,9 @@ canonicalize pkg ifaces modul@(Src.Module _ exports docs imports valuesWithSourc
         written
 
     checkClosedClassesCovered home (fmap snd classes) cclasses cinstances
+    Candidate.check home cexports candidates cvalues (concatMap (Map.elems . Can._in_methods) (Map.elems cinstances))
 
-    return $ Can.Module home cexports docs cvalues cunions caliases cclasses cinstances cbinops (externBodies values) (Set.fromList (map A.toValue capabilities)) (Set.fromList (map A.toValue inlines)) (Set.fromList (map A.toValue affines)) ctorRefinements (Set.fromList (map A.toValue measures)) meant (ctorDocs (fmap snd unions))
+    return $ Can.Module home cexports docs cvalues cunions caliases cclasses cinstances cbinops (externBodies values) (Set.fromList (map A.toValue capabilities)) (Set.fromList (map A.toValue inlines)) (Set.fromList (map A.toValue affines)) ctorRefinements (Set.fromList (map A.toValue measures)) meant (ctorDocs (fmap snd unions)) (Set.fromList (map A.toValue candidates))
 
 -- | Each variant's doc comment, by its constructor's name, trimmed (geng-lang
 -- @m4-refine-t1.md@ TO24).

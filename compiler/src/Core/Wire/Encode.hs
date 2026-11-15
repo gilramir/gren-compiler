@@ -739,6 +739,7 @@ moduleEnc m =
     <> rep 19 binderEnc (_moduleTyped m)
     <> repQual 20 (_moduleMeasures m)
     <> rep 21 meantEnc (_moduleMeant m)
+    <> repQual 22 (_moduleCandidates m)
 
 -- | A @meant@ mark (geng-lang @m4-refine-t1.md@ TO23): its reason, then its
 -- span, absolute, as nothing here is inside an 'Expr'.

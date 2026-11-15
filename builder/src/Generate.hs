@@ -542,6 +542,7 @@ checkerReads cores =
                     Core._moduleExports = filter named (Core._moduleExports m),
                     Core._moduleInline = filter named (Core._moduleInline m),
                     Core._moduleMeasures = filter named (Core._moduleMeasures m),
+                    Core._moduleCandidates = filter named (Core._moduleCandidates m),
                     Core._moduleExterns = filter (named . Core.QualName home . Core._binderName . Core._externBinder) (Core._moduleExterns m),
                     Core._moduleSignatures = [sig | sig <- Core._moduleSignatures m, Core._sigBinder sig `elem` binders],
                     -- the ownership checker's, which the refinement checker does not read

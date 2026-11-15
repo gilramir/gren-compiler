@@ -471,7 +471,12 @@ data Module = Module
     -- fallback's value and classes that fallback as meant. The expression
     -- under it is in '_moduleDefs' as if no @meant@ were written. No pass
     -- reads them.
-    _moduleMeant :: ![Meant]
+    _moduleMeant :: ![Meant],
+    -- | The bindings declared @\@candidate@, sorted by name (geng-lang
+    -- @m4-refine-wrap.md@ §WR11): the refinement checker asks their
+    -- refinements and does not require them. Nothing names one, so no pass
+    -- needs them.
+    _moduleCandidates :: ![QualName]
   }
   deriving (Eq, Show)
 
