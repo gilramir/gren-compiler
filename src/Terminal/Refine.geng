@@ -19,7 +19,9 @@ what the checker reads is staged (D874), and only the definitions that owe a
 goal are walked (D875).
 
 `GENG_REFINE_REPORT` names a file for every goal's line, proved or not, which
-is what `harness/refine.py` pins. `GENG_UNCHECKED_REFINEMENTS` lets a program
+is what `harness/refine.py` pins. `GENG_REFINE_JSON` names one for the same
+goals as JSON, with each goal's source file, facts and counterexample, for
+tools (`Geng.Refine.Report`; geng-lang `m4-refine-wrap.md` §WR10, Dgmk10). `GENG_UNCHECKED_REFINEMENTS` lets a program
 whose goals are not all proved build anyway (D825): a development switch, so
 that the gate can report on cases written to be refused.
 
@@ -67,6 +69,7 @@ import Geng.Core.Wire as Wire
 import Geng.Own.Error as OwnError
 import Geng.Refine.Check as Check
 import Geng.Refine.Error as Error
+import Geng.Refine.Report as RefineReport
 import Geng.Refine.Semver as Semver
 import SemanticVersion exposing (SemanticVersion)
 import Task exposing (Task)
@@ -512,6 +515,7 @@ goalErrors config modules =
                 Check.refused goals
         in
         writeReport config goals
+            |> Task.andThen (\_ -> writeFileAt config "GENG_REFINE_JSON" "the refinement report as JSON" (RefineReport.json (\g -> locate config.sources g |> Maybe.map (\found -> Path.toPosixString found.path)) goals))
             |> Task.andThen (\_ -> writeQueries config checkedRun.queries)
             |> Task.andThen (\_ -> writeFileAt config "GENG_REFINE_PROFILE" "the refinement profile" (Check.renderProfile goals checkedRun.queries))
             |> Task.andThen (\_ -> writeFileAt config "GENG_REFINE_SUMMARY" "the refinement summary" (Check.renderSummary goals))
