@@ -6691,7 +6691,8 @@ toTParenthesisReport source context parenthesizedType startRow startCol =
                       \ `True`, `False`, `not`, a unary `-`, parentheses, the operators\
                       \ + - * // < <= > >= == /= && and ||, and `modBy`, `divFloor` and\
                       \ `remainderBy` applied to two operands, each a literal, a name, a negation\
-                      \ or something in parentheses (like `modBy 8 (head + size)`).",
+                      \ or something in parentheses (like `modBy 8 (head + size)`), and `Bitwise`'s\
+                      \ operations written the same way (like `Bitwise.and 255 x`).",
                     D.indent 4 $ D.dullyellow "(i : Int where 0 <= i && i < Bytes.length b)"
                   ]
               )

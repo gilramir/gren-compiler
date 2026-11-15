@@ -1007,6 +1007,28 @@ canonicalizePredicate env scope (A.At region expression) =
                 Result.ok (Can.at region (Can.Call (Can.at funcRegion (Can.VarMethod (Can.Class home className) param name annotation)) [cd, cn]))
         _ ->
           Result.throw (Error.RefinementNotCore funcRegion name)
+    Src.Call (A.At funcRegion (Src.VarQual Src.LowVar prefix name)) args
+      | Just (Env.Specific home (Env.Method className param annotation)) <- Map.lookup name =<< Map.lookup prefix (Env._q_methods env),
+        home == ModuleName.bitwise,
+        Name.toChars name `elem` bitOperations,
+        length args == (if Name.toChars name == "complement" then 1 else 2) ->
+          -- A method of `Bits` by a constant (geng-lang
+          -- @m4-refine-wrap.md@ §WR12, Dgmk12), its instance chosen by
+          -- the type at this use as a remainder's is. The checker reads one
+          -- only with a constant where it needs one, the mask of an `and`,
+          -- `or` or `xor` or a shift's count, so a call with none is
+          -- refused here rather than left for it to say it cannot read.
+          let constant (_, operand) = null (bareNames operand)
+              needs =
+                case Name.toChars name of
+                  "complement" -> True
+                  n | n `elem` ["and", "or", "xor"] -> any constant args
+                  _ -> all constant (take 1 args)
+           in if needs
+                then do
+                  cargs <- traverse (canonicalizePredicate env scope . snd) args
+                  Result.ok (Can.at region (Can.Call (Can.at funcRegion (Can.VarMethod (Can.Class home className) param name annotation)) cargs))
+                else Result.throw (Error.RefinementBitsByValue funcRegion prefix name)
     Src.Call (A.At funcRegion (Src.Var Src.LowVar name)) [(_, arg)] ->
       do
         case Map.lookup name (Env._vars env) of
@@ -1189,6 +1211,12 @@ predicateOperator env region op =
 operators :: [String]
 operators =
   ["+", "-", "*", "//", "<", "<=", ">", ">=", "==", "/=", "&&", "||"]
+
+-- | @Bitwise@'s methods a predicate may call, by a constant (geng-lang
+-- @m4-refine-wrap.md@ §WR12, Dgmk12).
+bitOperations :: [String]
+bitOperations =
+  ["and", "or", "xor", "complement", "shiftLeftBy", "shiftRightBy", "shiftRightZfBy"]
 
 -- | The remainders a predicate may call, each of two sums, divisor first
 -- (geng-lang @m4-refine-wrap.md@ §WR5, Dgmk6).

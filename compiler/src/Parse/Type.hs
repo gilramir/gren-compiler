@@ -207,7 +207,9 @@ upTo here@(A.Position r c) end chars =
 -- Dnene13 a name's fields, @m.index@, alone or as a measure's argument,
 -- @Array.length m.items@ (geng-lang @m4-refine-t1.md@ TO5); and since
 -- Dgmk6, @//@ and the remainders @modBy@, @divFloor@ and @remainderBy@ of
--- two operands (geng-lang @m4-refine-wrap.md@ §WR5).
+-- two operands (geng-lang @m4-refine-wrap.md@ §WR5); and since Dgmk12,
+-- @Bitwise@'s methods, qualified as code writes them, @Bitwise.and 255 x@,
+-- each operand as a remainder's is (§WR12).
 --
 -- The operators are read as a chain, @Src.Binops@, as the expression parser
 -- reads them, and canonicalization gives them their precedence, so a predicate
@@ -262,6 +264,12 @@ remainders :: [Name.Name]
 remainders =
   map Name.fromChars ["modBy", "divFloor", "remainderBy"]
 
+-- | @Bitwise@'s methods a predicate may call, by a qualified name (geng-lang
+-- @m4-refine-wrap.md@ §WR12): @complement@ of one operand, the rest of two.
+bitOperations :: [Name.Name]
+bitOperations =
+  map Name.fromChars ["and", "or", "xor", "complement", "shiftLeftBy", "shiftRightBy", "shiftRightZfBy"]
+
 operand :: Parser E.TParenthesis (Src.Expr, A.Position)
 operand =
   do
@@ -315,6 +323,20 @@ operand =
             Src.Var Src.CapVar name
               | name == Name.fromChars "True" || name == Name.fromChars "False" ->
                   return (func, end)
+            Src.VarQual Src.LowVar _ name
+              | name `elem` bitOperations ->
+                  -- @Bitwise.and c x@ and the rest of two operands, and
+                  -- @Bitwise.complement x@ of one, each operand as a
+                  -- remainder's (geng-lang @m4-refine-wrap.md@ §WR12)
+                  do
+                    commentsA <- Space.chompAndCheckIndent E.TParenthesisSpace E.TParenthesisPredicate
+                    (a, aEnd) <- remainderOperand
+                    if name == Name.fromChars "complement"
+                      then return (A.at start aEnd (Src.Call func [(commentsA, a)]), aEnd)
+                      else do
+                        commentsB <- Space.chompAndCheckIndent E.TParenthesisSpace E.TParenthesisPredicate
+                        (b, bEnd) <- remainderOperand
+                        return (A.at start bEnd (Src.Call func [(commentsA, a), (commentsB, b)]), bEnd)
             Src.VarQual Src.LowVar _ _ ->
               do
                 comments <- Space.chompAndCheckIndent E.TParenthesisSpace E.TParenthesisPredicate
