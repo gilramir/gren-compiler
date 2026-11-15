@@ -268,27 +268,12 @@ operand =
     start <- getPosition
     oneOf
       E.TParenthesisPredicate
-      [ do
-          word1 0x28 {-(-} E.TParenthesisPredicate
-          commentsAfterOpen <- Space.chompAndCheckIndent E.TParenthesisSpace E.TParenthesisPredicate
-          (inner, innerEnd) <- chain
-          commentsBeforeClose <- Space.chompAndCheckIndent E.TParenthesisSpace E.TParenthesisIndentEnd
-          Space.checkIndent innerEnd E.TParenthesisIndentEnd
-          word1 0x29 {-)-} E.TParenthesisEnd
-          end <- getPosition
-          return (A.at start end (Src.Parens commentsAfterOpen inner commentsBeforeClose), end),
+      [ parenthesized start,
         do
           word1 0x2D {---} E.TParenthesisPredicate
           (inner, end) <- operand
           return (A.at start end (Src.Negate inner), end),
-        do
-          nmbr <- Number.number E.TParenthesisPredicate (\_ -> E.TParenthesisPredicate)
-          end <- getPosition
-          case nmbr of
-            Number.Int int intFormat ->
-              return (A.at start end (Src.Int int intFormat), end)
-            Number.Float _ ->
-              refuseAt start,
+        literal start,
         do
           var <- Var.foreignAlpha E.TParenthesisPredicate
           end <- getPosition
@@ -344,12 +329,13 @@ operand =
 
 -- | A name's fields, each @.field@ glued to what it reads, as the expression
 -- parser's @accessible@ reads them (Dnene13).
--- | A remainder's divisor or dividend: a name and its fields, a negation of
--- one, or any other operand. A name is never read as a call here, so that in
--- @modBy d n@ the @d@ is not taken as applied to @n@ (found by the
--- formatter's random modules); a measure of a name, @Array.length a@, is
--- still read as one, since its head says it is a call (geng-lang
--- @m4-refine-wrap.md@ §WR9).
+-- | A remainder's divisor or dividend: a literal, a name and its fields, a
+-- negation of one of these, or a chain in parentheses; never a call, so that
+-- @modBy d n@ reads as it does in code. A name followed by a name would
+-- otherwise be a call, @d n@ (found by the formatter's random modules), and a
+-- measure, @modBy Array.length a n@, would mean what no expression means: in
+-- code that is @modBy@ given three arguments. A measure is written in
+-- parentheses here, as it is in code (geng-lang @m4-refine-wrap.md@ §WR9).
 remainderOperand :: Parser E.TParenthesis (Src.Expr, A.Position)
 remainderOperand =
   do
@@ -364,8 +350,34 @@ remainderOperand =
           word1 0x2D {---} E.TParenthesisPredicate
           (inner, end) <- remainderOperand
           return (A.at start end (Src.Negate inner), end),
-        operand
+        literal start,
+        parenthesized start
       ]
+
+-- | A chain in parentheses, an operand of its own.
+parenthesized :: A.Position -> Parser E.TParenthesis (Src.Expr, A.Position)
+parenthesized start =
+  do
+    word1 0x28 {-(-} E.TParenthesisPredicate
+    commentsAfterOpen <- Space.chompAndCheckIndent E.TParenthesisSpace E.TParenthesisPredicate
+    (inner, innerEnd) <- chain
+    commentsBeforeClose <- Space.chompAndCheckIndent E.TParenthesisSpace E.TParenthesisIndentEnd
+    Space.checkIndent innerEnd E.TParenthesisIndentEnd
+    word1 0x29 {-)-} E.TParenthesisEnd
+    end <- getPosition
+    return (A.at start end (Src.Parens commentsAfterOpen inner commentsBeforeClose), end)
+
+-- | An integer literal; a float is refused where it stands.
+literal :: A.Position -> Parser E.TParenthesis (Src.Expr, A.Position)
+literal start =
+  do
+    nmbr <- Number.number E.TParenthesisPredicate (\_ -> E.TParenthesisPredicate)
+    end <- getPosition
+    case nmbr of
+      Number.Int int intFormat ->
+        return (A.at start end (Src.Int int intFormat), end)
+      Number.Float _ ->
+        refuseAt start
 
 predicateFields :: A.Position -> Src.Expr -> A.Position -> Parser E.TParenthesis (Src.Expr, A.Position)
 predicateFields start expr end =

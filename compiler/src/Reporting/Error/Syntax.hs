@@ -6683,7 +6683,8 @@ toTParenthesisReport source context parenthesizedType startRow startCol =
                       \ fields (like `m.index`), a measure applied to either (like `Bytes.length b`),\
                       \ `True`, `False`, `not`, a unary `-`, parentheses, the operators\
                       \ + - * // < <= > >= == /= && and ||, and `modBy`, `divFloor` and\
-                      \ `remainderBy` applied to two of these (like `modBy 8 (head + size)`).",
+                      \ `remainderBy` applied to two operands, each a literal, a name, a negation\
+                      \ or something in parentheses (like `modBy 8 (head + size)`).",
                     D.indent 4 $ D.dullyellow "(i : Int where 0 <= i && i < Bytes.length b)"
                   ]
               )
