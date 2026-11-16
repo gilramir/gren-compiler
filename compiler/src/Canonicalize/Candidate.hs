@@ -33,7 +33,10 @@ check home exports candidates decls methods =
     let named = Set.fromList (map A.toValue candidates)
     mapM_ (asksSomething named) (defs decls)
     mapM_ (\(A.At region name) -> if Can.isExposed exports name then Result.throw (Error.CandidateExposed region name) else Result.ok ()) candidates
-    mapM_ (unused home named) (concatMap NodeId.defExprs (defs decls ++ methods))
+    -- Most modules have none, and then nothing can use one.
+    if Set.null named
+      then Result.ok ()
+      else mapM_ (unused home named) (concatMap NodeId.defExprs (defs decls ++ methods))
 
 asksSomething :: Set.Set Name.Name -> Can.Def -> Result i w ()
 asksSomething named def =

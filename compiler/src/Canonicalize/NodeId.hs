@@ -122,33 +122,41 @@ childNodes e =
 -- @let@s' included, in numbering order: what a check that a name is never
 -- used reads (geng-lang @m4-refine-wrap.md@ §WR11).
 defExprs :: Can.Def -> [Can.Expr]
-defExprs d =
-  case d of
-    Can.Def _ _ _ body -> exprs body
-    Can.TypedDef _ _ _ body _ _ -> exprs body
+defExprs d = defOnto d []
 
-exprs :: Can.Expr -> [Can.Expr]
-exprs e@(Can.Expr _ _ value) =
+-- | Every expression under @e@, @e@ first, in source order, ahead of @acc@.
+-- Built onto the accumulator, so that a chain of @n@ operators nested to the
+-- left costs @n@, not the @n^2@ that appending each side's list did: §WR11's
+-- candidate check walked every module's expressions, and harness/scaling.py's
+-- @source/operators@ caught the square (geng-lang @m4-refine-wrap.md@ §WR13).
+onto :: Can.Expr -> [Can.Expr] -> [Can.Expr]
+onto e@(Can.Expr _ _ value) acc =
   e
     : case value of
-      Can.Array items -> concatMap exprs items
-      Can.Negate inner -> exprs inner
-      Can.Annotated inner _ -> exprs inner
-      Can.Binop _ _ _ left right -> exprs left ++ exprs right
-      Can.Lambda _ body -> exprs body
-      Can.Call func args -> concatMap exprs (func : args)
+      Can.Array items -> foldr onto acc items
+      Can.Negate inner -> onto inner acc
+      Can.Annotated inner _ -> onto inner acc
+      Can.Binop _ _ _ left right -> onto left (onto right acc)
+      Can.Lambda _ body -> onto body acc
+      Can.Call func args -> foldr onto acc (func : args)
       Can.If branches final ->
-        concatMap (\(c, b) -> exprs c ++ exprs b) branches ++ exprs final
-      Can.Let ld body -> defExprs ld ++ exprs body
-      Can.LetRec ds body -> concatMap defExprs ds ++ exprs body
-      Can.LetDestruct _ v body -> exprs v ++ exprs body
+        foldr (\(c, b) rest -> onto c (onto b rest)) (onto final acc) branches
+      Can.Let ld body -> defOnto ld (onto body acc)
+      Can.LetRec ds body -> foldr defOnto (onto body acc) ds
+      Can.LetDestruct _ v body -> onto v (onto body acc)
       Can.Case scrutinee branches ->
-        exprs scrutinee ++ concatMap (\(Can.CaseBranch _ b) -> exprs b) branches
-      Can.Access record _ -> exprs record
+        onto scrutinee (foldr (\(Can.CaseBranch _ b) rest -> onto b rest) acc branches)
+      Can.Access record _ -> onto record acc
       Can.Update record fields ->
-        exprs record ++ concatMap (\(Can.FieldUpdate _ v) -> exprs v) (Map.elems fields)
-      Can.Record fields -> concatMap exprs (Map.elems fields)
-      _ -> []
+        onto record (foldr (\(Can.FieldUpdate _ v) rest -> onto v rest) acc (Map.elems fields))
+      Can.Record fields -> foldr onto acc (Map.elems fields)
+      _ -> acc
+
+defOnto :: Can.Def -> [Can.Expr] -> [Can.Expr]
+defOnto d acc =
+  case d of
+    Can.Def _ _ _ body -> onto body acc
+    Can.TypedDef _ _ _ body _ _ -> onto body acc
 
 -- | Every signature's names and refinements in a module, nested @let@s
 -- included, in numbering order.

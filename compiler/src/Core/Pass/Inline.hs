@@ -29,6 +29,9 @@
 -- __What is folded__, after a call is inlined and anywhere else it applies:
 --
 --   * a case of a known constructor or literal takes the branch it selects;
+--     of a variable a @let@ bound to a constructor whose fields it cannot
+--     copy, it keeps that constructor's branches, up to the first that
+--     always matches, and no fallback after one (geng-lang Dgmk13);
 --   * a case of a case whose every leaf is known is pushed into the leaves,
 --     where the first rule then fires (case-of-case) — only when a branch that
 --     would be copied more than once is small;
@@ -1206,10 +1209,10 @@ caseOf ctx e scrut alts fallback =
           do
             markFired
             return scrut
-      | Just kept <- pruned ->
+      | Just (kept, fallback') <- pruned ->
           do
             markFired
-            return (Core.Expr (Core.ECase scrut kept fallback) (Core.typeOf e) (Core.spanOf e))
+            return (Core.Expr (Core.ECase scrut kept fallback') (Core.typeOf e) (Core.spanOf e))
       | Just thinnedAlts <- thinned alts ->
           do
             markFired
@@ -1225,14 +1228,37 @@ caseOf ctx e scrut alts fallback =
     -- A known value whose branch cannot be taken whole (its pattern binds a
     -- field that is not atomic) still rules out every branch of another
     -- constructor, and those are dropped: they are the clauses @erlc@ says
-    -- cannot match.
+    -- cannot match. A branch of its own constructor whose fields are only
+    -- names and wildcards always matches, so what follows it, the fallback
+    -- included, is dropped too: @m /= Just (BigInt.fromInt v)@, @Maybe@'s
+    -- @==@ inlined, matched its @let@-bound @Just@ and kept a @_ -> False@
+    -- (geng-lang @m4-refine-wrap.md@ §WR13, Dgmk13). A case of one branch
+    -- and no fallback is what "Core.Pass.Case" writes itself.
     pruned =
       case Core._exprValue scrut of
         Core.EVar x
           | Just value <- Map.lookup x (_known ctx) ->
-              let kept = [alt | alt@(Core.Alt p _) <- alts, not (isNoMatch (matchBound scrut value p))]
-               in if length kept < length alts && not (null kept) then Just kept else Nothing
+              let possible = [alt | alt@(Core.Alt p _) <- alts, not (isNoMatch (matchBound scrut value p))]
+                  (before, from) = break (\(Core.Alt p _) -> always value p) possible
+                  (kept, fallback') =
+                    case from of
+                      sure : _ -> (before ++ [sure], Nothing)
+                      [] -> (possible, fallback)
+                  dropped = length kept < length alts || Maybe.isJust fallback /= Maybe.isJust fallback'
+               in if dropped && not (null kept) then Just (kept, fallback') else Nothing
         _ -> Nothing
+
+    always value p =
+      case (p, Core._exprValue value) of
+        (Core.PCtor _ tag subs, Core.ECtor _ tag' args) ->
+          tag == tag' && length subs == length args && all irrefutable subs
+        _ -> False
+
+    irrefutable sub =
+      case sub of
+        Core.PWild -> True
+        Core.PVar _ -> True
+        _ -> False
 
     isNoMatch m =
       case m of
