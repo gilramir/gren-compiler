@@ -143,5 +143,7 @@ modul defs =
       Core._moduleMeasures = [],
       Core._moduleAliases = [],
       Core._moduleSignatures = [],
-      Core._moduleTyped = []
+      Core._moduleTyped = [],
+      Core._moduleMeant = [],
+      Core._moduleCandidates = []
     }

@@ -156,8 +156,8 @@ spec = do
 
     it "refuses a constructor's contract that is not of its one argument (geng-lang m4-refine-t1.md TO13)" $
       do
-        refused ((moduleWith []) {_moduleData = [dataDecl {_dataCtors = [Ctor (qual "Just") 1 [TVar "a"] (Just (Named [StepResult] (Binder "x" (TVar "a") (at 3 6 3 7)) Nothing (utf8 "") False))]}]})
-        refused ((moduleWith []) {_moduleData = [dataDecl {_dataCtors = [Ctor (qual "Nothing") 0 [] (Just (Named [StepArg 0] (Binder "x" (TVar "a") (at 3 6 3 7)) Nothing (utf8 "") False))]}]})
+        refused ((moduleWith []) {_moduleData = [dataDecl {_dataCtors = [Ctor (qual "Just") 1 [TVar "a"] (Just (Named [StepResult] (Binder "x" (TVar "a") (at 3 6 3 7)) Nothing (utf8 "") False)) Nothing]}]})
+        refused ((moduleWith []) {_moduleData = [dataDecl {_dataCtors = [Ctor (qual "Nothing") 0 [] (Just (Named [StepArg 0] (Binder "x" (TVar "a") (at 3 6 3 7)) Nothing (utf8 "") False)) Nothing]}]})
 
     it "carries the definitions written with a signature, and refuses them out of order (D920)" $
       do
@@ -424,7 +424,9 @@ moduleWith defs =
       _moduleMeasures = [],
       _moduleAliases = [],
       _moduleSignatures = [],
-      _moduleTyped = []
+      _moduleTyped = [],
+      _moduleMeant = [],
+      _moduleCandidates = []
     }
 
 -- | All 21 of them (C2). The list is the point: adding a node to 'Expr_' and
@@ -534,9 +536,9 @@ dataDecl =
       _dataParams = ["a"],
       _dataTransparency = Abstract,
       _dataCtors =
-        [ Ctor (qual "Nothing") 0 [] Nothing,
+        [ Ctor (qual "Nothing") 0 [] Nothing Nothing,
           -- A constructor's contract (geng-lang m4-refine-t1.md TO13).
-          Ctor (qual "Just") 1 [TVar "a"] (Just (Named [StepArg 0] (Binder "x" (TVar "a") (at 3 6 3 7)) (Just (Expr (EVar "x") intType (at 3 20 3 21))) (utf8 "x > 0") False))
+          Ctor (qual "Just") 1 [TVar "a"] (Just (Named [StepArg 0] (Binder "x" (TVar "a") (at 3 6 3 7)) (Just (Expr (EVar "x") intType (at 3 20 3 21))) (utf8 "x > 0") False)) Nothing
         ],
       _dataClasses = [qual "Eq", qual "Ord"],
       _dataAffine = True

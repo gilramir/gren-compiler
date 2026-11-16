@@ -19,8 +19,9 @@ spec = do
       -- "About 150 primitives in total." The exact number is a fact about the
       -- table rather than a requirement, but it should not move without
       -- someone noticing. 220 since Dnene32's three transient primitives,
-      -- codes 217 to 219 (geng-lang m3-bytes-access.md §BA21).
-      length allPrims `shouldBe` 220
+      -- codes 217 to 219 (geng-lang m3-bytes-access.md §BA21); 224 since
+      -- Dgmk14's popcnt at four widths (m4-refine-wrap.md §WR14).
+      length allPrims `shouldBe` 224
 
     it "appends D206's and D210's primitives after every code that existed" $
       -- A code is an index into `allPrims`, so a primitive added in its
@@ -165,6 +166,16 @@ spec = do
         primCode (TransientOp TrNewOrCrash)
       )
         `shouldBe` ([(217, "tr_push_utf8", 2), (218, "tr_span_masked", 5), (219, "tr_append_narrowed", 4)], 216, 215)
+
+    it "appends Dgmk14's popcnt at every width after tr_append_narrowed" $
+      -- geng-lang m4-refine-wrap.md §WR14: four codes after Dnene32's 219,
+      -- outside the int group's comprehension, which still stops at
+      -- `ushr`, so `i64_add` stays 15.
+      ( map (\t -> (primCode (IntOp t IPopcnt), primName (IntOp t IPopcnt), primArity (IntOp t IPopcnt))) [I32, I64, U32, U64],
+        primCode (TransientOp TrAppendNarrowed),
+        primCode (IntOp I64 IAdd)
+      )
+        `shouldBe` ([(220, "i32_popcnt", 1), (221, "i64_popcnt", 1), (222, "u32_popcnt", 1), (223, "u64_popcnt", 1)], 219, 15)
 
     it "appends D233's primitive after every code that existed" $
       -- The four D233 retires keep their codes, so nothing after them moved

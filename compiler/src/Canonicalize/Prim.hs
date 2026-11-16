@@ -116,6 +116,7 @@ intType w p =
     IShr -> shift w
     IUshr -> shift w
     IClz -> unary w
+    IPopcnt -> unary w
 
 -- FLOATS
 

@@ -192,8 +192,10 @@ modul defs =
       Core._moduleMeasures = [],
       Core._moduleAliases = [],
       Core._moduleSignatures = [],
-      Core._moduleTyped = []
+      Core._moduleTyped = [],
+      Core._moduleMeant = [],
+      Core._moduleCandidates = []
     }
 
 ctorDecl :: Name -> Int -> [Core.Type] -> Core.Ctor
-ctorDecl n tag fields = Core.Ctor (q n) tag fields Nothing
+ctorDecl n tag fields = Core.Ctor (q n) tag fields Nothing Nothing

@@ -101,6 +101,12 @@ data IntPrim
     -- width, because @Bitwise.countLeadingZeros@ at @Int@ is the one caller:
     -- it was the last name in @Bitwise.js@ (@warts.md@ X21).
     IClz
+  | -- | The number of one bits in the value's pattern, at its width, as a
+    -- value of the same type: @Bitwise.popCount@ at every integer type
+    -- converts it to an @Int@ in @core@. __Appended__ at all four widths by
+    -- geng-lang Dgmk14 (@m4-refine-wrap.md@ §WR14), after every existing code,
+    -- as 'IClz' was.
+    IPopcnt
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | IEEE correctly rounded, which is exactly the set IEEE 754 requires to be
@@ -655,6 +661,8 @@ allPrims =
     ++ [BytesOp BSpanWithin]
     -- Appended by Dnene32 (m3-bytes-access.md §BA21).
     ++ map TransientOp [TrPushUtf8, TrSpanMasked, TrAppendNarrowed]
+    -- Appended by Dgmk14 (geng-lang m4-refine-wrap.md §WR14).
+    ++ [IntOp t IPopcnt | t <- [minBound .. maxBound]]
 
 -- | The spelling @core@ uses in an @\@prim@ declaration: @\<type\>_\<op\>@.
 primName :: PrimOp -> Text
@@ -705,6 +713,7 @@ intPrimName p =
     IShr -> "shr"
     IUshr -> "ushr"
     IClz -> "clz"
+    IPopcnt -> "popcnt"
 
 floatPrimName :: FloatPrim -> Text
 floatPrimName p =
@@ -924,6 +933,7 @@ primArity op =
         INeg -> 1
         INot -> 1
         IClz -> 1
+        IPopcnt -> 1
         _ -> 2
     FloatOp _ p ->
       case p of

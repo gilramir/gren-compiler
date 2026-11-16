@@ -311,7 +311,7 @@ stringHelpers prims
 -- primitives (@docs/m1b-bytes-prim.md@ §BY3).
 floatBitsHelpers :: [Prim.PrimOp] -> B.Builder
 floatBitsHelpers prims
-  | any JsPrim.isFloatBits prims = JsPrim.bitsHelpers
+  | any JsPrim.isBits prims = JsPrim.bitsHelpers
   | otherwise = mempty
 
 -- | The @bytes_@ and @bt_@ helpers, when the program reaches one of that group

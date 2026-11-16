@@ -30,7 +30,7 @@ module Generate.CoreJS.Prim
     inlines,
     helpers,
     bitsHelpers,
-    isFloatBits,
+    isBits,
     bytesHelpers,
     isBytes,
     arrayHelpers,
@@ -135,6 +135,9 @@ int32 p args =
     -- An `Int` is already a 32-bit integer here, and `Math.clz32` reads its
     -- two's complement bits, so a negative answers 0 as it should.
     (IClz, [a]) -> JS.Call (global "Math" "clz32") [a]
+    -- JavaScript has no population count, so it is a helper in 'bitsHelpers'
+    -- (geng-lang Dgmk14), which names its argument once.
+    (IPopcnt, [a]) -> bitsCall "_Bits_popcount32" a
     _ -> arityError (IntOp I32 p) args
 
 -- | A @UInt32@ is a JavaScript number in @[0, 2^32)@, and @>>> 0@ is the
@@ -169,6 +172,8 @@ uint32 p args =
     (INot, [a]) -> unsign (JS.Prefix JS.PrefixComplement a)
     (IShl, [a, b]) -> unsign (JS.Infix JS.OpLShift a b)
     (IUshr, [a, b]) -> JS.Infix JS.OpZfRShift a b
+    -- At most 32, a valid `UInt32` as it is.
+    (IPopcnt, [a]) -> bitsCall "_Bits_popcount32" a
     -- A11: the two right shifts coincide on an unsigned type, so `Bits UInt32`
     -- binds both to `u32_ushr` and `Core.Prim.allPrims` has no `u32_shr` to
     -- reach this case.
@@ -229,6 +234,9 @@ bigint sign p args =
                     (asUintN 64 a)
                     (toBigInt b)
                 )
+        -- The two 32-bit halves of the unsigned pattern, counted as numbers,
+        -- and the count a BigInt again, as the type is.
+        (IPopcnt, [a]) -> bitsCall "_Bits_popcount64" a
         _ -> arityError (IntOp (sign64 sign) p) args
 
 sign64 :: Sign -> IntType
@@ -1964,10 +1972,12 @@ arityError op args =
       ++ " arguments, not "
       ++ show (Prim.primArity op)
 
--- | Whether a primitive is one of the seven that go through 'bitsHelpers'.
-isFloatBits :: PrimOp -> Bool
-isFloatBits op =
+-- | Whether a primitive is one of the eleven that go through 'bitsHelpers':
+-- the seven float bits ones, and @popcnt@ at each integer width.
+isBits :: PrimOp -> Bool
+isBits op =
   case op of
+    IntOp _ IPopcnt -> True
     ConvOp F64Bits -> True
     ConvOp F64FromBits -> True
     ConvOp F32Bits -> True
@@ -1977,8 +1987,9 @@ isFloatBits op =
     ConvOp F64FromWords -> True
     _ -> False
 
--- | The float bits helpers, which 'Generate.CoreJS' emits once when a program
--- reaches any of the seven (@docs/m1b-bytes-prim.md@ §BY3, D391).
+-- | The bits helpers, which 'Generate.CoreJS' emits once when a program
+-- reaches any of the eleven (@docs/m1b-bytes-prim.md@ §BY3, D391; geng-lang
+-- Dgmk14 for the population counts).
 bitsHelpers :: B.Builder
 bitsHelpers =
   [r|
@@ -2000,4 +2011,18 @@ var _Float_hi = new Uint8Array(new Uint16Array([1]).buffer)[0];
 function _Float_highWord(x) { _Float_f64[0] = x; return _Float_i32[_Float_hi]; }
 function _Float_lowWord(x) { _Float_f64[0] = x; return _Float_i32[1 - _Float_hi]; }
 function _Float_fromWords(h, l) { _Float_i32[_Float_hi] = h; _Float_i32[1 - _Float_hi] = l; return _Float_f64[0]; }
+// The one bits of a 32-bit pattern, an Int's or a UInt32's (geng-lang
+// Dgmk14): pairs, nibbles and bytes summed in place, then the four bytes by
+// one multiplication. `&` and `>>>` read any number as its 32 bits.
+function _Bits_popcount32(x) {
+  x = x - ((x >>> 1) & 0x55555555);
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  x = (x + (x >>> 4)) & 0x0F0F0F0F;
+  return Math.imul(x, 0x01010101) >>> 24;
+}
+// An Int64's or a UInt64's, as a BigInt: the unsigned pattern's two halves.
+function _Bits_popcount64(x) {
+  var u = BigInt.asUintN(64, x);
+  return BigInt(_Bits_popcount32(Number(u & 0xFFFFFFFFn)) + _Bits_popcount32(Number(u >> 32n)));
+}
 |]
