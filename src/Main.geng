@@ -27,6 +27,7 @@ import Terminal
 import Terminal.BackendWorker
 import Terminal.Beam
 import Terminal.Checks
+import Terminal.Decisions
 import Terminal.Format
 import Terminal.Help
 import Terminal.Init
@@ -41,7 +42,6 @@ import Terminal.PackageValidate
 import Terminal.Parser as CliParser
 import Terminal.Paths
 import Terminal.Profile
-import Terminal.Decisions
 import Terminal.Protobuf
 import Terminal.Refine
 import Terminal.Run
@@ -74,7 +74,8 @@ main =
 or `Terminal.Beam.buildStage` wrote, and the answer is the one it reads. `geng
 fmt`'s files are formatted the same way (`Terminal.Format.serve`, D786), and
 every build's ownership check is run so (`Terminal.Own.serve`, geng-lang
-`m4-own.md` D963).
+`m4-own.md` D963), and its refinement check (`Terminal.Refine.serve`,
+`m4-refine-wrap.md` §WR17, Dgmk17).
 -}
 serveBackend : String -> Task Never String
 serveBackend request =
@@ -107,6 +108,9 @@ serveBackend request =
 
             Ok { target = "own", value = value } ->
                 Terminal.Own.serve fsPermission fromString value
+
+            Ok { target = "refine", value = value } ->
+                Terminal.Refine.serve fsPermission fromString value
 
             _ ->
                 Task.succeed (Json.encode 0 (Json.object [ { key = "refused", value = Json.string ("The backend's request was not one it reads: " ++ request) } ]))
@@ -1623,8 +1627,11 @@ checksCommand context compilerPath opts resolved =
                             Dict.empty
                             found.locals
 
-                    own name =
-                        name.package /= "core" && (Dict.member name.package ownPackages || Basics.not (Dict.member name.package resolved.dependencies))
+                    -- every dependency but those in the repository, and
+                    -- core, which the check leaves out of itself
+                    notOwn =
+                        Dict.keys resolved.dependencies
+                            |> Array.keepIf (\name -> Basics.not (Dict.member name ownPackages))
                 in
                 Terminal.Refine.checks
                     { fs = context.fsPermission
@@ -1635,7 +1642,7 @@ checksCommand context compilerPath opts resolved =
                     , script = context.script
                     , run = \_ -> Task.succeed 0
                     }
-                    own
+                    notOwn
                     (Terminal.Checks.report
                         { fs = context.fsPermission
                         , stdout = context.stdout

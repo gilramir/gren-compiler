@@ -1,4 +1,4 @@
-module Terminal.Refine exposing (Config, Sources, build, checks, compareVersions, locate, sourcesOf)
+module Terminal.Refine exposing (Config, Sources, build, checks, compareVersions, locate, serve, sourcesOf)
 
 {-| A build checked by the refinement checker (geng-lang `m4-refine.md`
 §RF24, D833).
@@ -47,6 +47,16 @@ one for the errors grouped by what was asked, the largest group first.
 given to the solver mentions, and where a fact about each was let go of
 (I5).
 
+The checker runs on a worker thread with the backends' stack
+(`Terminal.BackendWorker`; geng-lang `m4-refine-wrap.md` §WR17, Dgmk17), as
+the ownership checker does (D963): reading the staged Core and walking it
+recurse once for each level of a term, and on node's own stack a step of
+some 300 bindings was refused, or crashed. The worker reads the stage,
+checks it and answers the goals as `Geng.Refine.Report`'s JSON, with the
+questions and the profile rendered when they are asked for; everything
+else, the report's files and the errors, is done here with the goals read
+back ([serve](#serve)).
+
 `core`'s modules are read for their signatures and not checked (§RF27,
 D845): `core` is the compiler's, its goals the same in every program, and
 `harness/refine.py` holds them. `GENG_REFINE_CORE` checks them too, which is
@@ -71,8 +81,11 @@ import Geng.Refine.Check as Check
 import Geng.Refine.Error as Error
 import Geng.Refine.Report as RefineReport
 import Geng.Refine.Semver as Semver
+import Json.Decode as Decode
+import Json.Encode as Encode
 import SemanticVersion exposing (SemanticVersion)
 import Task exposing (Task)
+import Terminal.BackendWorker as BackendWorker
 import Terminal.Own
 
 
@@ -129,14 +142,10 @@ build config runHeld =
                         |> Dict.set "GENG_REFINE_HOLD" "1"
                         |> Dict.union (Terminal.Own.checkerVariables config.envVars config.script)
                     )
-                    (Task.map2 (\owned modules -> { owned = owned, modules = modules })
+                    (Task.map2 (\owned refusing -> { owned = owned, refusing = refusing })
                         (Terminal.Own.check config dir)
-                        (readModules config.fs dir)
-                        |> Task.andThen
-                            (\staged ->
-                                goalErrors config staged.modules
-                                    |> Task.andThen (\refusing -> refuseWith config staged.owned refusing)
-                            )
+                        (goalErrors config dir)
+                        |> Task.andThen (\staged -> refuseWith config staged.owned staged.refusing)
                         |> Task.map (\_ -> True)
                     )
                     |> Task.andThen (\exitCode -> remove config dir |> Task.map (\_ -> exitCode))
@@ -147,15 +156,15 @@ build config runHeld =
 {-| `geng checks` (geng-lang `m4-proof-report.md` PR15, Dnene34): the
 build held at the refinement cut as `build` holds it, with every module
 staged (`GENG_REFINE_EVERY_MODULE`), and the checker run over the modules
-`own` accepts with every fallback asked about. `report` is given the goals
+outside `core` and the packages in `skip`, with every fallback asked about. `report` is given the goals
 and writes the report; the binary is then told to stop, so nothing is
 built, and a report that fails, as `--baseline` does on a new entry, is the
 command's failure. A program the checker cannot show its refinements of is
 reported, not refused: the report is for reading what holds and what does
 not.
 -}
-checks : Config -> (Core.ModuleName -> Bool) -> (Array Check.Goal -> Task Report {}) -> (Dict String String -> Task Report Bool -> Task Report Int) -> Task Report Int
-checks config own report runHeld =
+checks : Config -> Array String -> (Array Check.Goal -> Task Report {}) -> (Dict String String -> Task Report Bool -> Task Report Int) -> Task Report Int
+checks config skip report runHeld =
     FileSystem.makeTempDirectory config.fs "geng-checks-"
         |> Task.mapError (\e -> failure "I cannot make a directory for the refinement checker" (FileSystem.errorToString e))
         |> Task.andThen
@@ -166,11 +175,11 @@ checks config own report runHeld =
                         |> Dict.set "GENG_REFINE_EVERY_MODULE" "1"
                         |> Dict.union (Terminal.Own.checkerVariables config.envVars config.script)
                     )
-                    (readModules config.fs dir
+                    (checkStage config { everyModule = True, fallbacks = True, explain = False, queries = False, profile = False, core = False, skip = skip } dir
                         |> Task.andThen
-                            (\modules ->
-                                (Check.checkWith { recording = False, everyModule = True, explain = False, fallbacks = True } own modules).goals
-                                    |> Array.keepIf (\g -> own { package = g.package, module_ = g.module_ })
+                            (\checked ->
+                                checked.goals
+                                    |> Array.keepIf (\g -> g.package /= "core" && Basics.not (Array.member g.package skip))
                                     |> report
                             )
                         |> Task.map (\_ -> False)
@@ -210,7 +219,7 @@ compareVersions { refuseOwnership } config =
 
                             else
                                 Task.map3 (\own values facts -> { own = own, values = values, facts = facts })
-                                    (ownModules config dir)
+                                    (ownStage config dir)
                                     (FileSystem.readFile config.fs (Path.append (Path.fromPosixString "values") dir)
                                         |> Task.map (\data -> Just (Bytes.toString data |> Maybe.withDefault ""))
                                         |> Task.onError (\_ -> Task.succeed Nothing)
@@ -219,13 +228,13 @@ compareVersions { refuseOwnership } config =
                                     |> Task.andThen
                                         (\staged ->
                                             when staged is
-                                                { own = [], values = Nothing, facts = Nothing } ->
+                                                { own = Nothing, values = Nothing, facts = Nothing } ->
                                                     Task.succeed exitCode
 
                                                 _ ->
                                                     let
                                                         checkedVars =
-                                                            (if Array.isEmpty staged.own then
+                                                            (if staged.own == Nothing then
                                                                 Dict.empty
 
                                                              else
@@ -338,30 +347,66 @@ versionFacts config dir =
             )
 
 
-{-| The version's own Core, which only `validate` writes; none when there is
-no `own` directory.
+{-| Where the version's own Core is staged, which only `validate` writes;
+nothing when there is no `own` directory, or no Core in it.
 -}
-ownModules : Config -> Path -> Task Report (Array Core.Module)
-ownModules config dir =
+ownStage : Config -> Path -> Task Report (Maybe Path)
+ownStage config dir =
     let
         own =
             Path.append (Path.fromPosixString "own") dir
     in
-    FileSystem.checkAccess config.fs [] own
-        |> Task.map (\_ -> True)
+    FileSystem.listDirectory config.fs own
+        |> Task.map (Array.any (\entry -> String.endsWith ".corepb" (Path.filenameWithExtension entry.path)))
         |> Task.onError (\_ -> Task.succeed False)
-        |> Task.andThen
-            (\exists ->
-                if exists then
-                    readModules config.fs own
+        |> Task.map
+            (\staged ->
+                if staged then
+                    Just own
 
                 else
-                    Task.succeed []
+                    Nothing
             )
 
 
 decideVersions : Config -> Path -> String -> Task Report Path
 decideVersions config dir text =
+    let
+        verdictsFile =
+            Path.append (Path.fromPosixString "verdicts") dir
+
+        request =
+            Encode.object
+                [ { key = "target", value = Encode.string "refine" }
+                , { key = "versions", value = Encode.string (config.toString dir) }
+                , { key = "values", value = Encode.string text }
+                , { key = "queries", value = Encode.bool (Dict.member "GENG_REFINE_QUERIES" config.envVars) }
+                ]
+
+        answered =
+            Decode.map2 (\verdicts queries -> { verdicts = verdicts, queries = queries })
+                (Decode.field "verdicts" Decode.string)
+                (Decode.field "queries" (Decode.nullable Decode.string))
+    in
+    callChecker request answered
+        |> Task.andThen
+            (\decided ->
+                writeQueries config decided.queries
+                    |> Task.andThen
+                        (\_ ->
+                            FileSystem.writeFile config.fs (Bytes.fromString decided.verdicts) verdictsFile
+                                |> Task.mapError (\e -> failure "I cannot write the refinement checker's verdicts" (FileSystem.errorToString e))
+                        )
+                    |> Task.map (\_ -> verdictsFile)
+            )
+
+
+{-| The worker's part of `decideVersions`: the values the binary listed, each
+decided between the old version's Core and the new one's, as the verdicts'
+text, and the questions when they are asked for.
+-}
+serveVersions : FileSystem.Permission -> Path -> String -> Bool -> Task Problem Encode.Value
+serveVersions fs dir text askQueries =
     let
         values =
             String.split "\n" text
@@ -380,7 +425,7 @@ decideVersions config dir text =
                 Task.succeed []
 
             else
-                readModules config.fs (Path.append (Path.fromPosixString sub) dir)
+                readModules fs (Path.append (Path.fromPosixString sub) dir)
     in
     Task.map2
         (\old new ->
@@ -395,12 +440,9 @@ decideVersions config dir text =
         )
         (modulesIn "old")
         (modulesIn "new")
-        |> Task.andThen
+        |> Task.map
             (\decided ->
                 let
-                    verdictsFile =
-                        Path.append (Path.fromPosixString "verdicts") dir
-
                     verdictsText =
                         decided
                             |> Array.map
@@ -412,13 +454,10 @@ decideVersions config dir text =
                             |> Array.map (\block -> block ++ "\n")
                             |> String.join ""
                 in
-                writeQueries config (Array.mapAndFlatten (\d -> d.verdict.queries) decided)
-                    |> Task.andThen
-                        (\_ ->
-                            FileSystem.writeFile config.fs (Bytes.fromString verdictsText) verdictsFile
-                                |> Task.mapError (\e -> failure "I cannot write the refinement checker's verdicts" (FileSystem.errorToString e))
-                        )
-                    |> Task.map (\_ -> verdictsFile)
+                Encode.object
+                    [ { key = "verdicts", value = Encode.string verdictsText }
+                    , { key = "queries", value = orNull askQueries (\_ -> Check.renderQueries (Array.mapAndFlatten (\d -> d.verdict.queries) decided)) }
+                    ]
             )
 
 
@@ -434,13 +473,20 @@ namedOf { home, value } modules =
         |> Maybe.withDefault []
 
 
-{-| The check of every module outside `core` (D845): the report, the
-questions and the errors written where they are asked for, and the refusal
-when a goal is not proved. No modules is nothing to check.
+{-| The check of every module outside `core` (D845) staged where it is
+given: the report, the questions and the errors written where they are asked
+for, and the refusal when a goal is not proved. Nothing staged is nothing to
+check.
 -}
-checkGoals : Config -> Array Core.Module -> Task Report {}
-checkGoals config modules =
-    goalErrors config modules
+checkGoals : Config -> Maybe Path -> Task Report {}
+checkGoals config staged =
+    (when staged is
+        Just dir ->
+            goalErrors config dir
+
+        Nothing ->
+            Task.succeed []
+    )
         |> Task.andThen (refuseWith config [])
 
 
@@ -483,43 +529,221 @@ refuseWith config violations refusing =
             )
 
 
-{-| The goals not proved of every module outside `core` (D845), with the
-report and the questions written where they are asked for. No modules is
-nothing to check.
+{-| The goals not proved of every module outside `core` (D845) staged in
+`dir`, with the report and the questions written where they are asked for.
+No modules is nothing to check, and nothing written.
 -}
-goalErrors : Config -> Array Core.Module -> Task Report (Array Check.Goal)
-goalErrors config modules =
-    if Array.isEmpty modules then
-        Task.succeed []
+goalErrors : Config -> Path -> Task Report (Array Check.Goal)
+goalErrors config dir =
+    let
+        asked name =
+            Dict.member name config.envVars
+    in
+    checkStage config
+        { everyModule = asked "GENG_REFINE_EVERY_MODULE"
+        , fallbacks = False
+        , explain = asked "GENG_REFINE_EXPLAIN"
+        , queries = asked "GENG_REFINE_QUERIES"
+        , profile = asked "GENG_REFINE_PROFILE"
+        , core = asked "GENG_REFINE_CORE" || asked "GENG_REFINE_EVERY_MODULE"
+        , skip = []
+        }
+        dir
+        |> Task.andThen
+            (\checked ->
+                if checked.modules == 0 then
+                    Task.succeed []
+
+                else
+                    let
+                        goals =
+                            checked.goals
+                    in
+                    writeReport config goals
+                        |> Task.andThen (\_ -> writeFileAt config "GENG_REFINE_JSON" "the refinement report as JSON" (RefineReport.json (\g -> locate config.sources g |> Maybe.map (\found -> Path.toPosixString found.path)) goals))
+                        |> Task.andThen (\_ -> writeQueries config checked.queries)
+                        |> Task.andThen (\_ -> writeFileAt config "GENG_REFINE_PROFILE" "the refinement profile" (Maybe.withDefault "" checked.profile))
+                        |> Task.andThen (\_ -> writeFileAt config "GENG_REFINE_SUMMARY" "the refinement summary" (Check.renderSummary goals))
+                        |> Task.map (\_ -> Check.refused goals)
+            )
+
+
+{-| What the worker is asked to check: every module or only those that owe
+a goal (D875), whether fallbacks are asked about, whether each error says
+what its goal's facts left out, whether the questions and the profile are
+answered, and which modules: `core`'s only when `core` is set, and none of a
+package in `skip`.
+-}
+type alias Ask =
+    { everyModule : Bool
+    , fallbacks : Bool
+    , explain : Bool
+    , queries : Bool
+    , profile : Bool
+    , core : Bool
+    , skip : Array String
+    }
+
+
+{-| What the worker answers: how many modules were staged, the goals, and the
+questions and the profile, rendered, when they were asked for. -}
+type alias Checked =
+    { modules : Int
+    , goals : Array Check.Goal
+    , queries : Maybe String
+    , profile : Maybe String
+    }
+
+
+{-| The modules staged in `dir` checked on a worker (§WR17, Dgmk17), and its
+answer read. -}
+checkStage : Config -> Ask -> Path -> Task Report Checked
+checkStage config ask dir =
+    let
+        request =
+            Encode.object
+                [ { key = "target", value = Encode.string "refine" }
+                , { key = "stage", value = Encode.string (config.toString dir) }
+                , { key = "everyModule", value = Encode.bool ask.everyModule }
+                , { key = "fallbacks", value = Encode.bool ask.fallbacks }
+                , { key = "explain", value = Encode.bool ask.explain }
+                , { key = "queries", value = Encode.bool ask.queries }
+                , { key = "profile", value = Encode.bool ask.profile }
+                , { key = "core", value = Encode.bool ask.core }
+                , { key = "skip", value = Encode.array Encode.string ask.skip }
+                ]
+
+        answered =
+            Decode.map4 (\modules goals queries profile -> { modules = modules, goals = goals, queries = queries, profile = profile })
+                (Decode.field "modules" Decode.int)
+                (Decode.field "goals" Decode.string)
+                (Decode.field "queries" (Decode.nullable Decode.string))
+                (Decode.field "profile" (Decode.nullable Decode.string))
+    in
+    callChecker request answered
+        |> Task.andThen
+            (\read ->
+                when RefineReport.decode read.goals is
+                    Ok goals ->
+                        Task.succeed { modules = read.modules, goals = goals, queries = read.queries, profile = read.profile }
+
+                    Err why ->
+                        Task.fail (failure "I cannot read the goals the refinement checker answered" why)
+            )
+
+
+{-| A request to the worker, and its answer read with `decoder`; or the
+failure it answered, or a report that it stopped. -}
+callChecker : Encode.Value -> Decode.Decoder a -> Task Report a
+callChecker request decoder =
+    let
+        answered =
+            Decode.oneOf
+                [ Decode.map2 (\what why -> Err (failure what why)) (Decode.field "failed" Decode.string) (Decode.field "why" Decode.string)
+                , Decode.map Ok decoder
+                ]
+    in
+    BackendWorker.call "refinement checker" request answered
+        |> Task.andThen
+            (\result ->
+                when result is
+                    Ok a ->
+                        Task.succeed a
+
+                    Err report ->
+                        Task.fail report
+            )
+
+
+{-| The worker's part (D645, §WR17): the request `checkStage` or
+`decideVersions` made, done, and answered in JSON; or what failed, as
+`callChecker` reads it.
+-}
+serve : FileSystem.Permission -> (String -> Path) -> Decode.Value -> Task Never String
+serve fs fromString value =
+    let
+        failed problem =
+            Encode.object [ { key = "failed", value = Encode.string problem.what }, { key = "why", value = Encode.string problem.why } ]
+
+        flag name =
+            Decode.field name Decode.bool
+
+        askDecoder =
+            Decode.map7 (\everyModule fallbacks explain queries profile core skip -> { everyModule = everyModule, fallbacks = fallbacks, explain = explain, queries = queries, profile = profile, core = core, skip = skip })
+                (flag "everyModule")
+                (flag "fallbacks")
+                (flag "explain")
+                (flag "queries")
+                (flag "profile")
+                (flag "core")
+                (Decode.field "skip" (Decode.array Decode.string))
+
+        requestDecoder =
+            Decode.oneOf
+                [ Decode.map3 (\dir text queries -> serveVersions fs (fromString dir) text queries)
+                    (Decode.field "versions" Decode.string)
+                    (Decode.field "values" Decode.string)
+                    (flag "queries")
+                , Decode.map2 (\dir ask -> serveStage fs (fromString dir) ask)
+                    (Decode.field "stage" Decode.string)
+                    askDecoder
+                ]
+    in
+    (when Decode.decodeValue requestDecoder value is
+        Ok served ->
+            served
+                |> Task.onError (\problem -> Task.succeed (failed problem))
+
+        Err e ->
+            Task.succeed (failed { what = "The refinement checker's request was not one it reads", why = Decode.errorToString e })
+    )
+        |> Task.map (Encode.encode 0)
+
+
+{-| The modules staged in `dir` read and checked as `ask` says. -}
+serveStage : FileSystem.Permission -> Path -> Ask -> Task Problem Encode.Value
+serveStage fs dir ask =
+    readModules fs dir
+        |> Task.map
+            (\modules ->
+                let
+                    checked =
+                        if Array.isEmpty modules then
+                            { goals = [], queries = [] }
+
+                        else
+                            Check.checkWith
+                                { recording = ask.queries || ask.profile
+                                , everyModule = ask.everyModule
+                                , explain = ask.explain
+                                , fallbacks = ask.fallbacks
+                                }
+                                (\name -> (ask.core || name.package /= "core") && Basics.not (Array.member name.package ask.skip))
+                                modules
+                in
+                Encode.object
+                    [ { key = "modules", value = Encode.int (Array.length modules) }
+                    , { key = "goals", value = Encode.string (RefineReport.json (\_ -> Nothing) checked.goals) }
+                    , { key = "queries", value = orNull ask.queries (\_ -> Check.renderQueries checked.queries) }
+                    , { key = "profile", value = orNull ask.profile (\_ -> Check.renderProfile checked.goals checked.queries) }
+                    ]
+            )
+
+
+orNull : Bool -> ({} -> String) -> Encode.Value
+orNull asked text =
+    if asked then
+        Encode.string (text {})
 
     else
-        let
-            checkedRun =
-                Check.checkWith
-                    { recording = Dict.member "GENG_REFINE_QUERIES" config.envVars || Dict.member "GENG_REFINE_PROFILE" config.envVars
-                    , everyModule = Dict.member "GENG_REFINE_EVERY_MODULE" config.envVars
-                    , explain = Dict.member "GENG_REFINE_EXPLAIN" config.envVars
-                    , fallbacks = False
-                    }
-                    (\name -> withCore || name.package /= "core")
-                    modules
+        Encode.null
 
-            withCore =
-                Dict.member "GENG_REFINE_CORE" config.envVars
-                    || Dict.member "GENG_REFINE_EVERY_MODULE" config.envVars
 
-            goals =
-                checkedRun.goals
-
-            refusing =
-                Check.refused goals
-        in
-        writeReport config goals
-            |> Task.andThen (\_ -> writeFileAt config "GENG_REFINE_JSON" "the refinement report as JSON" (RefineReport.json (\g -> locate config.sources g |> Maybe.map (\found -> Path.toPosixString found.path)) goals))
-            |> Task.andThen (\_ -> writeQueries config checkedRun.queries)
-            |> Task.andThen (\_ -> writeFileAt config "GENG_REFINE_PROFILE" "the refinement profile" (Check.renderProfile goals checkedRun.queries))
-            |> Task.andThen (\_ -> writeFileAt config "GENG_REFINE_SUMMARY" "the refinement summary" (Check.renderSummary goals))
-            |> Task.map (\_ -> refusing)
+{-| What failed on the worker, and why, for `failure` on the main thread. -}
+type alias Problem =
+    { what : String
+    , why : String
+    }
 
 
 writeReport : Config -> Array Check.Goal -> Task Report {}
@@ -534,15 +758,15 @@ writeReport config goals =
             Task.succeed {}
 
 
-writeQueries : Config -> Array Check.Query -> Task Report {}
+writeQueries : Config -> Maybe String -> Task Report {}
 writeQueries config queries =
-    when Dict.get "GENG_REFINE_QUERIES" config.envVars is
-        Just out ->
-            FileSystem.writeFile config.fs (Bytes.fromString (Check.renderQueries queries)) (config.fromString out)
+    when { out = Dict.get "GENG_REFINE_QUERIES" config.envVars, text = queries } is
+        { out = Just out, text = Just text } ->
+            FileSystem.writeFile config.fs (Bytes.fromString text) (config.fromString out)
                 |> Task.map (\_ -> {})
                 |> Task.mapError (\e -> failure "I cannot write the refinement queries" (FileSystem.errorToString e))
 
-        Nothing ->
+        _ ->
             Task.succeed {}
 
 
@@ -815,11 +1039,12 @@ relativeTo root path =
         path
 
 
-readModules : FileSystem.Permission -> Path -> Task Report (Array Core.Module)
+{-| The Core staged in `directory`, by its files' names; on the worker. -}
+readModules : FileSystem.Permission -> Path -> Task Problem (Array Core.Module)
 readModules fs directory =
     let
         cannot e =
-            failure "I cannot read the Core the build wrote" (FileSystem.errorToString e)
+            { what = "I cannot read the Core the build wrote", why = FileSystem.errorToString e }
     in
     FileSystem.listDirectory fs directory
         |> Task.mapError cannot
@@ -840,7 +1065,7 @@ readModules fs directory =
                                                 Task.succeed m
 
                                             Err e ->
-                                                Task.fail (failure ("I cannot read " ++ name) (Wire.errorToString e))
+                                                Task.fail { what = "I cannot read " ++ name, why = Wire.errorToString e }
                                     )
                         )
                     |> Task.sequence
