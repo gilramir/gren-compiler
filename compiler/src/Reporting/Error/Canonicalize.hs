@@ -561,15 +561,15 @@ toReport source err =
               "A name is there for a refinement to read. One nothing reads would look as if it meant something, so write the type without it, or refine it."
           )
     RefinementNameNotInt region name ->
-      Report.Report "REFINEMENT READS A NON-INT" region [] $
+      Report.Report "REFINEMENT READS A NON-INTEGER" region [] $
         Code.toSnippet
           source
           region
           Nothing
           ( D.reflow $
-              "This refinement reads `" ++ Name.toChars name ++ "` directly, and it is not an `Int` or a `Bool`:",
+              "This refinement reads `" ++ Name.toChars name ++ "` directly, and it is not an integer or a `Bool`:",
             D.reflow $
-              "A refinement's arithmetic and comparisons are on `Int`s, and a `Bool` is a condition. An argument of any other type is read through a measure, `Array.length`, `Bytes.length`, `String.count`, `Dict.count` or `Set.count`."
+              "A refinement's arithmetic and comparisons are on integers, `Int` or one of `Int8`, `UInt8`, `Int16`, `UInt16`, `UInt32`, `Int64` and `UInt64`, and a `Bool` is a condition. An argument of any other type is read through a measure, `Array.length`, `Bytes.length`, `String.count`, `Dict.count` or `Set.count`."
           )
     RefinementNotMeasure region prefix name ->
       Report.Report "NOT A MEASURE" region [] $

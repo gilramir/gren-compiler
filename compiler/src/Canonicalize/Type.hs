@@ -1080,7 +1080,7 @@ canonicalizePredicate env scope (A.At region expression) =
     intPath =
       do
         (cexpr, tipe) <- predicatePath scope (A.At region expression)
-        if isInt tipe || isBool tipe
+        if isInteger tipe || isBool tipe
           then Result.ok cexpr
           else Result.throw (Error.RefinementNameNotInt region (Name.fromChars (pathText expression)))
 
@@ -1130,10 +1130,14 @@ findName region scope name =
     SeenOnlyInCallback -> Result.throw (Error.RefinementNameOutOfScope region name False)
     Unknown seen -> Result.throw (Error.RefinementNameUnknown region name seen)
 
-isInt :: Can.Type -> Bool
-isInt tipe =
+-- | One of the eight integer types, which a predicate may read directly
+-- (geng-lang @m4-refine-wrap.md@ §WR15, Dgmk15; D822 allowed 'Int' alone).
+isInteger :: Can.Type -> Bool
+isInteger tipe =
   case Type.iteratedDealias tipe of
-    Can.TType home name [] -> home == ModuleName.basics && name == Name.int
+    Can.TType home name [] ->
+      home == ModuleName.basics
+        && Name.toChars name `elem` ["Int", "Int8", "UInt8", "Int16", "UInt16", "UInt32", "Int64", "UInt64"]
     _ -> False
 
 -- | A 'Bool' read directly is a condition: @not keep || room > 0@ (Dnene29).

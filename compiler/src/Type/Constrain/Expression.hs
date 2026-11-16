@@ -704,12 +704,17 @@ renameLocal from to (Can.Expr nid region expr) =
           Can.Access inner f -> Can.Access (go inner) f
           other -> other
 
--- | A predicate with D822's signatures on its operators: @+ - * //@ from two
--- 'Int's to an 'Int', the six comparisons from two 'Int's to a 'Bool', @&&@
+-- | A predicate with its operators' signatures for the type checker: @&&@
 -- and @||@ on 'Bool's, and @==@ and @/=@ between two conditions on 'Bool's
--- (geng-lang @m4-refine-t1.md@ Dnene17). Only what the checker sees changes;
--- the canonical predicate keeps each operator's own annotation for the
--- elaborator, which gives @==@ the instance its operands' type takes.
+-- (geng-lang @m4-refine-t1.md@ Dnene17). The arithmetic and the comparisons
+-- keep their classes' own signatures, so a predicate is about whichever of
+-- the eight integer types its names are, a bare literal takes the type of
+-- what it is compared with, and two types compared do not unify, as in code
+-- (geng-lang @m4-refine-wrap.md@ §WR15, Dgmk15). Until then D822 gave them
+-- 'Int' signatures, since the checker reasoned about 'Int' alone. Only what
+-- the checker sees changes; the canonical predicate keeps each operator's own
+-- annotation for the elaborator, which gives @==@ the instance its operands'
+-- type takes.
 atInt :: Map.Map Name.Name Can.Type -> Can.Expr -> Can.Expr
 atInt types (Can.Expr nid region expr) =
   Can.Expr nid region $
@@ -730,13 +735,10 @@ boolSignature =
 
 intSignature :: Name.Name -> Maybe Can.Annotation
 intSignature op =
-  let canInt = Can.TType ModuleName.basics Name.int []
-      canBool = Can.TType ModuleName.basics Name.bool []
+  let canBool = Can.TType ModuleName.basics Name.bool []
       sig left right answer = Just (Can.Forall Map.empty (Can.TLambda left (Can.TLambda right answer)))
    in case Name.toChars op of
         o
-          | o `elem` ["+", "-", "*", "//"] -> sig canInt canInt canInt
-          | o `elem` ["<", "<=", ">", ">=", "==", "/="] -> sig canInt canInt canBool
           | o `elem` ["&&", "||"] -> sig canBool canBool canBool
         _ -> Nothing
 
