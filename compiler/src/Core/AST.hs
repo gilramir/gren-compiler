@@ -532,10 +532,14 @@ data Named = Named
 
 -- | Where in a signature's type a name is: @[StepArg 1]@ is the second
 -- argument, @[StepResult]@ the last arrow's target, @[StepArg 1, StepArg 0]@
--- the first argument of a callback that is the second argument.
+-- the first argument of a callback that is the second argument, and
+-- @[StepArg 1, StepElement]@ each element of the @Array@ or @Array.Builder@
+-- that is the second argument (geng-lang @m4-refine-wrap.md@ §WR30, Dgmk25).
+-- 'StepElement' is only ever the last step.
 data Step
   = StepArg !Int
   | StepResult
+  | StepElement
   deriving (Eq, Ord, Show)
 
 -- | An @\@extern@ declaration (@ffi.md@ F1, @m1b-extern.md@ §H12, D196).

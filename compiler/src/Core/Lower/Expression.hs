@@ -1179,6 +1179,7 @@ named env r =
       case s of
         Can.Arg i -> Core.StepArg i
         Can.Result -> Core.StepResult
+        Can.Element -> Core.StepElement
 
 -- | A constructor's contract as its Core constructor carries it (geng-lang
 -- @m4-refine-t1.md@ TO13): its argument, named as the refinement names it,

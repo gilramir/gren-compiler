@@ -277,9 +277,13 @@ data Enclosing = Enclosing
   }
   deriving (Show)
 
+-- | A step of a name's place in its signature: an argument of an arrow, its
+-- result, or an element of the @Array@ or @Array.Builder@ there (geng-lang
+-- @m4-refine-wrap.md@ §WR30, Dgmk25), which is only ever the last step.
 data RefinementStep
   = Arg Int
   | Result
+  | Element
   deriving (Eq, Show)
 
 -- DECLARATIONS

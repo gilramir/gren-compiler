@@ -653,7 +653,90 @@ positionType :: Env.Env -> [Can.RefinementStep] -> Src.Type -> Result i w (Can.T
 positionType env path srcType =
   if isArrow srcType
     then spine env path srcType
-    else (\tipe -> (tipe, [])) <$> canonicalize Error.InTypeArgument env srcType
+    else do
+      found <- containerElement env path srcType
+      case found of
+        Just answer -> Result.ok answer
+        Nothing -> (\tipe -> (tipe, [])) <$> canonicalize Error.InTypeArgument env srcType
+
+-- ELEMENTS
+
+-- | An @Array@ or an @Array.Builder@ at a signature's position whose element is
+-- named, or written as a refined alias (geng-lang @m4-refine-wrap.md@ §WR30,
+-- Dgmk25): the element is a name of the signature at the position's path and
+-- 'Can.Element', and the position's type is the container of the element's
+-- type with the name taken off. An array is never changed, so what holds of its
+-- elements where it is made holds wherever it is read. Nothing when the type is
+-- no such container, or its element is a plain type; a name on another type's
+-- argument is refused where 'canonicalize' meets it, as it was.
+containerElement :: Env.Env -> [Can.RefinementStep] -> Src.Type -> Result i w (Maybe (Can.Type, [Named]))
+containerElement env path (A.At _ tipe) =
+  case tipe of
+    Src.TParens inner _ ->
+      containerElement env path inner
+    Src.TType region name [(_, arg)] ->
+      withContainer name arg =<< Env.findType region env name
+    Src.TTypeQual region home name [(_, arg)] ->
+      withContainer name arg =<< Env.findTypeQual region env home name
+    _ ->
+      Result.ok Nothing
+  where
+    withContainer name arg info =
+      case containerOf name info of
+        Nothing ->
+          Result.ok Nothing
+        Just container ->
+          do
+            found <- elementPosition env (path ++ [Can.Element]) arg
+            Result.ok ((\(elementType, named) -> (container elementType, named)) <$> found)
+
+-- | @core@'s @Array@ and @Array.Builder@, each as the type of its element.
+containerOf :: Name.Name -> Env.Type -> Maybe (Can.Type -> Can.Type)
+containerOf name info =
+  case info of
+    Env.Union 1 home
+      | home == ModuleName.array && Name.toChars name == "Array" ->
+          Just (\element -> Can.TType home name [element])
+    Env.Alias 1 home [var] body Nothing
+      | home == ModuleName.arrayBuilder && Name.toChars name == "Builder" ->
+          Just (\element -> Can.TAlias home name [(var, element)] (Can.Holey body))
+    _ ->
+      Nothing
+
+-- | An element named, with or without a predicate, or written as a refined
+-- alias, as an argument may be ('position'). Its type is any type an argument
+-- of a type may be: a function's arguments are no names of the signature, and
+-- an array's elements' elements are not named.
+elementPosition :: Env.Env -> [Can.RefinementStep] -> Src.Type -> Result i w (Maybe (Can.Type, [Named]))
+elementPosition env path srcType@(A.At region tipe) =
+  case tipe of
+    Src.TParens inner _
+      | isNamed inner ->
+          elementPosition env path inner
+    Src.TNamed takenAt name inner maybePredicate ->
+      do
+        aliased <- refinedPositionAt env inner
+        innerType <- maybe (canonicalize Error.InTypeArgument env inner) (Result.ok . fst) aliased
+        Result.ok (Just (innerType, [Named region path name innerType (fst <$> maybePredicate) (maybe "" snd maybePredicate) (snd <$> aliased) False takenAt]))
+    _ ->
+      do
+        aliased <- refinedPositionAt env srcType
+        case aliased of
+          Just (innerType, refinement) ->
+            Result.ok (Just (innerType, [Named region path (A.At region (Can._ar_name refinement)) innerType Nothing "" (Just refinement) True Nothing]))
+          Nothing ->
+            Result.ok Nothing
+
+isElement :: [Can.RefinementStep] -> Bool
+isElement path =
+  case reverse path of
+    Can.Element : _ -> True
+    _ -> False
+
+-- | The position an element is of, and any other name's own.
+containerPath :: [Can.RefinementStep] -> [Can.RefinementStep]
+containerPath path =
+  if isElement path then init path else path
 
 isArrow :: Src.Type -> Bool
 isArrow (A.At _ tipe) =
@@ -715,6 +798,7 @@ checkTaken n =
       case _path n of
         [Can.Arg _] -> Result.ok ()
         [Can.Result] -> Result.throw (Error.TakenMisplaced at Error.TakenOnResult)
+        _ | isElement (_path n) -> Result.throw (Error.TakenMisplaced at Error.TakenOnElement)
         _ -> Result.throw (Error.TakenMisplaced at Error.TakenInCallback)
 
 -- | A name that nothing reads and that is not refined is refused, as D819
@@ -881,14 +965,23 @@ data Seen
   = Seen Can.Type
   | SeenOnlyByResult
   | SeenOnlyInCallback
+  | SeenOnlyByElement
   | Unknown [Name.Name]
 
 lookupName :: Scope -> Name.Name -> Seen
 lookupName scope@(Scope self named enclosing) name =
   case filter ((== name) . A.toValue . _name) named of
+    other : _
+      | _path other == _path self ->
+          Seen (_type other)
+      -- An element's name stands for each element in turn, so only its own
+      -- predicate reads it (§WR30); an element's predicate reads what its
+      -- container's position may, and the container itself.
+      | isElement (_path other) ->
+          SeenOnlyByElement
     other : _ ->
       let otherPath = _path other
-          selfPath = _path self
+          selfPath = containerPath (_path self)
        in if not (init otherPath `List.isPrefixOf` init selfPath)
             then SeenOnlyInCallback
             else
@@ -899,6 +992,7 @@ lookupName scope@(Scope self named enclosing) name =
       case filter ((== name) . A.toValue . Can._enc_name) enclosing of
         outer : _
           | isOutermostArg (Can._enc_path outer) -> Seen (Can._enc_type outer)
+          | isElement (Can._enc_path outer) -> SeenOnlyByElement
           | last (Can._enc_path outer) == Can.Result -> SeenOnlyByResult
           | otherwise -> SeenOnlyInCallback
         [] ->
@@ -1119,6 +1213,7 @@ findName region scope name =
     Seen tipe -> Result.ok tipe
     SeenOnlyByResult -> Result.throw (Error.RefinementNameOutOfScope region name True)
     SeenOnlyInCallback -> Result.throw (Error.RefinementNameOutOfScope region name False)
+    SeenOnlyByElement -> Result.throw (Error.RefinementElementOutOfScope region name)
     Unknown seen -> Result.throw (Error.RefinementNameUnknown region name seen)
 
 -- | One of the eight integer types, which a predicate may read directly

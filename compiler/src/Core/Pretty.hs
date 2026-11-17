@@ -102,6 +102,7 @@ signatureDecl opts (Signature b nameds) =
       case st of
         StepArg i -> "arg " <> B.intDec i
         StepResult -> "result"
+        StepElement -> "element"
 
 -- | An @\@extern@ declaration (D196): the binder, then one line per language,
 -- and a last line when the declaration has a Geng body (D222), which is the

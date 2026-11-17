@@ -758,18 +758,26 @@ signatureEnc (Signature b nameds) =
 
 namedEnc :: Named -> Enc
 namedEnc (Named path b predicate source taken) =
-  repU32 1 (map stepCode path)
-    <> msg 2 (binderEnc b)
-    <> optMsg 3 exprEnc predicate
-    <> text 4 source
-    <> bool_ 5 taken
+  let (position, element) =
+        case reverse path of
+          StepElement : rest -> (reverse rest, True)
+          _ -> (path, False)
+   in repU32 1 (map stepCode position)
+        <> msg 2 (binderEnc b)
+        <> optMsg 3 exprEnc predicate
+        <> text 4 source
+        <> bool_ 5 taken
+        <> bool_ 6 element
 
--- | A path's step: the result is 0 and argument @i@ is @i + 1@.
+-- | A path's step: the result is 0 and argument @i@ is @i + 1@. An element is
+-- 'Named''s field 6 rather than a step of its own (geng-lang
+-- @m4-refine-wrap.md@ §WR30, Dgmk26), and is only ever last.
 stepCode :: Step -> Word32
 stepCode st =
   case st of
     StepResult -> 0
     StepArg i -> fromIntegral i + 1
+    StepElement -> error "Core.Wire.Encode: an element step that is not a name's last"
 
 -- | @repeated uint32@ of plain numbers, packed (rule 3).
 repU32 :: Word32 -> [Word32] -> Enc

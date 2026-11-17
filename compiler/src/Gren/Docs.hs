@@ -397,6 +397,7 @@ encodeNamed (Named path name source taken) =
       case step of
         Can.Arg i -> "arg " ++ show i
         Can.Result -> "result"
+        Can.Element -> "element"
 
 namedDecoder :: D.Decoder Error Named
 namedDecoder =
@@ -412,6 +413,7 @@ stepDecoder =
     text <- Json.toChars <$> D.string
     case words text of
       ["result"] -> return Can.Result
+      ["element"] -> return Can.Element
       ["arg", n] | not (null n), all (`elem` ['0' .. '9']) n -> return (Can.Arg (read n))
       _ -> D.failure BadType
 

@@ -1079,7 +1079,7 @@ signatureP =
 
 namedP :: P Named
 namedP =
-  message "Named" 5 $
+  message "Named" 6 $
     do
       here <- offset
       got <- next "path" 1 WBytes (submessage packedVarints)
@@ -1093,8 +1093,9 @@ namedP =
       sourceAt <- offset
       source <- text "source" 4
       taken <- bool_ "taken" 5
+      element <- bool_ "element" 6
       if Utf8.isEmpty source == Maybe.isNothing predicate
-        then pure (Named path b predicate source taken)
+        then pure (Named (if element then path ++ [StepElement] else path) b predicate source taken)
         else failAt sourceAt "a name has source text without a predicate, or a predicate without its source text"
   where
     stepOf code =

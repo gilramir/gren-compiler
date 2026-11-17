@@ -264,6 +264,11 @@ signatureDoc localizer named =
                    in case args ++ [result] of
                         x : y : zs -> RT.lambda context x y zs
                         _ -> RT.lambda context (Type.toDoc localizer Type.Func a) (Type.toDoc localizer Type.Func b) (map (Type.toDoc localizer Type.Func) cs)
+            -- An array's element named in the signature (geng-lang
+            -- @m4-refine-wrap.md@ §WR30).
+            [Type.Type name [element]]
+              | any ((== path ++ [Can.Element]) . Docs._namedPath) named ->
+                  RT.apply context (D.fromName name) [place (path ++ [Can.Element]) Type.App element]
             _ ->
               Type.toDoc localizer context tipe
 
