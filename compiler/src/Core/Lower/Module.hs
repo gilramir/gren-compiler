@@ -114,8 +114,11 @@ lower platform annotations types coreTypes elaboration modul =
             | Can.Meant region reasonHome _ reason <- Can._meant modul
             ],
           Core._moduleAliases =
-            [ a {Core._aliasInvariant = Expr.ctorNamed env body <$> Can.aliasInvariant alias}
-            | (name, alias@(Can.Alias _ body _)) <- Map.toAscList (Can._aliases modul),
+            [ a
+                { Core._aliasInvariant = Expr.ctorNamed env body <$> Can.aliasInvariant alias,
+                  Core._aliasElements = map (Expr.fieldElement env) elements
+                }
+            | (name, alias@(Can.Alias _ body _ elements)) <- Map.toAscList (Can._aliases modul),
               Just a <- [lowerAlias home name alias]
             ],
           Core._moduleSignatures = Expr.signatures env valueDefs,

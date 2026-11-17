@@ -21,6 +21,7 @@ module AST.Canonical
     Def (..),
     Refinement (..),
     AliasRefinement (..),
+    FieldElement (..),
     RefinementStep (..),
     Enclosing (..),
     Decls (..),
@@ -463,9 +464,30 @@ data ExternBody = ExternBody [ExternImpl] Bool
 -- | A type alias: its variables, its body with any name taken off, and the
 -- name and predicate the body gives its value when it is refined, as
 -- @type alias Nat = (n : Int where 0 <= n)@ is (geng-lang @m4-refine.md@
--- §RF35, D867).
-data Alias = Alias [Name] Type (Maybe AliasRefinement)
+-- §RF35, D867). Its last part is the elements its record's fields name
+-- (geng-lang @m4-refine-wrap.md@ §WR32, Dgmk28), only on an alias with no
+-- parameters whose body is a closed record.
+data Alias = Alias [Name] Type (Maybe AliasRefinement) [FieldElement]
   deriving (Eq, Show)
+
+-- | An element of an array a record alias's field holds, named and refined
+-- there (geng-lang @m4-refine-wrap.md@ §WR32, Dgmk28): @cells : Array (c :
+-- Int where 0 <= c && c < 256)@. Its predicate reads the element's name and
+-- the record, named @_fe_record@, through its fields, as a field's predicate
+-- reads them (Dnene15). Two are the same when their field, names and source
+-- are, as two refinements are.
+data FieldElement = FieldElement
+  { _fe_field :: Name,
+    _fe_record :: Name,
+    _fe_name :: Name,
+    _fe_type :: Type,
+    _fe_predicate :: Expr,
+    _fe_source :: String
+  }
+  deriving (Show)
+
+instance Eq FieldElement where
+  a == b = _fe_field a == _fe_field b && _fe_record a == _fe_record b && _fe_name a == _fe_name b && _fe_source a == _fe_source b
 
 -- | A refined alias with no parameters whose body is a closed record: a type
 -- invariant (geng-lang @m4-refine-t1.md@ TO17, Dnene22), its predicate
@@ -473,7 +495,7 @@ data Alias = Alias [Name] Type (Maybe AliasRefinement)
 -- another alias is not one of its own: its shape is the other's, declared
 -- where that one is.
 aliasInvariant :: Alias -> Maybe AliasRefinement
-aliasInvariant (Alias vars body refinement) =
+aliasInvariant (Alias vars body refinement _) =
   case (vars, refinement, body) of
     ([], Just r, TRecord _ Nothing) -> Just r
     _ -> Nothing
@@ -719,8 +741,12 @@ data Export
 -- BINARY
 
 instance Binary Alias where
-  get = liftM3 Alias get get get
-  put (Alias a b c) = put a >> put b >> put c
+  get = liftM4 Alias get get get get
+  put (Alias a b c d) = put a >> put b >> put c >> put d
+
+instance Binary FieldElement where
+  get = FieldElement <$> get <*> get <*> get <*> get <*> getPredicate <*> get
+  put (FieldElement a b c d e f) = put a >> put b >> put c >> put d >> putPredicate e >> put f
 
 instance Binary AliasRefinement where
   get = liftM3 AliasRefinement get getPredicate get

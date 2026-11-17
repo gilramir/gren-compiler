@@ -222,10 +222,15 @@ unionToDoc localizer name (Docs.Union _ tvars ctors affine) =
    in D.hang 4 (D.sep (setup : zipWith (<+>) ("=" : repeat "|") (map ctorDoc ctors)))
 
 aliasToDoc :: L.Localizer -> Name.Name -> Docs.Alias -> D.Doc
-aliasToDoc localizer name (Docs.Alias _ tvars tipe named) =
+aliasToDoc localizer name (Docs.Alias _ tvars tipe named elements) =
   let declaration =
         "type" <+> "alias" <+> D.hsep (map D.fromName (name : tvars)) <+> "="
-   in D.hang 4 (D.sep [declaration, signatureDoc localizer named tipe])
+   in D.hang 4 (D.sep (declaration : signatureDoc localizer named tipe : map elementDoc elements))
+  where
+    -- An element a field names (geng-lang @m4-refine-wrap.md@ §WR32), after
+    -- the record: the field, and the element as a signature names one.
+    elementDoc (field, Docs.Named _ element source _) =
+      "--" <+> D.fromName field <+> "element" <+> D.fromName element <+> "where" <+> D.fromChars source
 
 valueToDoc :: L.Localizer -> Name.Name -> Docs.Value -> D.Doc
 valueToDoc localizer name (Docs.Value _ tipe named facts) =

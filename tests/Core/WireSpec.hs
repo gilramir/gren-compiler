@@ -125,21 +125,29 @@ spec = do
         refused ((moduleWith [bindOf (lit (LInt 1))]) {_moduleMeasures = [qual "b", qual "b"]})
 
     it "carries the record aliases a module declares (D630)" $
-      roundTrip ((moduleWith []) {_moduleAliases = [Alias (qual "Pair") ["a"] (TRecord [("x", TVar "a"), ("y", intType)] Nothing) Nothing, Alias (qual "Point") [] (TRecord [("x", intType)] Nothing) Nothing]})
+      roundTrip ((moduleWith []) {_moduleAliases = [Alias (qual "Pair") ["a"] (TRecord [("x", TVar "a"), ("y", intType)] Nothing) Nothing [], Alias (qual "Point") [] (TRecord [("x", intType)] Nothing) Nothing []]})
 
     it "carries a record alias's invariant (geng-lang m4-refine-t1.md TO17)" $
-      roundTrip ((moduleWith []) {_moduleAliases = [Alias (qual "Point") [] (TRecord [("x", intType)] Nothing) (Just pointInvariant)]})
+      roundTrip ((moduleWith []) {_moduleAliases = [Alias (qual "Point") [] (TRecord [("x", intType)] Nothing) (Just pointInvariant) []]})
 
     it "refuses an invariant not of the record, or on an alias with parameters" $
       do
-        refused ((moduleWith []) {_moduleAliases = [Alias (qual "Point") [] (TRecord [("x", intType)] Nothing) (Just pointInvariant {_namedPath = [StepResult]})]})
-        refused ((moduleWith []) {_moduleAliases = [Alias (qual "Pair") ["a"] (TRecord [("x", TVar "a")] Nothing) (Just pointInvariant)]})
+        refused ((moduleWith []) {_moduleAliases = [Alias (qual "Point") [] (TRecord [("x", intType)] Nothing) (Just pointInvariant {_namedPath = [StepResult]}) []]})
+        refused ((moduleWith []) {_moduleAliases = [Alias (qual "Pair") ["a"] (TRecord [("x", TVar "a")] Nothing) (Just pointInvariant) []]})
+
+    it "carries the elements a record alias's fields name (geng-lang m4-refine-wrap.md §WR32)" $
+      roundTrip ((moduleWith []) {_moduleAliases = [Alias (qual "Screen") [] screenType Nothing [cellsElement]]})
+
+    it "refuses a field's element not at its element, or on an alias with parameters" $
+      do
+        refused ((moduleWith []) {_moduleAliases = [Alias (qual "Screen") [] screenType Nothing [cellsElement {_feNamed = (_feNamed cellsElement) {_namedPath = [StepArg 0]}}]]})
+        refused ((moduleWith []) {_moduleAliases = [Alias (qual "Screen") ["a"] screenType Nothing [cellsElement]]})
 
     it "refuses aliases out of order" $
-      refused ((moduleWith []) {_moduleAliases = [Alias (qual "Point") [] (TRecord [("x", intType)] Nothing) Nothing, Alias (qual "Pair") [] (TRecord [("x", intType)] Nothing) Nothing]})
+      refused ((moduleWith []) {_moduleAliases = [Alias (qual "Point") [] (TRecord [("x", intType)] Nothing) Nothing [], Alias (qual "Pair") [] (TRecord [("x", intType)] Nothing) Nothing []]})
 
     it "refuses another module's alias" $
-      refused ((moduleWith []) {_moduleAliases = [Alias (QualName otherHome "Point") [] (TRecord [("x", intType)] Nothing) Nothing]})
+      refused ((moduleWith []) {_moduleAliases = [Alias (QualName otherHome "Point") [] (TRecord [("x", intType)] Nothing) Nothing []]})
 
     it "carries a signature's names, its paths, predicates and source text (D824)" $
       roundTrip ((moduleWith [bindOf (lit (LInt 1))]) {_moduleSignatures = [signatureAt 1, signatureAt 5]})
@@ -567,6 +575,14 @@ instanceDecl =
     }
 
 -- | A record alias's invariant, @point.x >= 0@ (geng-lang m4-refine-t1.md TO17).
+screenType :: Type
+screenType =
+  TRecord [("cells", TCon (qual "Array") [intType])] Nothing
+
+cellsElement :: FieldElement
+cellsElement =
+  FieldElement "cells" "screen" (Named [StepArg 0, StepElement] (Binder "c" intType (at 4 20 4 21)) (Just (Expr (EVar "c") intType (at 4 30 4 31))) (utf8 "0 <= c") False)
+
 pointInvariant :: Named
 pointInvariant =
   Named [StepArg 0] (Binder "point" (TRecord [("x", intType)] Nothing) (at 3 6 3 11)) (Just (Expr (EVar "point") (TRecord [("x", intType)] Nothing) (at 3 20 3 25))) (utf8 "point.x >= 0") False

@@ -207,13 +207,13 @@ isEquivalentShape (Docs.Union oldComment oldVars oldCtors _) (Docs.Union newComm
       let allEquivalent =
             zipWith
               isEquivalentAlias
-              (map (\t -> Docs.Alias oldComment oldVars t []) oldTypes)
-              (map (\t -> Docs.Alias newComment newVars t []) newTypes)
+              (map (\t -> Docs.Alias oldComment oldVars t [] []) oldTypes)
+              (map (\t -> Docs.Alias newComment newVars t [] []) newTypes)
        in length oldTypes == length newTypes
             && and allEquivalent
 
 isEquivalentAlias :: Docs.Alias -> Docs.Alias -> Bool
-isEquivalentAlias (Docs.Alias _ oldVars oldType oldNamed) (Docs.Alias _ newVars newType newNamed) =
+isEquivalentAlias (Docs.Alias _ oldVars oldType oldNamed oldElements) (Docs.Alias _ newVars newType newNamed newElements) =
   case diffType oldType newType of
     Nothing ->
       False
@@ -221,6 +221,9 @@ isEquivalentAlias (Docs.Alias _ oldVars oldType oldNamed) (Docs.Alias _ newVars 
       length oldVars == length newVars
         && isEquivalentRenaming (zip oldVars newVars ++ renamings)
         && map namedKey oldNamed == map namedKey newNamed
+        -- and the elements its fields name, the same way (geng-lang
+        -- @m4-refine-wrap.md@ §WR32)
+        && map (fmap namedKey) oldElements == map (fmap namedKey) newElements
 
 -- | A refined alias is the same only when its name and predicate are written
 -- the same (geng-lang @m4-refine.md@ §RF35, D872): its users' callers and
@@ -231,11 +234,11 @@ namedKey (Docs.Named _ name source _) =
 
 isEquivalentValue :: Docs.Value -> Docs.Value -> Bool
 isEquivalentValue (Docs.Value c1 t1 _ _) (Docs.Value c2 t2 _ _) =
-  isEquivalentAlias (Docs.Alias c1 [] t1 []) (Docs.Alias c2 [] t2 [])
+  isEquivalentAlias (Docs.Alias c1 [] t1 [] []) (Docs.Alias c2 [] t2 [] [])
 
 isEquivalentBinop :: Docs.Binop -> Docs.Binop -> Bool
 isEquivalentBinop (Docs.Binop c1 t1 a1 p1) (Docs.Binop c2 t2 a2 p2) =
-  isEquivalentAlias (Docs.Alias c1 [] t1 []) (Docs.Alias c2 [] t2 [])
+  isEquivalentAlias (Docs.Alias c1 [] t1 [] []) (Docs.Alias c2 [] t2 [] [])
     && a1 == a2
     && p1 == p2
 

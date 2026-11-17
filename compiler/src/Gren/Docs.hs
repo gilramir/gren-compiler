@@ -76,8 +76,10 @@ type Comment = Json.String
 
 -- | A type alias: its comment, variables and body with any name taken off,
 -- and the name and predicate of a refined alias (geng-lang @m4-refine.md@
--- §RF35, D867), one 'Named' whose path is empty, the whole body.
-data Alias = Alias Comment [Name.Name] Type.Type [Named]
+-- §RF35, D867), one 'Named' whose path is empty, the whole body; and the
+-- elements its record's fields name, each with its field, at path @[element]@
+-- (geng-lang @m4-refine-wrap.md@ §WR32).
+data Alias = Alias Comment [Name.Name] Type.Type [Named] [(Name.Name, Named)]
 
 -- | A custom type: its comment, variables and constructors, and whether it is
 -- declared @\@affine@ (geng-lang @m4-own.md@ D921).
@@ -315,7 +317,7 @@ caseDecoder =
 -- ALIAS JSON
 
 encodeAlias :: (Name.Name, Alias) -> E.Value
-encodeAlias (name, Alias comment args tipe names) =
+encodeAlias (name, Alias comment args tipe names elements) =
   E.object $
     [ "name" ==> E.name name,
       "comment" ==> E.string comment,
@@ -323,6 +325,10 @@ encodeAlias (name, Alias comment args tipe names) =
       "type" ==> Type.encode tipe
     ]
       ++ ["named" ==> E.list encodeNamed names | not (null names)]
+      ++ ["elements" ==> E.list encodeFieldElement elements | not (null elements)]
+  where
+    encodeFieldElement (field, n) =
+      E.object ["field" ==> E.name field, "named" ==> encodeNamed n]
 
 alias :: D.Decoder Error Alias
 alias =
@@ -331,6 +337,9 @@ alias =
     <*> D.field "args" (D.list nameDecoder)
     <*> D.field "type" typeDecoder
     <*> D.oneOf [D.field "named" (D.list namedDecoder), pure []]
+    <*> D.oneOf [D.field "elements" (D.list fieldElement), pure []]
+  where
+    fieldElement = (,) <$> D.field "field" nameDecoder <*> D.field "named" namedDecoder
 
 -- VALUE JSON
 
@@ -651,11 +660,12 @@ checkExport info name (A.At region export) =
       Result.throw (E.ClassNotDocumentable name region)
     Can.ExportAlias ->
       do
-        let (Can.Alias tvars tipe refinement) = _iAliases info ! name
+        let (Can.Alias tvars tipe refinement fieldElements) = _iAliases info ! name
             names = [Named [] (Can._ar_name r) (Can._ar_source r) False | Just r <- [refinement]]
+            elements = [(Can._fe_field fe, Named [Can.Element] (Can._fe_name fe) (Can._fe_source fe) False) | fe <- fieldElements]
         comment <- getComment region name info
         Result.ok $ \m ->
-          m {_aliases = Map.insert name (Alias comment tvars (Extract.fromType tipe) names) (_aliases m)}
+          m {_aliases = Map.insert name (Alias comment tvars (Extract.fromType tipe) names elements) (_aliases m)}
     Can.ExportUnionOpen ->
       do
         let (Can.Union tvars ctors _ _) = _iUnions info ! name

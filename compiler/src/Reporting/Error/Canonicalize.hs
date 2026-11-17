@@ -2093,7 +2093,7 @@ placeHint place =
     InAlias -> "and a type alias is refined only as the whole of its body, `type alias Nat = (n : Int where 0 <= n)` (D867)."
     InRecordField -> "and a record's field is refined by a predicate after its type, `index : Int where 0 <= index` (Dnene15)."
     InAnnotation -> "and a refined expression annotation waits until programs show it is wanted (D816)."
-    InTypeArgument -> "where it names a value the function takes or gives; an argument of a type is no such value, but for an `Array`'s or an `Array.Builder`'s element at a signature's argument or result, `Array (c : Int where 0 <= c)`."
+    InTypeArgument -> "where it names a value the function takes or gives; an argument of a type is no such value, but for an `Array`'s or an `Array.Builder`'s element at a signature's argument or result, `Array (c : Int where 0 <= c)`, or at a field of a record alias with no parameters (Dgmk28)."
     _ -> "and this is not one."
 
 commaList :: [String] -> String

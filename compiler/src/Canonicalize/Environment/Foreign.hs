@@ -190,7 +190,7 @@ aliasToType home name alias =
   aliasToTypeHelp home name <$> I.toPublicAlias alias
 
 aliasToTypeHelp :: ModuleName.Canonical -> Name.Name -> Can.Alias -> (Env.Type, Env.Exposed Env.Ctor)
-aliasToTypeHelp home _ (Can.Alias vars tipe refinement) =
+aliasToTypeHelp home _ (Can.Alias vars tipe refinement _) =
   (Env.Alias (length vars) home vars tipe refinement, Map.empty)
 
 -- BINOP

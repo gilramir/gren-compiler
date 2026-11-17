@@ -110,7 +110,8 @@ refineAliases :: Src.Module -> Env.Env -> Result i w Env.Env
 refineAliases module_ env0 =
   let refined env@(Env.Env home vs ts cs bs cls ms qvs qts qcs qcls qms sigs mss) (A.At _ (Src.Alias (A.At _ name) args tipe)) =
         do
-          (ctype, refinement) <- Type.canonicalizeAliasBody True env name tipe
+          (plain, _) <- Type.aliasFieldElements env (length args) name tipe
+          (ctype, refinement) <- Type.canonicalizeAliasBody True env name plain
           Result.ok $
             case refinement of
               Just _ -> Env.Env home vs (Map.insert name (Env.Specific home (Env.Alias (length args) home (map A.toValue args) ctype refinement)) ts) cs bs cls ms qvs qts qcs qcls qms sigs mss
@@ -300,7 +301,8 @@ addAlias env@(Env.Env home vs ts cs bs cls ms qvs qts qcs qcls qms sigs mss) scc
     Graph.AcyclicSCC alias@(A.At _ (Src.Alias (A.At _ name) _ tipe)) ->
       do
         args <- checkAliasFreeVars alias
-        (ctype, refinement) <- Type.canonicalizeAliasBody False env name tipe
+        (plain, _) <- Type.aliasFieldElements env (length args) name tipe
+        (ctype, refinement) <- Type.canonicalizeAliasBody False env name plain
         let one = Env.Specific home (Env.Alias (length args) home args ctype refinement)
         let ts1 = Map.insert name one ts
         Result.ok $ Env.Env home vs ts1 cs bs cls ms qvs qts qcs qcls qms sigs mss
@@ -433,9 +435,12 @@ canonicalizeAlias :: Env.Env -> A.Located Src.Alias -> Result i w ((Name.Name, C
 canonicalizeAlias env (A.At _ (Src.Alias (A.At _ name) args tipe)) =
   do
     let vars = map A.toValue args
-    (ctipe, refinement) <- Type.canonicalizeAliasBody True env name tipe
+    -- the elements its fields name (geng-lang @m4-refine-wrap.md@ §WR32)
+    (plain, elements) <- Type.aliasFieldElements env (length vars) name tipe
+    (ctipe, refinement) <- Type.canonicalizeAliasBody True env name plain
+    celements <- traverse (Type.canonicalizeFieldElement env ctipe) elements
     Result.ok
-      ((name, Can.Alias vars ctipe refinement), Dups.none)
+      ((name, Can.Alias vars ctipe refinement celements), Dups.none)
 
 -- CANONICALIZE UNION
 

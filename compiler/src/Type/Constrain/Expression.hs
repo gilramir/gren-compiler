@@ -5,6 +5,7 @@ module Type.Constrain.Expression
     constrainDef,
     constrainRecursiveDefs,
     constrainCtorRefinement,
+    constrainFieldElement,
   )
 where
 
@@ -686,6 +687,30 @@ constrainCtorRefinement argType (Can.AliasRefinement name predicate0 _) =
         { _rigidVars = [],
           _flexVars = flexes,
           _header = Map.singleton self (A.At region tipe),
+          _headerCon = CTrue,
+          _bodyCon = predicateCon
+        }
+
+-- | An element a record alias's field names (geng-lang @m4-refine-wrap.md@
+-- §WR32): its predicate a @Bool@, the record of the alias's body and the
+-- element of its type, each bound under a name no program can write, as a
+-- contract's is.
+constrainFieldElement :: Can.Type -> Can.FieldElement -> IO Constraint
+constrainFieldElement recordType (Can.FieldElement _ record name elementType predicate0 _) =
+  do
+    let region = Can.exprRegion predicate0
+        self = Name.fromChars "$refined"
+        element = Name.fromChars "$element"
+        predicate = renameLocal name element (renameLocal record self predicate0)
+        types = Map.fromList [(self, recordType), (element, elementType)]
+    recordTipe <- Instantiate.fromSrcType Map.empty recordType
+    elementTipe <- Instantiate.fromSrcType Map.empty elementType
+    predicateCon <- constrain Map.empty (atInt types predicate) (FromContext region (Refinement name) Type.bool)
+    return $
+      CLet
+        { _rigidVars = [],
+          _flexVars = [],
+          _header = Map.fromList [(self, A.At region recordTipe), (element, A.At region elementTipe)],
           _headerCon = CTrue,
           _bodyCon = predicateCon
         }

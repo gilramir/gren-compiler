@@ -785,11 +785,19 @@ repU32 _ [] = mempty
 repU32 tag ns = key tag WBytes <> packedRun (mconcat (map (varint . fromIntegral) ns))
 
 aliasEnc :: Alias -> Enc
-aliasEnc (Alias name params tipe invariant) =
+aliasEnc (Alias name params tipe invariant elements) =
   qual 1 name
     <> repText 2 params
     <> typ 3 tipe
     <> optMsg 4 namedEnc invariant
+    <> rep 5 fieldElementEnc elements
+
+-- | An element a record alias's field names (§WR32, Dgmk28).
+fieldElementEnc :: FieldElement -> Enc
+fieldElementEnc (FieldElement field record named) =
+  text 1 field
+    <> text 2 record
+    <> msg 3 (namedEnc named)
 
 recGroupEnc :: [QualName] -> Enc
 recGroupEnc names = repQual 1 names

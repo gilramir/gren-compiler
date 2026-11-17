@@ -1109,19 +1109,33 @@ strictlyAscending xs = and (zipWith (<) xs (drop 1 xs))
 
 aliasP :: P Alias
 aliasP =
-  message "Alias" 3 $
+  message "Alias" 5 $
     do
       name <- qual "name" 1
       params <- repText "params" 2
       tipe <- typ "type" 3
       here <- offset
       invariant <- optMsg "invariant" 4 namedP
+      elementsAt <- offset
+      elements <- rep "elements" 5 fieldElementP
       case invariant of
         Just n
           | _namedPath n /= [StepArg 0] || not (null params) ->
               failAt here "an alias's invariant is not of its record, or the alias has parameters"
-        _ ->
-          pure (Alias name params tipe invariant)
+        _
+          | any (\fe -> _namedPath (_feNamed fe) /= [StepArg 0, StepElement]) elements || (not (null elements) && not (null params)) ->
+              failAt elementsAt "an alias's field element is not of its record's field, or the alias has parameters"
+          | otherwise ->
+              pure (Alias name params tipe invariant elements)
+
+-- | An element a record alias's field names (§WR32, Dgmk28).
+fieldElementP :: P FieldElement
+fieldElementP =
+  message "FieldElement" 3 $
+    FieldElement
+      <$> text "field" 1
+      <*> text "record" 2
+      <*> msg "named" 3 namedP
 
 -- THE PROGRAM
 

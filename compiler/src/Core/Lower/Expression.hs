@@ -54,6 +54,7 @@ module Core.Lower.Expression
     signatures,
     typed,
     ctorNamed,
+    fieldElement,
     pattern,
     span,
   )
@@ -1192,6 +1193,24 @@ ctorNamed env argType (Can.AliasRefinement name predicate@(Can.Expr _ region _) 
       Core._namedPredicate = Just (expr env predicate),
       Core._namedSource = Utf8.fromChars source,
       Core._namedTaken = False
+    }
+
+-- | An element a record alias's field names, as its Core alias carries it
+-- (geng-lang @m4-refine-wrap.md@ §WR32): the element at @[StepArg 0,
+-- StepElement]@, at the predicate's span.
+fieldElement :: Env -> Can.FieldElement -> Core.FieldElement
+fieldElement env (Can.FieldElement field record name elementTipe predicate@(Can.Expr _ region _) source) =
+  Core.FieldElement
+    { Core._feField = field,
+      Core._feRecord = record,
+      Core._feNamed =
+        Core.Named
+          { Core._namedPath = [Core.StepArg 0, Core.StepElement],
+            Core._namedBinder = Core.Binder name (lowerType elementTipe) (span env region),
+            Core._namedPredicate = Just (expr env predicate),
+            Core._namedSource = Utf8.fromChars source,
+            Core._namedTaken = False
+          }
     }
 
 -- | A definition and every definition in its body, at any depth.

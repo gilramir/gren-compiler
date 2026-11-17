@@ -219,10 +219,15 @@ number modul =
 -- | A record alias's invariant (geng-lang @m4-refine-t1.md@ TO17), numbered
 -- as a constructor's contract is.
 aliasInvariant :: Can.Alias -> Numbering Can.Alias
-aliasInvariant alias@(Can.Alias vars body _) =
-  case Can.aliasInvariant alias of
-    Just r -> Can.Alias vars body . Just <$> ctorRefinement r
-    Nothing -> pure alias
+aliasInvariant alias@(Can.Alias vars body _ elements) =
+  do
+    invariant <-
+      case Can.aliasInvariant alias of
+        Just r -> Just <$> ctorRefinement r
+        Nothing -> pure (let Can.Alias _ _ r _ = alias in r)
+    -- and each element its fields name (geng-lang @m4-refine-wrap.md@ §WR32)
+    numbered <- traverse (\fe -> (\p -> fe {Can._fe_predicate = p}) <$> expr (Can._fe_predicate fe)) elements
+    pure (Can.Alias vars body invariant numbered)
 
 -- | A constructor's contract (geng-lang @m4-refine-t1.md@ TO13), whose
 -- predicate is typed and elaborated as a signature's is.

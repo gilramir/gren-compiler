@@ -35,6 +35,7 @@ module Core.AST
     Meant (..),
     DataDecl (..),
     Alias (..),
+    FieldElement (..),
     Signature (..),
     Named (..),
     Step (..),
@@ -499,7 +500,21 @@ data Alias = Alias
     -- the alias's shape (geng-lang @m4-refine-t1.md@ TO17, Dnene22): its
     -- record named as the refinement names it, at path @[StepArg 0]@, as a
     -- constructor's contract is. No pass reads it.
-    _aliasInvariant :: !(Maybe Named)
+    _aliasInvariant :: !(Maybe Named),
+    -- | The elements its record's fields name (geng-lang
+    -- @m4-refine-wrap.md@ §WR32, Dgmk28), in the order of the fields.
+    _aliasElements :: ![FieldElement]
+  }
+  deriving (Eq, Show)
+
+-- | An element of the array a record alias's field holds, named and refined
+-- there (geng-lang @m4-refine-wrap.md@ §WR32, Dgmk28): the field, the name the
+-- predicate reads the record by, and the element, at path @[StepArg 0,
+-- StepElement]@, its predicate reading the element and the record.
+data FieldElement = FieldElement
+  { _feField :: !Name,
+    _feRecord :: !Name,
+    _feNamed :: !Named
   }
   deriving (Eq, Show)
 

@@ -158,13 +158,22 @@ typedEntry b =
 
 -- | A record alias (D630): its name, its parameters and its body.
 alias :: Options -> Alias -> B.Builder
-alias opts (Alias n params tipe invariant) =
+alias opts (Alias n params tipe invariant elements) =
   qual n
     <> mconcat [" " <> name p | p <- params]
     <> " = "
     <> typeToBuilder opts tipe
     <> maybe "" invariantOf invariant
+    <> mconcat (map elementOf elements)
   where
+    -- An element a field names (geng-lang m4-refine-wrap.md §WR32).
+    elementOf fe =
+      "\n      "
+        <> name (_feRecord fe)
+        <> "."
+        <> name (_feField fe)
+        <> " element "
+        <> invariantOf (_feNamed fe)
     -- A record alias's invariant (geng-lang m4-refine-t1.md TO17).
     invariantOf nd =
       "\n      "

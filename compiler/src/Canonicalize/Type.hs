@@ -5,6 +5,9 @@ module Canonicalize.Type
     checkBody,
     canonicalize,
     canonicalizeAliasBody,
+    aliasFieldElements,
+    canonicalizeFieldElement,
+    FieldElementSrc,
     canonicalizeVariantArg,
     addFreeVars,
     equatesConditions,
@@ -648,6 +651,110 @@ lowerFirst name =
   case Name.toChars name of
     c : rest -> Name.fromChars (Char.toLower c : rest)
     [] -> name
+
+-- FIELD ELEMENTS
+
+-- | An element a record alias's field names (geng-lang @m4-refine-wrap.md@
+-- §WR32, Dgmk28), as written: the field, the element's name, its type and
+-- its predicate read through the record named @_fes_record@, as a field's
+-- predicate is ('fieldPredicates').
+data FieldElementSrc = FieldElementSrc
+  { _fes_field :: Name.Name,
+    _fes_record :: Name.Name,
+    _fes_name :: A.Located Name.Name,
+    _fes_type :: Src.Type,
+    _fes_predicate :: (Src.Expr, String)
+  }
+
+-- | A record alias's body with the elements its fields name taken off, and
+-- those elements (geng-lang @m4-refine-wrap.md@ §WR32, Dgmk28): @cells :
+-- Array (c : Int where 0 <= c && c < 256)@ is the field @cells : Array Int@
+-- and an element of it. Only an alias with no parameters whose body is a
+-- closed record has them, as only such an alias has an invariant (TO17);
+-- anywhere else a named element is refused where 'canonicalize' meets it, as
+-- before. The record is named as the alias's invariant names it: the name
+-- written around it, or the alias's, lowercased.
+aliasFieldElements :: Env.Env -> Int -> Name.Name -> Src.Type -> Result i w (Src.Type, [FieldElementSrc])
+aliasFieldElements env arity alias srcType =
+  if arity /= 0 then Result.ok (srcType, []) else go (lowerFirst alias) srcType
+  where
+    go base whole@(A.At region tipe) =
+      case tipe of
+        Src.TParens inner comments ->
+          (\(t, es) -> (A.At region (Src.TParens t comments), es)) <$> go base inner
+        Src.TNamed takenAt name inner maybePredicate ->
+          (\(t, es) -> (A.At region (Src.TNamed takenAt name t maybePredicate), es)) <$> go (A.toValue name) inner
+        Src.TRecord fields Nothing ->
+          do
+            let names = [A.toValue name | (name, _, _) <- fields]
+            found <- traverse (field base names) fields
+            Result.ok (A.At region (Src.TRecord (map fst found) Nothing), concatMap snd found)
+        _ ->
+          Result.ok (whole, [])
+    field base names (name, fieldType@(A.At at t), comments) =
+      case t of
+        Src.TWhere inner predicate ->
+          do
+            found <- elementOf base names (A.toValue name) inner
+            Result.ok $ case found of
+              Just (plain, element) -> ((name, A.At at (Src.TWhere plain predicate), comments), [element])
+              Nothing -> ((name, fieldType, comments), [])
+        _ ->
+          do
+            found <- elementOf base names (A.toValue name) fieldType
+            Result.ok $ case found of
+              Just (plain, element) -> ((name, plain, comments), [element])
+              Nothing -> ((name, fieldType, comments), [])
+    elementOf base names fieldName (A.At region tipe) =
+      case tipe of
+        Src.TParens inner _ ->
+          elementOf base names fieldName inner
+        Src.TType at name [(comments, arg)]
+          | isNamed arg ->
+              container base names fieldName arg (\plain -> A.At region (Src.TType at name [(comments, plain)])) name =<< Env.findType at env name
+        Src.TTypeQual at home name [(comments, arg)]
+          | isNamed arg ->
+              container base names fieldName arg (\plain -> A.At region (Src.TTypeQual at home name [(comments, plain)])) name =<< Env.findTypeQual at env home name
+        _ ->
+          Result.ok Nothing
+    container base names fieldName arg rebuild name info =
+      case (containerOf name info, unparen arg) of
+        (Just _, A.At _ (Src.TNamed takenAt elementName inner maybePredicate)) ->
+          do
+            maybe (Result.ok ()) (\at -> Result.throw (Error.TakenMisplaced at Error.TakenInAlias)) takenAt
+            case maybePredicate of
+              Nothing ->
+                Result.throw (Error.RefinementNameUnused (A.toRegion elementName) (A.toValue elementName))
+              Just (predicate, text) ->
+                do
+                  -- the element's name hides a field's of the same name
+                  let fields = filter (/= A.toValue elementName) names
+                  case [at | at@(A.At _ n) <- bareNames predicate, n `notElem` (A.toValue elementName : fields)] of
+                    A.At at n : _ -> Result.throw (Error.FieldRefinementUnknown at n fields)
+                    [] -> Result.ok ()
+                  Result.ok $
+                    Just
+                      ( rebuild inner,
+                        FieldElementSrc fieldName base elementName inner (throughRecord base fields predicate, prefixFields base fields text)
+                      )
+        _ ->
+          Result.ok Nothing
+    unparen whole@(A.At _ tipe) =
+      case tipe of
+        Src.TParens inner _ -> unparen inner
+        _ -> whole
+
+-- | An element a record alias's field names, canonicalized against the
+-- alias's record type (geng-lang @m4-refine-wrap.md@ §WR32): its predicate
+-- reads the element, and the record as a result's element reads the result.
+canonicalizeFieldElement :: Env.Env -> Can.Type -> FieldElementSrc -> Result i w Can.FieldElement
+canonicalizeFieldElement env recordType (FieldElementSrc fieldName base name@(A.At region _) srcType (predicate, text)) =
+  do
+    elementType <- canonicalize Error.InTypeArgument env srcType
+    let record = Named region [Can.Result] (A.At region base) recordType Nothing "" Nothing False Nothing
+        element = Named region [Can.Result, Can.Element] name elementType (Just predicate) text Nothing False Nothing
+    cpredicate <- canonicalizePredicate env (Scope element [record, element] []) predicate
+    Result.ok (Can.FieldElement fieldName base (A.toValue name) elementType cpredicate text)
 
 positionType :: Env.Env -> [Can.RefinementStep] -> Src.Type -> Result i w (Can.Type, [Named])
 positionType env path srcType =

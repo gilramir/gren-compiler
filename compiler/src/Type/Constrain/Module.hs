@@ -21,8 +21,10 @@ constrain (Can.Module _ _ _ decls unions aliases _ instances _ _ _ _ _ ctorRefin
     contracts <- constrainCtorRefinements unions ctorRefinements
     -- Each record alias's invariant (geng-lang m4-refine-t1.md TO17), typed
     -- as a contract is, its record the alias's body.
-    invariants <- traverse (\(Can.Alias _ body _, r) -> Expr.constrainCtorRefinement body r) [(a, r) | a <- Map.elems aliases, Just r <- [Can.aliasInvariant a]]
-    constrainDecls decls (if null (contracts ++ invariants) then inner else CAnd (contracts ++ invariants ++ [inner]))
+    invariants <- traverse (\(Can.Alias _ body _ _, r) -> Expr.constrainCtorRefinement body r) [(a, r) | a <- Map.elems aliases, Just r <- [Can.aliasInvariant a]]
+    -- and each element its fields name (geng-lang m4-refine-wrap.md §WR32)
+    elements <- traverse (uncurry Expr.constrainFieldElement) [(body, fe) | Can.Alias [] body _ fes <- Map.elems aliases, fe <- fes]
+    constrainDecls decls (if null (contracts ++ invariants ++ elements) then inner else CAnd (contracts ++ invariants ++ elements ++ [inner]))
 
 -- | Each constructor's contract (geng-lang @m4-refine-t1.md@ TO13), where the
 -- module's own definitions are in scope, as an instance method is, since a
