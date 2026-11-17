@@ -49,6 +49,11 @@ version = "0.1.0"
 path = "../../../packages/refine"
 
 [[package]]
+name = "github.com/geng-language/sat"
+version = "0.1.0"
+path = "../../../packages/sat"
+
+[[package]]
 name = "github.com/geng-language/stream"
 version = "0.1.0"
 path = "../../../packages/stream"

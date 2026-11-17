@@ -19,6 +19,7 @@ runtime = "node"
 "github.com/geng-language/c-backend" = { path = "../../../packages/c-backend" }
 "github.com/geng-language/core-wire" = { path = "../../../packages/core-wire" }
 "github.com/geng-language/refine" = { path = "../../../packages/refine" }
+"github.com/geng-language/sat" = { path = "../../../packages/sat" }
 "github.com/geng-language/own" = { path = "../../../packages/own" }
 "github.com/geng-language/protobuf" = { path = "../../../packages/protobuf" }
 "github.com/geng-language/stream" = { path = "../../../packages/stream" }
