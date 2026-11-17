@@ -265,10 +265,11 @@ remainders =
   map Name.fromChars ["modBy", "divFloor", "remainderBy"]
 
 -- | @Bitwise@'s methods a predicate may call, by a qualified name (geng-lang
--- @m4-refine-wrap.md@ §WR12): @complement@ of one operand, the rest of two.
+-- @m4-refine-wrap.md@ §WR12, §WR27): @complement@ and @popCount@ of one
+-- operand, the rest of two.
 bitOperations :: [Name.Name]
 bitOperations =
-  map Name.fromChars ["and", "or", "xor", "complement", "shiftLeftBy", "shiftRightBy", "shiftRightZfBy"]
+  map Name.fromChars ["and", "or", "xor", "complement", "popCount", "shiftLeftBy", "shiftRightBy", "shiftRightZfBy"]
 
 operand :: Parser E.TParenthesis (Src.Expr, A.Position)
 operand =
@@ -326,12 +327,13 @@ operand =
             Src.VarQual Src.LowVar _ name
               | name `elem` bitOperations ->
                   -- @Bitwise.and c x@ and the rest of two operands, and
-                  -- @Bitwise.complement x@ of one, each operand as a
-                  -- remainder's (geng-lang @m4-refine-wrap.md@ §WR12)
+                  -- @Bitwise.complement x@ and @Bitwise.popCount x@ of one,
+                  -- each operand as a remainder's (geng-lang
+                  -- @m4-refine-wrap.md@ §WR12, §WR27)
                   do
                     commentsA <- Space.chompAndCheckIndent E.TParenthesisSpace E.TParenthesisPredicate
                     (a, aEnd) <- remainderOperand
-                    if name == Name.fromChars "complement"
+                    if name `elem` map Name.fromChars ["complement", "popCount"]
                       then return (A.at start aEnd (Src.Call func [(commentsA, a)]), aEnd)
                       else do
                         commentsB <- Space.chompAndCheckIndent E.TParenthesisSpace E.TParenthesisPredicate

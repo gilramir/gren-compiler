@@ -63,7 +63,6 @@ data Error
   | RefinementNameUnused A.Region Name.Name
   | RefinementNameNotInt A.Region Name.Name
   | RefinementNotMeasure A.Region Name.Name Name.Name
-  | RefinementBitsByValue A.Region Name.Name Name.Name
   | RefinementNoSuchField A.Region Name.Name Name.Name [Name.Name]
   | RefinementNotCore A.Region Name.Name
   | RefinementNonlinear A.Region
@@ -582,22 +581,6 @@ toReport source err =
             D.reflow $
               "A refinement may apply only a measure, each to a name or a name's field, so that the checker knows what each means: core's `Array.length`, `Array.Builder.length`, `Bytes.length`, `Bytes.Owned.length`, `String.count`, `Dict.count`, `Set.count`, `Maybe.isJust` and `Result.isOk`, or a function declared `@measure`, applied to the type it measures."
           )
-    RefinementBitsByValue region prefix name ->
-      let shift = Name.toChars name `notElem` ["and", "or", "xor"]
-       in Report.Report "BIT OPERATION BY A VALUE" region [] $
-            Code.toSnippet
-              source
-              region
-              Nothing
-              ( D.reflow $
-                  "This refinement calls `" ++ Name.toChars prefix ++ "." ++ Name.toChars name ++ "` " ++ (if shift then "with a count that names a value:" else "with no operand that is a constant:"),
-                D.reflow $
-                  "A refinement reads a bit operation only by a constant, a mask or a count with no name in it, like `"
-                    ++ Name.toChars prefix
-                    ++ (if shift then "." ++ Name.toChars name ++ " 8 x`" else "." ++ Name.toChars name ++ " 255 x`")
-                    ++ ", since that is a sum of remainders the checker can reason about. "
-                    ++ (if shift then "A shift by a value is beyond it." else "An operation between two values is beyond it.")
-              )
     RefinementNoSuchField region record field fields ->
       Report.Report "NO SUCH FIELD IN A REFINEMENT" region [] $
         Code.toSnippet
