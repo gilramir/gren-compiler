@@ -239,14 +239,24 @@ generate env (Core.Expr value tipe sp) =
           JsExpr (ctor env pos name tag args)
         Core.ERecord fields ->
           JsExpr (record env sp fields)
-        -- A helper the backend emits in every program (D288): it was kernel
-        -- `Utils`'s, which no link edge reached, so a program got it only
-        -- through whatever else happened to import that file.
+        -- An update is `{ ...base, f: v }`, where it was a call of a helper,
+        -- `_Record_update`, emitted in every program (D288): the helper
+        -- copied with `for … in`, key by key, at one site that saw every
+        -- record's shape, and V8 kept a copy past 19 fields as a dictionary
+        -- (geng-lang `open-items.md`). One `Core.Pass.InPlace` marked is
+        -- `_Record_assign`, which writes the fields into the base.
         Core.EUpdate base fields w ->
           JsExpr $
-            JS.Call
-              (JS.Ref (JsName.fromLocalHumanReadable (if w == Core.InPlace then "_Record_assign" else "_Record_update")))
-              [jsExpr env base, record env sp fields]
+            if w == Core.InPlace
+              then JS.Call (JS.Ref (JsName.fromLocalHumanReadable "_Record_assign")) [jsExpr env base, record env sp fields]
+              else
+                JS.TrackedUpdate
+                  (_home env)
+                  (region sp)
+                  (jsExpr env base)
+                  [ (A.At (region sp) (generateField (_mode env) name), jsExpr env fieldValue)
+                  | (name, fieldValue) <- fields
+                  ]
         Core.EAccess base name ->
           JsExpr (JS.TrackedAccess (jsExpr env base) (_home env) pos (generateField (_mode env) name))
         Core.EArray items ->

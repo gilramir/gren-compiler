@@ -1413,33 +1413,15 @@ function _Program_duplicate(moduleName) {
 }
 |]
 
--- | Record update, which @Generate.CoreJS.Expression@ writes for every
--- @{ r | f = v }@ (D288, @m1b-source.md@ §SO24). It was @_Utils_update@ in
--- @core@'s kernel, and nothing linked @Utils.js@ because of it: a program
--- reached the file through the import chain that began at @Scheduler.js@, and
--- step 8b's first build is what found that out.
---
--- @_Record_assign@ is an update "Core.Pass.InPlace" marked (geng-lang
+-- | @_Record_assign@ is an update "Core.Pass.InPlace" marked (geng-lang
 -- @m4-puritty.md@ §VA17, D984): the fields written into the record it is
 -- given, which nothing reads again. The fields' values are an object built
--- before the first is written, so one may read the record as it was.
+-- before the first is written, so one may read the record as it was. Any
+-- other update is written where it is, as @{ ...base, f: v }@
+-- (@Generate.CoreJS.Expression@); it was @_Record_update@ here (D288).
 recordHelpers :: B.Builder
 recordHelpers =
   [r|
-function _Record_update(oldRecord, updatedFields) {
-  var newRecord = {};
-
-  for (var key in oldRecord) {
-    newRecord[key] = oldRecord[key];
-  }
-
-  for (var key in updatedFields) {
-    newRecord[key] = updatedFields[key];
-  }
-
-  return newRecord;
-}
-
 function _Record_assign(record, updatedFields) {
   for (var key in updatedFields) {
     record[key] = updatedFields[key];

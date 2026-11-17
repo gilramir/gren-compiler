@@ -51,6 +51,11 @@ data Expr
   | TrackedArray ModuleName.Canonical A.Region [Expr]
   | Object [(Name, Expr)]
   | TrackedObject ModuleName.Canonical A.Region [(A.Located Name, Expr)]
+  | -- | @{ ...base, f: v }@: a record update (D288; geng-lang
+    -- @open-items.md@). V8 copies the base's shape at each site, where a
+    -- @for … in@ copy built the object key by key and kept it as a
+    -- dictionary past 19 fields.
+    TrackedUpdate ModuleName.Canonical A.Region Expr [(A.Located Name, Expr)]
   | Ref Name
   | TrackedRef ModuleName.Canonical A.Position Name Name
   | Access Expr Name -- foo.bar
@@ -570,6 +575,14 @@ fromExpr level@(Level indent nextLevel) grouping expression builder =
     TrackedObject moduleName (A.Region start (A.Position endLine endCol)) fields ->
       builder
         & addTrackedByteString moduleName start "{ "
+        & commaSepExpr (trackedFromField level moduleName) fields
+        & addAscii " "
+        & addTrackedByteString moduleName (A.Position endLine (endCol - 1)) "}"
+    TrackedUpdate moduleName (A.Region start (A.Position endLine endCol)) base fields ->
+      builder
+        & addTrackedByteString moduleName start "{ ..."
+        & fromExpr level Whatever base
+        & addAscii ", "
         & commaSepExpr (trackedFromField level moduleName) fields
         & addAscii " "
         & addTrackedByteString moduleName (A.Position endLine (endCol - 1)) "}"
