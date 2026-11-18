@@ -583,7 +583,7 @@ toReport source err =
           ( D.reflow $
               "This refinement reads `" ++ Name.toChars name ++ "` directly, and it is not an integer or a `Bool`:",
             D.reflow $
-              "A refinement's arithmetic and comparisons are on integers, `Int` or one of `Int8`, `UInt8`, `Int16`, `UInt16`, `UInt32`, `Int64` and `UInt64`, and a `Bool` is a condition. An argument of any other type is read through a measure, `Array.length`, `Bytes.length`, `String.count`, `Dict.count` or `Set.count`."
+              "A refinement's arithmetic and comparisons are on integers, `Int` or one of `Int8`, `UInt8`, `Int16`, `UInt16`, `UInt32`, `Int64`, `UInt64` and `BigInt`, and a `Bool` is a condition. An argument of any other type is read through a measure, `Array.length`, `Bytes.length`, `String.count`, `Dict.count` or `Set.count`."
           )
     RefinementNotMeasure region prefix name ->
       Report.Report "NOT A MEASURE" region [] $

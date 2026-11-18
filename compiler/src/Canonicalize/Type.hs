@@ -1328,14 +1328,15 @@ findName region scope name =
     SeenOnlyByElement -> Result.throw (Error.RefinementElementOutOfScope region name)
     Unknown seen -> Result.throw (Error.RefinementNameUnknown region name seen)
 
--- | One of the eight integer types, which a predicate may read directly
--- (geng-lang @m4-refine-wrap.md@ §WR15, Dgmk15; D822 allowed 'Int' alone).
+-- | One of the nine integer types, which a predicate may read directly
+-- (geng-lang @m4-refine-wrap.md@ §WR15, Dgmk15; D822 allowed 'Int' alone;
+-- 'BigInt', §WR36, Dgmk30).
 isInteger :: Can.Type -> Bool
 isInteger tipe =
   case Type.iteratedDealias tipe of
     Can.TType home name [] ->
       home == ModuleName.basics
-        && Name.toChars name `elem` ["Int", "Int8", "UInt8", "Int16", "UInt16", "UInt32", "Int64", "UInt64"]
+        && Name.toChars name `elem` ["Int", "Int8", "UInt8", "Int16", "UInt16", "UInt32", "Int64", "UInt64", "BigInt"]
     _ -> False
 
 -- | A 'Bool' read directly is a condition: @not keep || room > 0@ (Dnene29).
