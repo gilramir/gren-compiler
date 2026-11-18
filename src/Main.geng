@@ -1653,7 +1653,6 @@ checksCommand context compilerPath opts resolved =
                         startBackend context compilerPath extra
                             |> Task.andThen (talkHeld context { headless = True, encodedCommand = Compiler.Backend.encodeCommand { interactiveSession = False, pathToString = context.pathToString } command } verdict)
                     )
-                    |> Task.map (\_ -> 0)
             )
 
 
