@@ -152,7 +152,9 @@ provided =
       Core.QualName ModuleName.bytesOwned "Owned",
       Core.QualName ModuleName.taskInternal "Task",
       Core.QualName ModuleName.source "Source",
-      Core.QualName ModuleName.process "Id"
+      Core.QualName ModuleName.process "Id",
+      -- Dgmk30's integer of any size: a pointer to the runtime's limbs.
+      Core.QualName ModuleName.basics "BigInt"
     ]
 
 -- | The type a variable of this shape becomes in a copy.

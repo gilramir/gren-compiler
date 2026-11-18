@@ -1141,7 +1141,7 @@ isNumeric tipe =
   case tipe of
     T.Type home name []
       | home == ModuleName.basics ->
-          name `elem` [Name.int, Name.float, Name.int64, Name.uint32, Name.uint64, Name.float32, Name.int8, Name.uint8, Name.int16, Name.uint16]
+          name `elem` [Name.int, Name.float, Name.int64, Name.uint32, Name.uint64, Name.bigInt, Name.float32, Name.int8, Name.uint8, Name.int16, Name.uint16]
     T.Alias _ _ _ real ->
       isNumeric real
     _ ->

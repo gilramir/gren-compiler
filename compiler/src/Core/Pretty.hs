@@ -475,6 +475,7 @@ literal l =
     LInt64 n -> B.int64Dec n <> "i64"
     LUInt32 n -> B.word32Dec n <> "u32"
     LUInt64 n -> B.word64Dec n <> "u64"
+    LBigInt n -> B.integerDec n <> "big"
     LFloat d -> B.doubleDec d <> "f64"
     LFloat32 f -> B.floatDec f <> "f32"
     LChar c -> "char#" <> B.int32Dec c

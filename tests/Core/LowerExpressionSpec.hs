@@ -74,6 +74,8 @@ spec = do
       Literal.int int64T 1 `shouldBe` Core.LInt64 1
       Literal.int uint32T 4294967295 `shouldBe` Core.LUInt32 4294967295
       Literal.int uint64T 42 `shouldBe` Core.LUInt64 42
+      -- Dgmk30: a `BigInt` keeps every digit, past every fixed width.
+      Literal.int bigIntT (2 ^ (100 :: Int)) `shouldBe` Core.LBigInt (2 ^ (100 :: Int))
 
     it "leaves a literal at a type variable an Int" $
       -- The body of `f : Num a => a -> a` that says `x + 1` has no width to
@@ -407,6 +409,9 @@ uint32T = basicsType "UInt32"
 
 uint64T :: Core.Type
 uint64T = basicsType "UInt64"
+
+bigIntT :: Core.Type
+bigIntT = basicsType "BigInt"
 
 basicsType :: Name.Name -> Core.Type
 basicsType name = Core.TCon (Core.QualName ModuleName.basics name) []

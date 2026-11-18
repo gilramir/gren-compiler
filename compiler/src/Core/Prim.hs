@@ -11,7 +11,9 @@
 -- > owns. Everything else in @core@ is Geng source.
 --
 -- D582 (geng-lang @m3-fold.md@ §FL10) adds a @Dict@ node's owner, which
--- D579's transient keeps where the backend chooses: 'DictPrim'.
+-- D579's transient keeps where the backend chooses: 'DictPrim'. Dgmk30
+-- (geng-lang @m4-refine-wrap.md@) adds @BigInt@, each platform's own
+-- integer of any size: 'BigPrim'.
 --
 -- Three things follow, and they are why this list is as short as it is:
 --
@@ -49,6 +51,7 @@ module Core.Prim
     TransientPrim (..),
     TaskPrim (..),
     DictPrim (..),
+    BigPrim (..),
 
     -- * The table
     allPrims,
@@ -573,6 +576,34 @@ data DictPrim
   | DictEditValue
   deriving (Eq, Ord, Show, Enum, Bounded)
 
+-- | A @BigInt@: an integer of any size, JavaScript's @BigInt@, an Erlang
+-- integer, and natively a limb array the C runtime owns (geng-lang
+-- @m4-refine-wrap.md@ Dgmk30). Nothing wraps. @quot@ and @rem@ truncate, as
+-- 'IDiv' and 'IRem' do, with a non-zero divisor as a precondition; @and@, @or@
+-- and @xor@ read a negative value as two's complement of unbounded width, as
+-- JavaScript and Erlang do; @shl@ and @shr@ take an @Int@ count, @0@ or more
+-- as a precondition, and @shr@ floors. @big_to_i64@ is the low 64 bits as two's
+-- complement. Everything else, parsing and printing among it, is Geng.
+-- __Appended__ after every other primitive.
+data BigPrim
+  = BigAdd
+  | BigSub
+  | BigMul
+  | BigNeg
+  | BigQuot
+  | BigRem
+  | BigEq
+  | BigLt
+  | BigAnd
+  | BigOr
+  | BigXor
+  | BigShl
+  | BigShr
+  | BigFromI32
+  | BigFromI64
+  | BigToI64
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
 data PrimOp
   = IntOp !IntType !IntPrim
   | FloatOp !FloatType !FloatPrim
@@ -583,6 +614,7 @@ data PrimOp
   | TransientOp !TransientPrim
   | TaskOp !TaskPrim
   | DictOp !DictPrim
+  | BigOp !BigPrim
   | -- | The barrier. No Core→Core pass may eliminate, duplicate, hoist or
     -- reorder it against another 'DebugLog' or a @task_@ boundary (S8). Dev
     -- builds only.
@@ -663,6 +695,8 @@ allPrims =
     ++ map TransientOp [TrPushUtf8, TrSpanMasked, TrAppendNarrowed]
     -- Appended by Dgmk14 (geng-lang m4-refine-wrap.md §WR14).
     ++ [IntOp t IPopcnt | t <- [minBound .. maxBound]]
+    -- Appended by Dgmk30 (geng-lang m4-refine-wrap.md).
+    ++ map BigOp [minBound .. maxBound]
 
 -- | The spelling @core@ uses in an @\@prim@ declaration: @\<type\>_\<op\>@.
 primName :: PrimOp -> Text
@@ -677,6 +711,7 @@ primName op =
     TransientOp p -> "tr_" <> transientPrimName p
     TaskOp p -> taskPrimName p
     DictOp p -> "dict_" <> dictPrimName p
+    BigOp p -> bigPrimName p
     DebugLog -> "debug_log"
 
 -- | 'primName' as a 'Name.Name', which is the form an error report and a
@@ -893,6 +928,26 @@ dictPrimName p =
     DictEdit -> "edit"
     DictEditValue -> "edit_value"
 
+bigPrimName :: BigPrim -> Text
+bigPrimName p =
+  case p of
+    BigAdd -> "big_add"
+    BigSub -> "big_sub"
+    BigMul -> "big_mul"
+    BigNeg -> "big_neg"
+    BigQuot -> "big_quot"
+    BigRem -> "big_rem"
+    BigEq -> "big_eq"
+    BigLt -> "big_lt"
+    BigAnd -> "big_and"
+    BigOr -> "big_or"
+    BigXor -> "big_xor"
+    BigShl -> "big_shl"
+    BigShr -> "big_shr"
+    BigFromI32 -> "i32_to_big"
+    BigFromI64 -> "i64_to_big"
+    BigToI64 -> "big_to_i64"
+
 nameTable :: Map.Map Text PrimOp
 nameTable = Map.fromList [(primName p, p) | p <- allPrims]
 
@@ -1092,4 +1147,11 @@ primArity op =
         DictEdit -> 5
         -- owner, node, value
         DictEditValue -> 3
+    BigOp p ->
+      case p of
+        BigNeg -> 1
+        BigFromI32 -> 1
+        BigFromI64 -> 1
+        BigToI64 -> 1
+        _ -> 2
     DebugLog -> 2

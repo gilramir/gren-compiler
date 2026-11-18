@@ -968,6 +968,9 @@ literalEnc l =
     LFloat32 f -> key 6 WFixed32 <> bytes 4 (B.floatLE f)
     LChar c -> sint32Oneof 7 c
     LString s -> oneofText 8 s
+    -- A `BigInt`'s decimal digits, a minus sign first when it is negative,
+    -- in the string table as a string literal's text is (Dgmk30).
+    LBigInt n -> oneofText 10 (Utf8.fromChars (show n))
 
 sint32Oneof :: Word32 -> Int32 -> Enc
 sint32Oneof tag n = key tag WVarint <> varint (zigzag32 n)

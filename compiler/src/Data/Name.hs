@@ -30,6 +30,7 @@ module Data.Name
     int64,
     uint32,
     uint64,
+    bigInt,
     int8,
     uint8,
     int16,
@@ -396,6 +397,12 @@ uint32 = fromChars "UInt32"
 
 uint64 :: Name
 uint64 = fromChars "UInt64"
+
+-- | An integer of any size, each platform's own (geng-lang
+-- @m4-refine-wrap.md@ Dgmk30): in @Num@ and @Integral@, not in @Bits@,
+-- whose shifts and counts need a width.
+bigInt :: Name
+bigInt = fromChars "BigInt"
 
 float32 :: Name
 float32 = fromChars "Float32"

@@ -270,6 +270,12 @@ spec = do
     it "carries a UInt64 with every bit set" $
       roundTrip (moduleWith [bindOf (lit (LUInt64 18446744073709551615))])
 
+    it "carries a BigInt past every fixed width, on both sides of zero" $ do
+      -- Dgmk30: the decimal digits, in the string table.
+      roundTrip (moduleWith [bindOf (lit (LBigInt (2 ^ (200 :: Int) + 1)))])
+      roundTrip (moduleWith [bindOf (lit (LBigInt (negate (2 ^ (128 :: Int)))))])
+      roundTrip (moduleWith [bindOf (lit (LBigInt 0))])
+
   describe "floats" $ do
     it "distinguishes negative zero from zero" $ do
       roundTrip (moduleWith [bindOf (lit (LFloat (-0.0)))])
@@ -499,6 +505,7 @@ everyLiteral =
     LInt64 9007199254740993,
     LUInt32 4294967295,
     LUInt64 18446744073709551615,
+    LBigInt 340282366920938463463374607431768211456,
     LFloat 3.141592653589793,
     LFloat32 1.5,
     LChar 0x10FFFF,

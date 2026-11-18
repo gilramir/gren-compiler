@@ -132,6 +132,7 @@ int tipe n =
       | name == Name.int64 -> Core.LInt64 (fromIntegral n)
       | name == Name.uint32 -> Core.LUInt32 (fromIntegral n)
       | name == Name.uint64 -> Core.LUInt64 (fromIntegral n)
+      | name == Name.bigInt -> Core.LBigInt n
       | name == Name.float -> Core.LFloat (fromInteger n)
       | name == Name.float32 -> Core.LFloat32 (fromInteger n)
       | name == Name.int8 -> Core.LInt (fromIntegral (fromInteger n :: Int8))

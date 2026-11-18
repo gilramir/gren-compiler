@@ -257,6 +257,9 @@ candidates =
 -- exactly the same four types, which is A11 and A5 read together: every integer
 -- type divides, takes a remainder and does bitwise arithmetic, so @Integral@ and
 -- @Bits@ have one membership list and @Num@ is that list plus the two floats.
+-- @BigInt@ (geng-lang @m4-refine-wrap.md@ Dgmk30) is the one exception: in
+-- @Num@ and @Integral@ but not @Bits@, since a shift with zero fill and a
+-- count of one bits need a width it does not have.
 members :: Class -> [(ModuleName.Canonical, Name.Name)]
 members c =
   case c of
@@ -269,6 +272,7 @@ members c =
         (ModuleName.basics, Name.uint8),
         (ModuleName.basics, Name.int16),
         (ModuleName.basics, Name.uint16),
+        (ModuleName.basics, Name.bigInt),
         (ModuleName.basics, Name.float),
         (ModuleName.basics, Name.float32)
       ]
@@ -280,7 +284,8 @@ members c =
         (ModuleName.basics, Name.int8),
         (ModuleName.basics, Name.uint8),
         (ModuleName.basics, Name.int16),
-        (ModuleName.basics, Name.uint16)
+        (ModuleName.basics, Name.uint16),
+        (ModuleName.basics, Name.bigInt)
       ]
     Fractional ->
       [ (ModuleName.basics, Name.float),

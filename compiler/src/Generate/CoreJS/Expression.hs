@@ -366,6 +366,8 @@ literal env pos lit =
     -- (nothing looks).
     Core.LInt64 n -> JS.TrackedFloat (_home env) pos (B.string7 (show n ++ "n"))
     Core.LUInt64 n -> JS.TrackedFloat (_home env) pos (B.string7 (show n ++ "n"))
+    -- A `BigInt` is JavaScript's own (Dgmk30), its literal the same form.
+    Core.LBigInt n -> JS.TrackedFloat (_home env) pos (B.string7 (show n ++ "n"))
     -- A `UInt32` is an ordinary JavaScript number in `[0, 2^32)`.
     Core.LUInt32 n -> JS.TrackedInt (_home env) pos (fromIntegral n)
     Core.LFloat d -> JS.TrackedFloat (_home env) pos (Utf8.toBuilder (Literal.float d))
@@ -1411,6 +1413,7 @@ patternLiteral lit =
     Core.LInt64 n -> bigint (toInteger n)
     Core.LUInt32 n -> JS.Int (fromIntegral n)
     Core.LUInt64 n -> bigint (toInteger n)
+    Core.LBigInt n -> bigint n
     Core.LString text -> JS.String (text_ (Utf8.toChars text))
     -- A character pattern tests the code point, which is what the expression
     -- case emits for the same literal (C8, `docs/m1b-str.md` §T12).

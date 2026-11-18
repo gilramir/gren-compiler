@@ -20,8 +20,9 @@ spec = do
       -- table rather than a requirement, but it should not move without
       -- someone noticing. 220 since Dnene32's three transient primitives,
       -- codes 217 to 219 (geng-lang m3-bytes-access.md §BA21); 224 since
-      -- Dgmk14's popcnt at four widths (m4-refine-wrap.md §WR14).
-      length allPrims `shouldBe` 224
+      -- Dgmk14's popcnt at four widths (m4-refine-wrap.md §WR14); 240 since
+      -- Dgmk30's sixteen BigInt primitives, codes 224 to 239.
+      length allPrims `shouldBe` 240
 
     it "appends D206's and D210's primitives after every code that existed" $
       -- A code is an index into `allPrims`, so a primitive added in its

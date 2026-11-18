@@ -17,7 +17,7 @@ module Canonicalize.Prim
 where
 
 import AST.Canonical qualified as Can
-import Core.Prim (ArrPrim (..), BytesPrim (..), ConvPrim (..), DictPrim (..), FloatPrim (..), FloatType (..), IntPrim (..), IntType (..), PrimOp (..), StrPrim (..), TaskPrim (..), TransientPrim (..))
+import Core.Prim (ArrPrim (..), BigPrim (..), BytesPrim (..), ConvPrim (..), DictPrim (..), FloatPrim (..), FloatType (..), IntPrim (..), IntType (..), PrimOp (..), StrPrim (..), TaskPrim (..), TransientPrim (..))
 import Core.Prim qualified as Prim
 import Data.Map qualified as Map
 import Data.Name qualified as Name
@@ -87,6 +87,7 @@ primType op =
     TransientOp p -> Just (transientType p)
     TaskOp p -> taskType p
     DictOp p -> Just (dictType p)
+    BigOp p -> Just (bigType p)
     -- S8's barrier, handed the finished line (D158): @Debug.log@ renders with
     -- @inspect@ in Geng and is the one binding at it.
     DebugLog -> Just (fn [tString, Can.TVar "a"] (Can.TVar "a"))
@@ -117,6 +118,31 @@ intType w p =
     IUshr -> shift w
     IClz -> unary w
     IPopcnt -> unary w
+
+-- BIGINT
+
+-- | Dgmk30's @BigInt@ (geng-lang @m4-refine-wrap.md@): its arithmetic,
+-- comparisons and bit operations as an integer type's are, and its
+-- conversions to and from @Int@ and @Int64@.
+bigType :: BigPrim -> Can.Type
+bigType p =
+  case p of
+    BigAdd -> binary tBigInt
+    BigSub -> binary tBigInt
+    BigMul -> binary tBigInt
+    BigNeg -> unary tBigInt
+    BigQuot -> binary tBigInt
+    BigRem -> binary tBigInt
+    BigEq -> comparison tBigInt
+    BigLt -> comparison tBigInt
+    BigAnd -> binary tBigInt
+    BigOr -> binary tBigInt
+    BigXor -> binary tBigInt
+    BigShl -> shift tBigInt
+    BigShr -> shift tBigInt
+    BigFromI32 -> Can.TLambda tInt tBigInt
+    BigFromI64 -> Can.TLambda tInt64 tBigInt
+    BigToI64 -> Can.TLambda tBigInt tInt64
 
 -- FLOATS
 
@@ -475,6 +501,9 @@ tUInt32 = Can.TType ModuleName.basics "UInt32" []
 
 tUInt64 :: Can.Type
 tUInt64 = Can.TType ModuleName.basics "UInt64" []
+
+tBigInt :: Can.Type
+tBigInt = Can.TType ModuleName.basics "BigInt" []
 
 -- | D342's four (@arithmetic.md@ A12), which no 'IntType' names: they have
 -- no operations of their own, only the conversions to and from @Int@.

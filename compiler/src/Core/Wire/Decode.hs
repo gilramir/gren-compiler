@@ -1494,7 +1494,8 @@ literalP =
         (5, WFixed64, LFloat <$> fixed64AsDouble),
         (6, WFixed32, LFloat32 <$> fixed32AsFloat),
         (7, WVarint, LChar . unzigzag32 <$> varint),
-        (8, WVarint, LString <$> indexText)
+        (8, WVarint, LString <$> indexText),
+        (10, WVarint, bigInt =<< indexText)
         -- Tag 9 was `int_legacy` and is `reserved` in the schema. A file
         -- carrying one is refused rather than read: a pre-D2 `Int` literal is
         -- not a number this compiler has a type for (`docs/m1b-int.md` §I20).
@@ -1502,6 +1503,24 @@ literalP =
 
 narrow32 :: Word64 -> Word32
 narrow32 = fromIntegral
+
+-- | A `BigInt` literal's text: decimal digits with no leading zero, a minus
+-- sign first when it is negative, and nothing else (Dgmk30). Any other text
+-- is refused, so that one number has one spelling on the wire.
+bigInt :: Utf8.Utf8 t -> P Literal
+bigInt written =
+  let chars = Utf8.toChars written
+      digits = case chars of
+        '-' : rest -> rest
+        _ -> chars
+      canonical =
+        not (null digits)
+          && all (\c -> c >= '0' && c <= '9') digits
+          && (digits == "0" || take 1 digits /= "0")
+          && chars /= "-0"
+   in if canonical
+        then pure (LBigInt (read chars))
+        else failP ("a BigInt literal is decimal digits, and this is " ++ show chars)
 
 fixed64AsDouble :: P Double
 fixed64AsDouble = wordToDouble <$> fixed64

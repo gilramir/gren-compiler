@@ -46,7 +46,7 @@ module Generate.CoreJS.Prim
   )
 where
 
-import Core.Prim (ArrPrim (..), BytesPrim (..), ConvPrim (..), DictPrim (..), FloatPrim (..), FloatType (..), IntPrim (..), IntType (..), PrimOp (..), StrPrim (..), TaskPrim (..), TransientPrim (..))
+import Core.Prim (ArrPrim (..), BigPrim (..), BytesPrim (..), ConvPrim (..), DictPrim (..), FloatPrim (..), FloatType (..), IntPrim (..), IntType (..), PrimOp (..), StrPrim (..), TaskPrim (..), TransientPrim (..))
 import Core.Prim qualified as Prim
 import Data.ByteString.Builder qualified as B
 import Data.Name qualified as Name
@@ -90,6 +90,7 @@ prim op args =
     (TransientOp p, _) -> transient p args
     (TaskOp p, _) -> task p args
     (DictOp p, _) -> dict p args
+    (BigOp p, _) -> bigPrim p args
     (DebugLog, [_, _]) -> JS.Call (JS.Ref (JsName.fromLocalHumanReadable "_Debug_log")) args
     _ ->
       error $
@@ -238,6 +239,33 @@ bigint sign p args =
         -- and the count a BigInt again, as the type is.
         (IPopcnt, [a]) -> bitsCall "_Bits_popcount64" a
         _ -> arityError (IntOp (sign64 sign) p) args
+
+-- | Dgmk30's @BigInt@ is JavaScript's own (geng-lang @m4-refine-wrap.md@):
+-- the 64-bit types' operators with no wrap. Division truncates and @%@ takes
+-- the dividend's sign, as @big_quot@ and @big_rem@ do; @&@, @|@ and @^@ read a
+-- negative value as two's complement of unbounded width, and @>>@ floors. An
+-- @Int64@ is a @BigInt@ already, so widening one is the identity, and
+-- @big_to_i64@ is its wrap.
+bigPrim :: BigPrim -> [JS.Expr] -> JS.Expr
+bigPrim p args =
+  case (p, args) of
+    (BigAdd, [a, b]) -> JS.Infix JS.OpAdd a b
+    (BigSub, [a, b]) -> JS.Infix JS.OpSub a b
+    (BigMul, [a, b]) -> JS.Infix JS.OpMul a b
+    (BigNeg, [a]) -> JS.Prefix JS.PrefixNegate a
+    (BigQuot, [a, b]) -> JS.Infix JS.OpDiv a b
+    (BigRem, [a, b]) -> JS.Infix JS.OpMod a b
+    (BigEq, [a, b]) -> JS.Infix JS.OpEq a b
+    (BigLt, [a, b]) -> JS.Infix JS.OpLt a b
+    (BigAnd, [a, b]) -> JS.Infix JS.OpBitwiseAnd a b
+    (BigOr, [a, b]) -> JS.Infix JS.OpBitwiseOr a b
+    (BigXor, [a, b]) -> JS.Infix JS.OpBitwiseXor a b
+    (BigShl, [a, b]) -> JS.Infix JS.OpLShift a (toBigInt b)
+    (BigShr, [a, b]) -> JS.Infix JS.OpSpRShift a (toBigInt b)
+    (BigFromI32, [a]) -> toBigInt a
+    (BigFromI64, [a]) -> a
+    (BigToI64, [a]) -> asIntN 64 a
+    _ -> arityError (BigOp p) args
 
 sign64 :: Sign -> IntType
 sign64 Signed = I64

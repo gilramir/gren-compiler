@@ -735,6 +735,8 @@ data Literal
   | LInt64 !Int64
   | LUInt32 !Word32
   | LUInt64 !Word64
+  | -- | A @BigInt@, of any size (geng-lang @m4-refine-wrap.md@ Dgmk30).
+    LBigInt !Integer
   | LFloat !Double
   | LFloat32 !Float
   | -- | A codepoint (C8). @Char@ is a Unicode scalar value, @Int32@-sized, on
