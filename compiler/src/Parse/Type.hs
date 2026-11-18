@@ -209,7 +209,8 @@ upTo here@(A.Position r c) end chars =
 -- Dgmk6, @//@ and the remainders @modBy@, @divFloor@ and @remainderBy@ of
 -- two operands (geng-lang @m4-refine-wrap.md@ §WR5); and since Dgmk12,
 -- @Bitwise@'s methods, qualified as code writes them, @Bitwise.and 255 x@,
--- each operand as a remainder's is (§WR12).
+-- each operand as a remainder's is (§WR12); and since Dgmk31, @^@ between
+-- two literals, folded where the predicate is canonicalized (§WR37).
 --
 -- The operators are read as a chain, @Src.Binops@, as the expression parser
 -- reads them, and canonicalization gives them their precedence, so a predicate
@@ -256,7 +257,7 @@ chainOperator start ops current currentEnd commentsBefore =
 
 predicateOperators :: [Name.Name]
 predicateOperators =
-  map Name.fromChars ["+", "-", "*", "//", "<", "<=", ">", ">=", "==", "/=", "&&", "||"]
+  map Name.fromChars ["+", "-", "*", "//", "^", "<", "<=", ">", ">=", "==", "/=", "&&", "||"]
 
 -- | The remainders a predicate may call with two operands (geng-lang
 -- @m4-refine-wrap.md@ §WR5).

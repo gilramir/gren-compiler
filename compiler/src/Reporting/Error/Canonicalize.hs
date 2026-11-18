@@ -7,6 +7,7 @@ module Reporting.Error.Canonicalize
     PossibleNames (..),
     RefinementPlace (..),
     MeasureRule (..),
+    ExponentProblem (..),
     TakenPlace (..),
     VarKind (..),
     toReport,
@@ -67,6 +68,9 @@ data Error
   | RefinementNoSuchField A.Region Name.Name Name.Name [Name.Name]
   | RefinementNotCore A.Region Name.Name
   | RefinementNonlinear A.Region
+  | -- | A @^@ in a predicate that does not fold to a literal (geng-lang
+    -- @m4-refine-wrap.md@ §WR37, Dgmk31): the operand at fault, and why.
+    RefinementExponent A.Region ExponentProblem
   | RefinementComparesConditions A.Region
   | -- | A @\@measure@ that breaks one of its rules (geng-lang
     -- @m4-refine-t1.md@ TO14): where, the measure's name, and the rule.
@@ -166,6 +170,14 @@ data MeasureRule
   | MeasureAnswer
   | MeasureTerm
   | MeasureRecursion
+  deriving (Show)
+
+-- | Why a predicate's @^@ does not fold (geng-lang @m4-refine-wrap.md@
+-- §WR37).
+data ExponentProblem
+  = ExponentNotLiteral
+  | ExponentNegative
+  | ExponentTooLarge
   deriving (Show)
 
 data TakenPlace
@@ -690,6 +702,26 @@ toReport source err =
               "This refinement multiplies more than two values:",
             D.reflow $
               "A refinement may multiply two values, as in `rows * cols`, which the checker reads as a value of its own; a product of three, `a * b * c`, it cannot reason about. State what you need of it another way, with a product of two."
+          )
+    RefinementExponent region problem ->
+      Report.Report "EXPONENT IN A REFINEMENT" region [] $
+        Code.toSnippet
+          source
+          region
+          Nothing
+          ( D.reflow $
+              case problem of
+                ExponentNotLiteral -> "This side of a `^` is not a literal:"
+                ExponentNegative -> "This exponent is below zero:"
+                ExponentTooLarge -> "This exponent is larger than a refinement takes:",
+            D.reflow $
+              case problem of
+                ExponentNotLiteral ->
+                  "A refinement's `^` is between two literals, as in `a < 2 ^ 128`, and it is read as the number it makes. A side the refinement names, as `2 ^ k` or `b ^ 2` do, is not linear, and the checker cannot reason about it."
+                ExponentNegative ->
+                  "A refinement's `^` makes a whole number, and an exponent below zero makes a fraction at every base but 1 and -1. Write the bound as the number it is."
+                ExponentTooLarge ->
+                  "A refinement's `^` takes an exponent of at most 4096, past every width a type is written at. Write a larger number in its digits."
           )
     ConstraintDuplicate region className var ->
       Report.Report "DUPLICATE CONSTRAINT" region [] $

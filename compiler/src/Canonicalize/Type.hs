@@ -1268,8 +1268,9 @@ canonicalizePredicate env scope (A.At region expression) =
                     <$> traverse (\(expr, A.At opRegion op, _) -> (,) <$> canonicalizePredicate env scope expr <*> predicateOperator env opRegion op) ops
                     <*> canonicalizePredicate env scope final
                 )
-        checkShape (scopeBool scope) tree
-        Result.ok tree
+        folded <- foldExponents tree
+        checkShape (scopeBool scope) folded
+        Result.ok folded
     _ ->
       -- The parser builds nothing else (D815).
       Result.throw (Error.RefinementNotCore region (Name.fromChars "?"))
@@ -1413,7 +1414,55 @@ predicateOperator env region op =
 -- and the lowering writes it as a body's operator is written (§RF18).
 operators :: [String]
 operators =
-  ["+", "-", "*", "//", "<", "<=", ">", ">=", "==", "/=", "&&", "||"]
+  ["+", "-", "*", "//", "^", "<", "<=", ">", ">=", "==", "/=", "&&", "||"]
+
+-- | Each @^@ of two literals made the literal it is, innermost first, so
+-- @2 ^ 128@ is the bound in its digits and @2 ^ 2 ^ 3@ is @256@ (geng-lang
+-- @m4-refine-wrap.md@ §WR37, Dgmk31). Either side not a literal, an
+-- exponent below zero, or one past 'largestExponent' at a base other than
+-- -1, 0 and 1, is refused: the checker's arithmetic is linear, and a
+-- negative exponent truncates to a fraction's integer part, never what a
+-- bound means.
+foldExponents :: Can.Expr -> Result i w Can.Expr
+foldExponents e@(Can.Expr info region expr) =
+  case expr of
+    Can.Binop op target annotation left right ->
+      do
+        l <- foldExponents left
+        r <- foldExponents right
+        if Name.toChars op /= "^"
+          then Result.ok (Can.Expr info region (Can.Binop op target annotation l r))
+          else case (literalValue l, literalValue r) of
+            (Just base, Just ex)
+              | ex < 0 ->
+                  Result.throw (Error.RefinementExponent (Can.exprRegion r) Error.ExponentNegative)
+              | ex > largestExponent && abs base > 1 ->
+                  Result.throw (Error.RefinementExponent (Can.exprRegion r) Error.ExponentTooLarge)
+              | otherwise ->
+                  Result.ok (Can.Expr info region (Can.Int (base ^ ex)))
+            (Nothing, _) ->
+              Result.throw (Error.RefinementExponent (Can.exprRegion l) Error.ExponentNotLiteral)
+            (_, Nothing) ->
+              Result.throw (Error.RefinementExponent (Can.exprRegion r) Error.ExponentNotLiteral)
+    Can.Negate inner ->
+      Can.Expr info region . Can.Negate <$> foldExponents inner
+    Can.Call func args ->
+      Can.Expr info region . Can.Call func <$> traverse foldExponents args
+    _ ->
+      Result.ok e
+
+-- | The largest exponent a predicate's @^@ takes: 4,096 bits at base 2, past
+-- every width a type is written at, and 13,607 at base 10.
+largestExponent :: Integer
+largestExponent =
+  4096
+
+literalValue :: Can.Expr -> Maybe Integer
+literalValue (Can.Expr _ _ expr) =
+  case expr of
+    Can.Int n -> Just n
+    Can.Negate inner -> negate <$> literalValue inner
+    _ -> Nothing
 
 -- | @Bitwise@'s methods a predicate may call, by a constant (geng-lang
 -- @m4-refine-wrap.md@ §WR12, Dgmk12).
