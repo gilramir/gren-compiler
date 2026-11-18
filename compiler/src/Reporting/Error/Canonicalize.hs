@@ -463,7 +463,7 @@ toReport source err =
           ( D.reflow $
               "`" ++ Name.toChars name ++ "` is a refined type alias, and " ++ placeText place ++ ":",
             D.reflow $
-              "A refined alias goes where a signature names a value, an argument or the result of a value's signature, top-level or in a `let`, or a field of a record there or of a type alias's record, as the whole argument of a variant, or as the element of an `Array` or an `Array.Builder` there, since its predicate is about that value (D869, Dnene14, Dnene17, Dnene21, Dgmk25)."
+              "A refined alias goes where a signature names a value, an argument or the result of a value's signature, top-level or in a `let`, or a field of a record there or of a type alias's record, as the whole argument of a variant, or as the element of an `Array` or an `Array.Builder` or the payload of a `Maybe` there, since its predicate is about that value (D869, Dnene14, Dnene17, Dnene21, Dgmk25, Dgmk29)."
           )
     FieldRefinementMisplaced region place ->
       Report.Report "MISPLACED REFINEMENT" region [] $
@@ -510,14 +510,14 @@ toReport source err =
                 TakenOnResult -> "This signature says its result is `taken`:"
                 TakenInCallback -> "This signature says a callback's argument is `taken`:"
                 TakenInAlias -> "This type alias says its value is `taken`:"
-                TakenOnElement -> "This signature says an array's element is `taken`:",
+                TakenOnElement -> "This signature says an array's element or a `Maybe`'s payload is `taken`:",
             D.reflow $
               "`taken` says that a function takes the value of one of its arguments, so that its caller cannot use it after the call. It goes on an argument of a value's signature, top-level or in a `let`, and nowhere else. "
                 ++ case place of
                   TakenOnResult -> "A function's result is its own to give."
                   TakenInCallback -> "What a callback does with its arguments is worked out from the function that calls it, and never written."
                   TakenInAlias -> "Write it on the argument that has this type."
-                  TakenOnElement -> "An element is taken with its array, so write it on the argument that is the array."
+                  TakenOnElement -> "An element is taken with its array, and a payload with its `Maybe`, so write it on the argument that is the array or the `Maybe`."
           )
     RefinementNameUnknown region name seen ->
       Report.Report "UNKNOWN NAME IN REFINEMENT" region [] $
@@ -555,7 +555,7 @@ toReport source err =
           ( D.reflow $
               "This refinement reads `" ++ Name.toChars name ++ "`, which it cannot see:",
             D.reflow $
-              "`" ++ Name.toChars name ++ "` names an array's element, and only that element's own refinement may read it: it stands for each element in turn, not for one value."
+              "`" ++ Name.toChars name ++ "` names an array's element or a `Maybe`'s payload, and only its own refinement may read it: it stands for each element in turn, or for a payload that may not be there, not for one value."
           )
     RefinementNameDuplicate name r1 r2 ->
       nameClash source r1 r2 $
@@ -2093,7 +2093,7 @@ placeHint place =
     InAlias -> "and a type alias is refined only as the whole of its body, `type alias Nat = (n : Int where 0 <= n)` (D867)."
     InRecordField -> "and a record's field is refined by a predicate after its type, `index : Int where 0 <= index` (Dnene15)."
     InAnnotation -> "and a refined expression annotation waits until programs show it is wanted (D816)."
-    InTypeArgument -> "where it names a value the function takes or gives; an argument of a type is no such value, but for an `Array`'s or an `Array.Builder`'s element at a signature's argument or result, `Array (c : Int where 0 <= c)`, or at a field of a record alias with no parameters (Dgmk28)."
+    InTypeArgument -> "where it names a value the function takes or gives; an argument of a type is no such value, but for an `Array`'s or an `Array.Builder`'s element or a `Maybe`'s payload at a signature's argument or result, `Array (c : Int where 0 <= c)`, or at a field of a record alias with no parameters (Dgmk28, Dgmk29)."
     _ -> "and this is not one."
 
 commaList :: [String] -> String

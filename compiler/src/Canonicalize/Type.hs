@@ -768,9 +768,9 @@ positionType env path srcType =
 
 -- ELEMENTS
 
--- | An @Array@ or an @Array.Builder@ at a signature's position whose element is
--- named, or written as a refined alias (geng-lang @m4-refine-wrap.md@ §WR30,
--- Dgmk25): the element is a name of the signature at the position's path and
+-- | An @Array@, an @Array.Builder@ or a @Maybe@ at a signature's position whose
+-- element is named, or written as a refined alias (geng-lang
+-- @m4-refine-wrap.md@ §WR30, Dgmk25; a @Maybe@'s payload, §WR33): the element is a name of the signature at the position's path and
 -- 'Can.Element', and the position's type is the container of the element's
 -- type with the name taken off. An array is never changed, so what holds of its
 -- elements where it is made holds wherever it is read. Nothing when the type is
@@ -797,12 +797,17 @@ containerElement env path (A.At _ tipe) =
             found <- elementPosition env (path ++ [Can.Element]) arg
             Result.ok ((\(elementType, named) -> (container elementType, named)) <$> found)
 
--- | @core@'s @Array@ and @Array.Builder@, each as the type of its element.
+-- | @core@'s @Array@ and @Array.Builder@, each as the type of its element,
+-- and @Maybe@, whose element is its payload: an array of at most one
+-- (geng-lang @m4-refine-wrap.md@ §WR33, Dgmk29).
 containerOf :: Name.Name -> Env.Type -> Maybe (Can.Type -> Can.Type)
 containerOf name info =
   case info of
     Env.Union 1 home
       | home == ModuleName.array && Name.toChars name == "Array" ->
+          Just (\element -> Can.TType home name [element])
+    Env.Union 1 home
+      | home == ModuleName.maybe && Name.toChars name == "Maybe" ->
           Just (\element -> Can.TType home name [element])
     Env.Alias 1 home [var] body Nothing
       | home == ModuleName.arrayBuilder && Name.toChars name == "Builder" ->
