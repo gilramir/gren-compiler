@@ -184,7 +184,10 @@ run target roots cores = fst (runAccounted target roots cores)
 runAccounted :: Target.Target -> [Core.QualName] -> Map ModuleName.Canonical Core.Module -> (Map ModuleName.Canonical Core.Module, [Inline.Note])
 runAccounted target roots cores =
   let pass name f = if name `elem` names target then f else id
-      specialized = pass "specialize" Specialize.run (Quad.report cores)
+      -- the report's refinement 8 (geng-lang Dgmk34): the sets a loop the
+      -- transient pass takes writes in place, found over the Core it reads
+      inPlace = ArrayTransient.writtenAt (Transient.run (FoldSpec.run (Specialize.run cores)))
+      specialized = pass "specialize" Specialize.run (Quad.report inPlace cores)
       folded = pass "foldspec" FoldSpec.run specialized
       transient = pass "transient" Transient.run folded
       arrays = pass "arraypop" (ArrayTransient.run True) (pass "arraytr" (ArrayTransient.run False) transient)

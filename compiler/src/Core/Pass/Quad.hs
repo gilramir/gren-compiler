@@ -51,12 +51,17 @@ reportPath = unsafePerformIO (Env.lookupEnv "GENG_QUAD_REPORT")
 {-# NOINLINE reportPath #-}
 
 -- | The program as it was, the report written on the way when it is asked for.
-report :: Map ModuleName.Canonical Core.Module -> Map ModuleName.Canonical Core.Module
-report cores =
+-- The set is where a loop writes its accumulator in place by @Array.set@ or
+-- @update@ ("Core.Pass.ArrayTransient"'s 'writtenAt', geng-lang Dgmk34): no
+-- @accwalk@ is named there, since natively and on JavaScript the set is a
+-- store, and on the BEAM a step of a tree (refinement 8, @m4-refine-wrap.md@
+-- §WR41). It is read only when the report is asked for.
+report :: Set (ModuleName.Canonical, Core.Span) -> Map ModuleName.Canonical Core.Module -> Map ModuleName.Canonical Core.Module
+report inPlace cores =
   case reportPath of
     Just path
       | path /= "" ->
-          let ls = List.nub (findings cores)
+          let ls = List.nub (findings inPlace cores)
               -- one write, so that builds running at once do not cut into
               -- each other's lines
               bytes = LBS.toStrict (BB.toLazyByteString (BB.stringUtf8 (unlines ls)))
@@ -221,7 +226,10 @@ patVars strict pat =
 -- types, to say what shape a parameter has.
 data Ctx = Ctx
   { _walkers :: !(Map Callee [(Int, Kind)]),
-    _datas :: !(Map Core.QualName Core.DataDecl)
+    _datas :: !(Map Core.QualName Core.DataDecl),
+    -- | Where a set writes in place ('report'): not a walk. A span carries
+    -- its file, so it names one call in the program.
+    _inPlace :: !(Set Core.Span)
   }
 
 -- | A walk of the whole of an argument, or of one path down it (a lookup in a
@@ -363,6 +371,7 @@ walk ctx def env e =
             [ Walk c kind a sp (rootOf env a) (_arm env)
             | not (Set.member c (_self env)),
               not descentHof,
+              not (Set.member sp (_inPlace ctx)),
               (i, kind) <- walkersOf ctx env c,
               i < length args,
               let a = args !! i
@@ -577,8 +586,8 @@ shapeOf ctx t =
 
 -- THE PROGRAM
 
-findings :: Map ModuleName.Canonical Core.Module -> [String]
-findings cores =
+findings :: Set (ModuleName.Canonical, Core.Span) -> Map ModuleName.Canonical Core.Module -> [String]
+findings inPlace cores =
   let mods = Map.elems cores
       datas = Map.fromList [(Core._dataName d, d) | m <- mods, d <- Core._moduleData m]
       groupOf = Map.fromList [(q, Set.fromList (map G g)) | m <- mods, g <- Core._moduleDefsRec m, q <- g]
@@ -592,14 +601,15 @@ findings cores =
       emptyEnv = Env Map.empty Map.empty Set.empty []
       groupFor q = Set.insert (G q) (Map.findWithDefault Set.empty q groupOf)
       round_ ws =
-        let ctx = Ctx ws datas
+        let ctx = Ctx ws datas spans
          in Map.fromList [(G q, ps) | (_, q, bs, body) <- defs, let ps = linear (fnWalk ctx (Name.toChars (Core._qnName q)) emptyEnv (groupFor q) bs body), not (null ps)]
       fixed = go (0 :: Int) Map.empty
         where
           go n ws =
             let ws' = Map.unionWith (\a b -> Map.toList (Map.fromListWith max (a ++ b))) (round_ ws) ws
              in if n >= 8 || ws' == ws then ws' else go (n + 1) ws'
-      ctxF = Ctx fixed datas
+      ctxF = Ctx fixed datas spans
+      spans = Set.map snd inPlace
    in [ List.intercalate "\t" [check, Pkg.toChars (ModuleName._package (Core._moduleName m)), Name.toChars (ModuleName._module (Core._moduleName m)), d, show (Core._spanStartRow s) ++ ":" ++ show (Core._spanStartCol s), detail]
       | (m, q, bs, body) <- defs,
         Finding check d s detail <- snd (fnWalk ctxF (Name.toChars (Core._qnName q)) emptyEnv (groupFor q) bs body)

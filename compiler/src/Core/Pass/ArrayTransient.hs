@@ -21,7 +21,12 @@
 --   * __grown__: as the array of @Array.pushLast@, or the left operand of
 --     @++@ (and @Array.append@'s second, @Array.prepend@'s first) whose right
 --     one is an array literal;
---   * __read__ by @Array.length@, anywhere;
+--   * __read__ by @Array.length@, anywhere, and by @Array.get@ and
+--     @getProven@'s @arr_get@ while it is live (geng-lang Dgmk34);
+--   * __written__ by @Array.set@ or @Array.update@ (Dgmk34): an element
+--     replaced at @Array@'s index rule, a negative index counting from the
+--     end and one outside leaving it as it is, the index and the value
+--     evaluated before the write;
 --   * __handed back__ to the loop in the parameter's place, or __answered__;
 --   * for rule B, as the record whose field that is: its other fields read,
 --     and a record built or updated with a growth of the field in its place;
@@ -59,10 +64,12 @@
 -- tuple every push copied; now that the BEAM's grows as a tree (D715), no
 -- target's defaults run it. Natively and on JavaScript it runs as @arraypop@
 -- (D713), taking only a loop that pops and pushes back, which a slice leaves
--- quadratic (D708). A list naming @arraytr@ in @GENG_CORE_PASSES@ runs all of
--- it anywhere, which is how the corpus holds it on node.
+-- quadratic (D708), and a loop that sets an element (Dgmk34), which copies
+-- the array on each set. A list naming @arraytr@ in @GENG_CORE_PASSES@ runs
+-- all of it anywhere, which is how the corpus holds it on node.
 module Core.Pass.ArrayTransient
   ( run,
+    writtenAt,
   )
 where
 
@@ -83,11 +90,36 @@ import Gren.ModuleName qualified as ModuleName
 import System.Environment qualified as Env
 import System.IO.Unsafe (unsafePerformIO)
 
--- | The pass; with 'True', @arraypop@, it takes only a loop that pops the
--- last element and pushes back (D699, D713), the one shape a slice leaves
--- quadratic natively and on JavaScript (D708).
+-- | The pass; with 'True', @arraypop@, it takes only a loop that writes an
+-- element in place: one that pops the last element and pushes back (D699,
+-- D713), or that sets an element (Dgmk34), the two shapes a slice leaves
+-- quadratic natively and on JavaScript (D708; geng-lang
+-- @m4-refine-wrap.md@ §WR39).
 run :: Bool -> Map ModuleName.Canonical Core.Module -> Map ModuleName.Canonical Core.Module
 run popsOnly = Map.mapWithKey (module_ popsOnly)
+
+-- | Where a loop @arraypop@ takes writes in place by @Array.set@ or
+-- @Array.update@ (geng-lang Dgmk34): the module and the call's span, for the
+-- quadratic shapes report, whose @accwalk@ names such a call as a copy of the
+-- accumulator ("Core.Pass.Quad", @m4-refine-wrap.md@ §WR41). Read over Core the
+-- passes before this one have made, as the pass is.
+writtenAt :: Map ModuleName.Canonical Core.Module -> Set.Set (ModuleName.Canonical, Core.Span)
+writtenAt cores =
+  Set.fromList
+    [ (home, Core.spanOf call)
+    | (home, modul) <- Map.toList cores,
+      Core.Bind b v <- Core._moduleDefs modul,
+      Just _ <- [loop True (Core.QualName home (Core._binderName b)) v],
+      call <- setCalls v
+    ]
+  where
+    setCalls e =
+      case Core._exprValue e of
+        Core.EApp fn args
+          | length args == 3,
+            arrayCall "set" fn || arrayCall "update" fn ->
+              e : concatMap setCalls args
+        _ -> concat (Specialize.children_ (\c -> [setCalls c]) e)
 
 module_ :: Bool -> ModuleName.Canonical -> Core.Module -> Core.Module
 module_ popsOnly home modul =
@@ -399,7 +431,7 @@ attempt popsOnly q ps ts r sp body pos w s =
       ck = Ck q qt copyType (length ps) pos s w
    in do
         body' <- top ck (Map.singleton (Core._binderName p) (topKind ck)) body
-        if grows body' && (not popsOnly || writes body') && linear (Core._binderName p) body'
+        if (grows body' || writes body') && (not popsOnly || writes body') && linear (Core._binderName p) body'
           then
             let ps' = [if j == pos then b {Core._binderType = tt} else b | (j, b) <- zip [0 :: Int ..] ps]
                 copy = Core.Expr (Core.ELam ps' body') copyType sp
@@ -536,8 +568,8 @@ grows e =
     Core.EPrim (Prim.TransientOp Prim.TrPush) _ -> True
     _ -> getAny (Specialize.children_ (Any . grows) e)
 
--- | Whether the copy writes a popped slot (D699): only a pop makes a
--- 'Prim.TrSet' here.
+-- | Whether the copy writes an element in place: a popped slot (D699), or
+-- an @Array.set@ or @update@ (Dgmk34), the two that make a 'Prim.TrSet' here.
 writes :: Core.Expr -> Bool
 writes e =
   case Core._exprValue e of
@@ -733,9 +765,90 @@ grow ck v e
                 arr <- grow ck v (args !! arrayAt)
                 items <- grownBy ck v fn arrayAt itemsAt (args !! itemsAt)
                 return (foldl (\t x -> prim Prim.TrPush [t, x] tt) arr items)
+        Core.EApp fn [i, x, a]
+          | arrayCall "set" fn || arrayCall "update" fn ->
+              -- Dgmk34: a write of one element, at Array's index rule. The
+              -- index and the value are evaluated first, as the call's
+              -- arguments are, so that a read of the version in either comes
+              -- before the write gives it up.
+              do
+                i' <- plain ck v i
+                x' <- plain ck v x
+                arr <- grow ck v a
+                let sp = Core.spanOf e
+                    tag = depthTag "s" e
+                    nm s' = Name.fromChars ("$at" ++ tag ++ s')
+                    var n t = Core.Expr (Core.EVar n) t sp
+                    tv = var (nm "t") tt
+                    elT = element (_shape ck)
+                    written j
+                      | arrayCall "update" fn =
+                          let got = Core.Expr (Core.EPrim (Prim.TransientOp Prim.TrGet) [tv, j]) elT sp
+                              applied = Core.Expr (Core.EApp (var (nm "x") (Core.typeOf x')) [got]) elT sp
+                           in bindIn sp (nm "v") elT applied (Core.Expr (Core.EPrim (Prim.TransientOp Prim.TrSet) [tv, j, var (nm "v") elT]) tt sp)
+                      | otherwise = Core.Expr (Core.EPrim (Prim.TransientOp Prim.TrSet) [tv, j, var (nm "x") (Core.typeOf x')]) tt sp
+                return $
+                  bindIn sp (nm "i") tInt i' $
+                    bindIn sp (nm "x") (Core.typeOf x') x' $
+                      bindIn sp (nm "t") tt arr $
+                        atIndex sp tag tv (var (nm "i") tInt) tt written tv
         _ -> Nothing
   where
     tt = tTransient (element (_shape ck))
+
+-- | Whether the function is @core@'s @Array.@ one named, at any
+-- specialisation (Dgmk34: @set@, @update@, @get@).
+arrayCall :: String -> Core.Expr -> Bool
+arrayCall which fn =
+  case Core._exprValue fn of
+    Core.EGlobal (Core.QualName home name) -> home == ModuleName.array && takeWhile (/= '$') (Name.toChars name) == which
+    _ -> False
+
+-- | A name part for a rewritten call: how deep it is in calls the pass
+-- rewrites (@Array.set@, @update@, @get@), counting itself, so that two
+-- nested in one another bind different names. From the Core's shape alone,
+-- never its spans: formatting a file changes no Core (the @fmt@ gate).
+depthTag :: String -> Core.Expr -> String
+depthTag kind e = kind ++ show (depth e :: Int)
+  where
+    depth x =
+      let here = case Core._exprValue x of
+            Core.EApp fn _ | any (`arrayCall` fn) ["set", "update", "get"] -> 1
+            _ -> 0
+       in here + maximum (0 : Specialize.children_ (\c -> [depth c]) x)
+
+-- | @let n = x in body@, at the body's type.
+bindIn :: Core.Span -> Name -> Core.Type -> Core.Expr -> Core.Expr -> Core.Expr
+bindIn sp n t x body = Core.Expr (Core.ELet [Core.Bind (Core.Binder n t sp) x] body) (Core.typeOf body) sp
+
+-- | @Array@'s index rule over a transient (Dgmk34), as @Array.get@ and
+-- @set@ have it: a negative index counts from the end, and one still outside
+-- the transient answers @outside@; any other is @inside@ at the index it
+-- comes to. The transient is only read here, by its length.
+atIndex :: Core.Span -> String -> Core.Expr -> Core.Expr -> Core.Type -> (Core.Expr -> Core.Expr) -> Core.Expr -> Core.Expr
+atIndex sp tag src i t inside outside =
+  let nm s' = Name.fromChars ("$at" ++ tag ++ s')
+      var n ty = Core.Expr (Core.EVar n) ty sp
+      tBool = Core.TCon (Core.QualName ModuleName.basics (Name.fromChars "Bool")) []
+      intOp op args = Core.Expr (Core.EPrim (Prim.IntOp Prim.I32 op) args) tInt sp
+      lt x y = Core.Expr (Core.EPrim (Prim.IntOp Prim.I32 Prim.ILt) [x, y]) tBool sp
+      zero = Core.Expr (Core.ELit (Core.LInt 0)) tInt sp
+      ifThen c yes no ty =
+        Core.Expr
+          ( Core.ECase
+              c
+              [ Core.Alt (Core.PCtor (Core.QualName ModuleName.basics (Name.fromChars "True")) 0 []) yes,
+                Core.Alt (Core.PCtor (Core.QualName ModuleName.basics (Name.fromChars "False")) 1 []) no
+              ]
+              Nothing
+          )
+          ty
+          sp
+      len = var (nm "l") tInt
+      j = var (nm "j") tInt
+   in bindIn sp (nm "l") tInt (Core.Expr (Core.EPrim (Prim.TransientOp Prim.TrLength) [src]) tInt sp) $
+        bindIn sp (nm "j") tInt (ifThen (lt i zero) (intOp Prim.IAdd [len, i]) i tInt) $
+          ifThen (lt j zero) outside (ifThen (lt j len) (inside j) outside t) t
 
 -- | The elements a growth adds: @pushLast@'s one, or an array literal's.
 grownBy :: Ck -> Names -> Core.Expr -> Int -> Int -> Core.Expr -> Maybe [Core.Expr]
@@ -811,6 +924,30 @@ plain ck v e
           | isLength fn,
             Just src <- source ck v a ->
               Just (Core.Expr (Core.EPrim (Prim.TransientOp Prim.TrLength) [src]) tInt (Core.spanOf e))
+        Core.EPrim (Prim.ArrOp Prim.ALength) [Core.Expr (Core.EVar i) _ _]
+          | Just (Popped _ n) <- Map.lookup i v ->
+              Just (minusOne n)
+        Core.EPrim (Prim.ArrOp Prim.ALength) [a]
+          | Just src <- source ck v a ->
+              Just (Core.Expr (Core.EPrim (Prim.TransientOp Prim.TrLength) [src]) tInt (Core.spanOf e))
+        -- Dgmk34: a read of an element, while the version is live.
+        Core.EPrim (Prim.ArrOp Prim.AGet) [a, i]
+          | Just src <- source ck v a ->
+              do
+                i' <- plain ck v i
+                return (Core.Expr (Core.EPrim (Prim.TransientOp Prim.TrGet) [src, i']) (Core.typeOf e) (Core.spanOf e))
+        Core.EApp fn [i, a]
+          | arrayCall "get" fn,
+            Just src <- source ck v a ->
+              do
+                i' <- plain ck v i
+                let sp = Core.spanOf e
+                    tag = depthTag "g" e
+                    iN = Name.fromChars ("$at" ++ tag ++ "i")
+                    mt = Core.typeOf e
+                    just j = Core.Expr (Core.ECtor (Core.QualName ModuleName.maybe "Just") 0 [Core.Expr (Core.EPrim (Prim.TransientOp Prim.TrGet) [src, j]) (element (_shape ck)) sp]) mt sp
+                    nothing = Core.Expr (Core.ECtor (Core.QualName ModuleName.maybe "Nothing") 1 []) mt sp
+                return (bindIn sp iN tInt i' (atIndex sp tag src (Core.Expr (Core.EVar iN) tInt sp) mt just nothing))
         Core.EAccess r@(Core.Expr (Core.EVar x) _ _) g
           | Field f _ _ <- _shape ck,
             g /= f,
@@ -978,6 +1115,7 @@ safeAfter ck v e =
   case Core._exprValue e of
     Core.EVar x -> not (Map.member x v)
     Core.EApp fn [a] | isLength fn, named a -> True
+    Core.EPrim (Prim.ArrOp Prim.ALength) [a] | named a -> True
     Core.EAccess (Core.Expr (Core.EVar r) _ _) g
       | Field f _ _ <- _shape ck,
         Map.member r v ->
