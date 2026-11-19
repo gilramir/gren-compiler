@@ -1268,7 +1268,7 @@ canonicalizePredicate env scope (A.At region expression) =
                     <$> traverse (\(expr, A.At opRegion op, _) -> (,) <$> canonicalizePredicate env scope expr <*> predicateOperator env opRegion op) ops
                     <*> canonicalizePredicate env scope final
                 )
-        folded <- foldExponents tree
+        folded <- foldExponents env tree
         checkShape (scopeBool scope) folded
         Result.ok folded
     _ ->
@@ -1418,18 +1418,24 @@ operators =
 
 -- | Each @^@ of two literals made the literal it is, innermost first, so
 -- @2 ^ 128@ is the bound in its digits and @2 ^ 2 ^ 3@ is @256@ (geng-lang
--- @m4-refine-wrap.md@ §WR37, Dgmk31). Either side not a literal, an
--- exponent below zero, or one past 'largestExponent' at a base other than
--- -1, 0 and 1, is refused: the checker's arithmetic is linear, and a
--- negative exponent truncates to a fraction's integer part, never what a
+-- @m4-refine-wrap.md@ §WR37, Dgmk31); an exponent below zero, or one past
+-- 'largestExponent' at a base other than -1, 0 and 1, is refused, a
+-- negative exponent truncating to a fraction's integer part, never what a
 -- bound means.
-foldExponents :: Can.Expr -> Result i w Can.Expr
-foldExponents e@(Can.Expr info region expr) =
+--
+-- A literal base of at least 2 and an exponent a value names, @2 ^ k@, is
+-- kept, its exponent made @fromInt k@ (§WR38, Dgmk32): an exponent is an
+-- 'Int' at every integer type, as a width is, where @pow@'s own signature
+-- would take it at the base's type, and @2 ^ BigInt.fromInt k@ is what code
+-- writes, so the checker reads the two as one atom. A base the predicate
+-- names, @b ^ 2@, is refused: it is not linear.
+foldExponents :: Env.Env -> Can.Expr -> Result i w Can.Expr
+foldExponents env e@(Can.Expr info region expr) =
   case expr of
     Can.Binop op target annotation left right ->
       do
-        l <- foldExponents left
-        r <- foldExponents right
+        l <- foldExponents env left
+        r <- foldExponents env right
         if Name.toChars op /= "^"
           then Result.ok (Can.Expr info region (Can.Binop op target annotation l r))
           else case (literalValue l, literalValue r) of
@@ -1441,13 +1447,23 @@ foldExponents e@(Can.Expr info region expr) =
               | otherwise ->
                   Result.ok (Can.Expr info region (Can.Int (base ^ ex)))
             (Nothing, _) ->
-              Result.throw (Error.RefinementExponent (Can.exprRegion l) Error.ExponentNotLiteral)
-            (_, Nothing) ->
-              Result.throw (Error.RefinementExponent (Can.exprRegion r) Error.ExponentNotLiteral)
+              Result.throw (Error.RefinementExponent (Can.exprRegion l) Error.ExponentBaseNotLiteral)
+            (Just base, Nothing)
+              | base < 2 ->
+                  Result.throw (Error.RefinementExponent (Can.exprRegion l) Error.ExponentBaseBelowTwo)
+              | otherwise ->
+                  case Map.lookup (Name.fromChars "fromInt") (Env._methods env) of
+                    Just (Env.Specific home (Env.Method className param fromIntAnnotation))
+                      | home == ModuleName.basics ->
+                          let rr = Can.exprRegion r
+                              widened = Can.at rr (Can.Call (Can.at rr (Can.VarMethod (Can.Class home className) param (Name.fromChars "fromInt") fromIntAnnotation)) [r])
+                           in Result.ok (Can.Expr info region (Can.Binop op target annotation l widened))
+                    _ ->
+                      Result.throw (Error.RefinementNotCore region op)
     Can.Negate inner ->
-      Can.Expr info region . Can.Negate <$> foldExponents inner
+      Can.Expr info region . Can.Negate <$> foldExponents env inner
     Can.Call func args ->
-      Can.Expr info region . Can.Call func <$> traverse foldExponents args
+      Can.Expr info region . Can.Call func <$> traverse (foldExponents env) args
     _ ->
       Result.ok e
 

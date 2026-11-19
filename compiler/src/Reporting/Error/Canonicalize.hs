@@ -68,8 +68,8 @@ data Error
   | RefinementNoSuchField A.Region Name.Name Name.Name [Name.Name]
   | RefinementNotCore A.Region Name.Name
   | RefinementNonlinear A.Region
-  | -- | A @^@ in a predicate that does not fold to a literal (geng-lang
-    -- @m4-refine-wrap.md@ §WR37, Dgmk31): the operand at fault, and why.
+  | -- | A @^@ in a predicate the checker cannot read (geng-lang
+    -- @m4-refine-wrap.md@ §WR37, §WR38): the operand at fault, and why.
     RefinementExponent A.Region ExponentProblem
   | RefinementComparesConditions A.Region
   | -- | A @\@measure@ that breaks one of its rules (geng-lang
@@ -175,7 +175,8 @@ data MeasureRule
 -- | Why a predicate's @^@ does not fold (geng-lang @m4-refine-wrap.md@
 -- §WR37).
 data ExponentProblem
-  = ExponentNotLiteral
+  = ExponentBaseNotLiteral
+  | ExponentBaseBelowTwo
   | ExponentNegative
   | ExponentTooLarge
   deriving (Show)
@@ -711,13 +712,16 @@ toReport source err =
           Nothing
           ( D.reflow $
               case problem of
-                ExponentNotLiteral -> "This side of a `^` is not a literal:"
+                ExponentBaseNotLiteral -> "This base of a `^` is not a literal:"
+                ExponentBaseBelowTwo -> "This base of a `^` is below 2:"
                 ExponentNegative -> "This exponent is below zero:"
                 ExponentTooLarge -> "This exponent is larger than a refinement takes:",
             D.reflow $
               case problem of
-                ExponentNotLiteral ->
-                  "A refinement's `^` is between two literals, as in `a < 2 ^ 128`, and it is read as the number it makes. A side the refinement names, as `2 ^ k` or `b ^ 2` do, is not linear, and the checker cannot reason about it."
+                ExponentBaseNotLiteral ->
+                  "A refinement's `^` has a literal base, as in `a < 2 ^ 128` or `a < 2 ^ k`. A base the refinement names, as `b ^ 2` does, is not linear, and the checker cannot reason about it; write a product of two values as `b * b`."
+                ExponentBaseBelowTwo ->
+                  "A refinement's `^` of an exponent a value names, as in `a < 2 ^ k`, has a base of at least 2. At 0, 1 and -1 every exponent gives 0, 1 or -1: write the value it is."
                 ExponentNegative ->
                   "A refinement's `^` makes a whole number, and an exponent below zero makes a fraction at every base but 1 and -1. Write the bound as the number it is."
                 ExponentTooLarge ->

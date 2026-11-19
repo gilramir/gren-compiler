@@ -210,7 +210,8 @@ upTo here@(A.Position r c) end chars =
 -- two operands (geng-lang @m4-refine-wrap.md@ §WR5); and since Dgmk12,
 -- @Bitwise@'s methods, qualified as code writes them, @Bitwise.and 255 x@,
 -- each operand as a remainder's is (§WR12); and since Dgmk31, @^@ between
--- two literals, folded where the predicate is canonicalized (§WR37).
+-- two literals, folded where the predicate is canonicalized (§WR37), and
+-- since Dgmk32 of a literal base and an exponent a value names (§WR38).
 --
 -- The operators are read as a chain, @Src.Binops@, as the expression parser
 -- reads them, and canonicalization gives them their precedence, so a predicate
