@@ -785,9 +785,32 @@ containerElement env path (A.At _ tipe) =
       withContainer name arg =<< Env.findType region env name
     Src.TTypeQual region home name [(_, arg)] ->
       withContainer name arg =<< Env.findTypeQual region env home name
+    Src.TType region name [(_, key), (_, value)] ->
+      withDict name key value =<< Env.findType region env name
+    Src.TTypeQual region home name [(_, key), (_, value)] ->
+      withDict name key value =<< Env.findTypeQual region env home name
     _ ->
       Result.ok Nothing
   where
+    -- A @Dict@'s key and value, either named or both (§WR46, Dgmk35): its
+    -- value is its element, as an array's, and its key a step of its own.
+    withDict name key value info =
+      case info of
+        Env.Union 2 home
+          | home == ModuleName.dict && Name.toChars name == "Dict" ->
+              do
+                keyFound <- elementPosition env (path ++ [Can.Key]) key
+                valueFound <- elementPosition env (path ++ [Can.Element]) value
+                case (keyFound, valueFound) of
+                  (Nothing, Nothing) ->
+                    Result.ok Nothing
+                  _ ->
+                    do
+                      keyType <- maybe (canonicalize Error.InTypeArgument env key) (Result.ok . fst) keyFound
+                      valueType <- maybe (canonicalize Error.InTypeArgument env value) (Result.ok . fst) valueFound
+                      Result.ok (Just (Can.TType home name [keyType, valueType], maybe [] snd keyFound ++ maybe [] snd valueFound))
+        _ ->
+          Result.ok Nothing
     withContainer name arg info =
       case containerOf name info of
         Nothing ->
@@ -798,13 +821,16 @@ containerElement env path (A.At _ tipe) =
             Result.ok ((\(elementType, named) -> (container elementType, named)) <$> found)
 
 -- | @core@'s @Array@ and @Array.Builder@, each as the type of its element,
--- and @Maybe@, whose element is its payload: an array of at most one
--- (geng-lang @m4-refine-wrap.md@ §WR33, Dgmk29).
+-- @Maybe@, whose element is its payload: an array of at most one
+-- (geng-lang @m4-refine-wrap.md@ §WR33, Dgmk29), and @Set@ (§WR46).
 containerOf :: Name.Name -> Env.Type -> Maybe (Can.Type -> Can.Type)
 containerOf name info =
   case info of
     Env.Union 1 home
       | home == ModuleName.array && Name.toChars name == "Array" ->
+          Just (\element -> Can.TType home name [element])
+    Env.Union 1 home
+      | home == ModuleName.set && Name.toChars name == "Set" ->
           Just (\element -> Can.TType home name [element])
     Env.Union 1 home
       | home == ModuleName.maybe && Name.toChars name == "Maybe" ->
@@ -843,6 +869,7 @@ isElement :: [Can.RefinementStep] -> Bool
 isElement path =
   case reverse path of
     Can.Element : _ -> True
+    Can.Key : _ -> True
     _ -> False
 
 -- | The position an element is of, and any other name's own.

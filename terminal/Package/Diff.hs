@@ -274,6 +274,10 @@ signatureDoc localizer named =
             [Type.Type name [element]]
               | any ((== path ++ [Can.Element]) . Docs._namedPath) named ->
                   RT.apply context (D.fromName name) [place (path ++ [Can.Element]) Type.App element]
+            -- A @Dict@'s key or value named (§WR46).
+            [Type.Type name [key, value]]
+              | any ((`elem` [path ++ [Can.Key], path ++ [Can.Element]]) . Docs._namedPath) named ->
+                  RT.apply context (D.fromName name) [place (path ++ [Can.Key]) Type.App key, place (path ++ [Can.Element]) Type.App value]
             _ ->
               Type.toDoc localizer context tipe
 

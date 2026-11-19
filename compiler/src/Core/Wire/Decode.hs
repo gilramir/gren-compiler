@@ -1093,10 +1093,15 @@ namedP =
       sourceAt <- offset
       source <- text "source" 4
       taken <- bool_ "taken" 5
+      elementAt <- offset
       element <- bool_ "element" 6
-      if Utf8.isEmpty source == Maybe.isNothing predicate
-        then pure (Named (if element then path ++ [StepElement] else path) b predicate source taken)
-        else failAt sourceAt "a name has source text without a predicate, or a predicate without its source text"
+      key <- bool_ "key" 7
+      if Utf8.isEmpty source /= Maybe.isNothing predicate
+        then failAt sourceAt "a name has source text without a predicate, or a predicate without its source text"
+        else
+          if element && key
+            then failAt elementAt "a name is both an element and a key"
+            else pure (Named (path ++ [StepElement | element] ++ [StepKey | key]) b predicate source taken)
   where
     stepOf code =
       if code == 0 then StepResult else StepArg (fromIntegral code - 1)

@@ -407,6 +407,7 @@ encodeNamed (Named path name source taken) =
         Can.Arg i -> "arg " ++ show i
         Can.Result -> "result"
         Can.Element -> "element"
+        Can.Key -> "key"
 
 namedDecoder :: D.Decoder Error Named
 namedDecoder =
@@ -423,6 +424,7 @@ stepDecoder =
     case words text of
       ["result"] -> return Can.Result
       ["element"] -> return Can.Element
+      ["key"] -> return Can.Key
       ["arg", n] | not (null n), all (`elem` ['0' .. '9']) n -> return (Can.Arg (read n))
       _ -> D.failure BadType
 

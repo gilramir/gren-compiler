@@ -549,12 +549,15 @@ data Named = Named
 -- argument, @[StepResult]@ the last arrow's target, @[StepArg 1, StepArg 0]@
 -- the first argument of a callback that is the second argument, and
 -- @[StepArg 1, StepElement]@ each element of the @Array@ or @Array.Builder@
--- that is the second argument (geng-lang @m4-refine-wrap.md@ §WR30, Dgmk25).
--- 'StepElement' is only ever the last step.
+-- that is the second argument (geng-lang @m4-refine-wrap.md@ §WR30, Dgmk25),
+-- or of the @Set@, or each value of the @Dict@ (§WR46), and @[StepArg 1,
+-- StepKey]@ each key of the @Dict@ that is the second argument (§WR46,
+-- Dgmk35). 'StepElement' and 'StepKey' are only ever the last step.
 data Step
   = StepArg !Int
   | StepResult
   | StepElement
+  | StepKey
   deriving (Eq, Ord, Show)
 
 -- | An @\@extern@ declaration (@ffi.md@ F1, @m1b-extern.md@ §H12, D196).

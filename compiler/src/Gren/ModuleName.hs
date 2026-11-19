@@ -32,6 +32,7 @@ module Gren.ModuleName
     result,
     array,
     dict,
+    set,
     platform,
     cmd,
     sub,
@@ -187,6 +188,11 @@ array = Canonical Pkg.core Name.array
 
 dict :: Canonical
 dict = Canonical Pkg.core Name.dict
+
+-- | @Set@, whose elements a signature may name and refine as an array's
+-- (geng-lang @m4-refine-wrap.md@ §WR46).
+set :: Canonical
+set = Canonical Pkg.core "Set"
 
 platform :: Canonical
 platform = Canonical Pkg.core Name.platform
