@@ -41,7 +41,9 @@
 --     @when Array.popLast a is Just { last, initial } -> …; Nothing -> …@,
 --     where a push onto @initial@ is a write of the slot @last@ was in
 --     ('popCase'). That one is a safety rule: nothing after the write may
---     read the array it wrote.
+--     read the array it wrote. @initial@'s length is one less than the
+--     transient's, and @Array.get@ of it reads the transient by the index
+--     rule over that length, before the push (geng-lang §WR44).
 --
 -- Anything else — handed to another function, captured by a lambda, put in a
 -- constructor, or a self call whose answer is used as a value — refuses the
@@ -308,8 +310,9 @@ data Kind
   | Outer
   | -- | D699: the @initial@ of a @popLast@ of the version's array, which is
     -- that array less its last slot. Only a push onto it, which writes the
-    -- slot, and its length are allowed. It carries the popped array, as the
-    -- transient's, and its length.
+    -- slot, its length and a read of an element before the push (§WR44) are
+    -- allowed. It carries the popped array, as the transient's, and its
+    -- length.
     Popped Core.Expr Core.Expr
   deriving (Eq)
 
@@ -750,13 +753,20 @@ grow ck v e
             Core.EVar i <- Core._exprValue (args !! arrayAt),
             Just (Popped src n) <- Map.lookup i v ->
               -- D699: the first element pushed onto what a pop left is
-              -- written into the popped slot.
+              -- written into the popped slot. The elements are bound first,
+              -- as the call's arguments are evaluated, so that one read out
+              -- of what the pop left comes before the write.
               do
                 items <- grownBy ck v fn arrayAt itemsAt (args !! itemsAt)
-                case items of
+                let sp = Core.spanOf e
+                    elT = element (_shape ck)
+                    names = [Name.fromChars ("$atp" ++ depthTag "p" e ++ "e" ++ show k) | k <- [0 .. length items - 1]]
+                    vars = [Core.Expr (Core.EVar x) elT sp | x <- names]
+                    bound body = foldr (\(x, it) b -> bindIn sp x elT it b) body (zip names items)
+                case vars of
                   first : more ->
-                    let set = Core.Expr (Core.EPrim (Prim.TransientOp Prim.TrSet) [src, minusOne n, first]) tt (Core.spanOf e)
-                     in return (foldl (\t x -> prim Prim.TrPush [t, x] tt) set more)
+                    let set = Core.Expr (Core.EPrim (Prim.TransientOp Prim.TrSet) [src, minusOne n, first]) tt sp
+                     in return (bound (foldl (\t x -> prim Prim.TrPush [t, x] tt) set more))
                   [] -> Nothing
         Core.EApp fn args
           | Just (arrayAt, itemsAt) <- growth fn,
@@ -826,7 +836,12 @@ bindIn sp n t x body = Core.Expr (Core.ELet [Core.Bind (Core.Binder n t sp) x] b
 -- the transient answers @outside@; any other is @inside@ at the index it
 -- comes to. The transient is only read here, by its length.
 atIndex :: Core.Span -> String -> Core.Expr -> Core.Expr -> Core.Type -> (Core.Expr -> Core.Expr) -> Core.Expr -> Core.Expr
-atIndex sp tag src i t inside outside =
+atIndex sp tag src = atIndexOf sp tag (Core.Expr (Core.EPrim (Prim.TransientOp Prim.TrLength) [src]) tInt sp)
+
+-- | 'atIndex' over a length given: a @Popped@ name's (D699), one less than
+-- the transient's.
+atIndexOf :: Core.Span -> String -> Core.Expr -> Core.Expr -> Core.Type -> (Core.Expr -> Core.Expr) -> Core.Expr -> Core.Expr
+atIndexOf sp tag size i t inside outside =
   let nm s' = Name.fromChars ("$at" ++ tag ++ s')
       var n ty = Core.Expr (Core.EVar n) ty sp
       tBool = Core.TCon (Core.QualName ModuleName.basics (Name.fromChars "Bool")) []
@@ -846,7 +861,7 @@ atIndex sp tag src i t inside outside =
           sp
       len = var (nm "l") tInt
       j = var (nm "j") tInt
-   in bindIn sp (nm "l") tInt (Core.Expr (Core.EPrim (Prim.TransientOp Prim.TrLength) [src]) tInt sp) $
+   in bindIn sp (nm "l") tInt size $
         bindIn sp (nm "j") tInt (ifThen (lt i zero) (intOp Prim.IAdd [len, i]) i tInt) $
           ifThen (lt j zero) outside (ifThen (lt j len) (inside j) outside t) t
 
@@ -930,7 +945,21 @@ plain ck v e
         Core.EPrim (Prim.ArrOp Prim.ALength) [a]
           | Just src <- source ck v a ->
               Just (Core.Expr (Core.EPrim (Prim.TransientOp Prim.TrLength) [src]) tInt (Core.spanOf e))
-        -- Dgmk34: a read of an element, while the version is live.
+        -- Dgmk34: a read of an element, while the version is live. One of
+        -- what a pop left (D699) is read from the transient, below its
+        -- popped slot; 'linear' refuses a read after the push that writes
+        -- the slot.
+        Core.EPrim (Prim.ArrOp Prim.AGet) [Core.Expr (Core.EVar a) _ _, i]
+          | Just (Popped src _) <- Map.lookup a v ->
+              do
+                i' <- plain ck v i
+                return (Core.Expr (Core.EPrim (Prim.TransientOp Prim.TrGet) [src, i']) (Core.typeOf e) (Core.spanOf e))
+        Core.EApp fn [i, Core.Expr (Core.EVar a) _ _]
+          | arrayCall "get" fn,
+            Just (Popped src n) <- Map.lookup a v ->
+              do
+                i' <- plain ck v i
+                return (getAt (atIndexOf (Core.spanOf e) (depthTag "g" e) (minusOne n)) src i')
         Core.EPrim (Prim.ArrOp Prim.AGet) [a, i]
           | Just src <- source ck v a ->
               do
@@ -941,13 +970,7 @@ plain ck v e
             Just src <- source ck v a ->
               do
                 i' <- plain ck v i
-                let sp = Core.spanOf e
-                    tag = depthTag "g" e
-                    iN = Name.fromChars ("$at" ++ tag ++ "i")
-                    mt = Core.typeOf e
-                    just j = Core.Expr (Core.ECtor (Core.QualName ModuleName.maybe "Just") 0 [Core.Expr (Core.EPrim (Prim.TransientOp Prim.TrGet) [src, j]) (element (_shape ck)) sp]) mt sp
-                    nothing = Core.Expr (Core.ECtor (Core.QualName ModuleName.maybe "Nothing") 1 []) mt sp
-                return (bindIn sp iN tInt i' (atIndex sp tag src (Core.Expr (Core.EVar iN) tInt sp) mt just nothing))
+                return (getAt (atIndex (Core.spanOf e) (depthTag "g" e) src) src i')
         Core.EAccess r@(Core.Expr (Core.EVar x) _ _) g
           | Field f _ _ <- _shape ck,
             g /= f,
@@ -964,6 +987,16 @@ plain ck v e
             (scrut', alts', fallback') <- matched ck v scrut alts fallback (plain ck)
             return (e {Core._exprValue = Core.ECase scrut' alts' fallback'})
         _ -> Specialize.childrenA (plain ck v) e
+  where
+    -- @Array.get@'s @Maybe@, by an index rule over the transient.
+    getAt rule src i' =
+      let sp = Core.spanOf e
+          tag = depthTag "g" e
+          iN = Name.fromChars ("$at" ++ tag ++ "i")
+          mt = Core.typeOf e
+          just j = Core.Expr (Core.ECtor (Core.QualName ModuleName.maybe "Just") 0 [Core.Expr (Core.EPrim (Prim.TransientOp Prim.TrGet) [src, j]) (element (_shape ck)) sp]) mt sp
+          nothing = Core.Expr (Core.ECtor (Core.QualName ModuleName.maybe "Nothing") 1 []) mt sp
+       in bindIn sp iN tInt i' (rule (Core.Expr (Core.EVar iN) tInt sp) mt just nothing)
 
 -- | A @let@'s bindings in order, then its body with what they bind: a binding
 -- that names the version, or grows it, is a name the rule follows, with its
