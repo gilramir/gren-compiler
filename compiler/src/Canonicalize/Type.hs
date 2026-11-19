@@ -1248,6 +1248,22 @@ canonicalizePredicate env scope (A.At region expression) =
             Result.throw (Error.RefinementNotMeasure funcRegion (Name.fromChars "") name)
           _ ->
             Result.throw (Error.RefinementNotCore funcRegion name)
+    Src.Call (A.At funcRegion (Src.VarQual Src.LowVar prefix name)) args
+      | Just (Env.Specific home annotation) <- Map.lookup name =<< Map.lookup prefix (Env._q_vars env),
+        home == ModuleName.bigIntModule ->
+          -- One of the @BigInt@ module's exact functions (geng-lang
+          -- @m4-refine-wrap.md@ §WR43), read by the checker as it reads the
+          -- call in code: its arithmetic, @fromInt@, its tests and its bits.
+          -- Its own annotation types it, so @BigInt.fitsUnsigned 64 x@ takes
+          -- an @Int@ width and a @BigInt@, and answers a condition.
+          case lookup (Name.toChars name) bigIntFunctions of
+            Just arity
+              | arity == length args ->
+                  do
+                    cargs <- traverse (canonicalizePredicate env scope . snd) args
+                    Result.ok (Can.at region (Can.Call (Can.at funcRegion (Can.VarForeign home name annotation)) cargs))
+            _ ->
+              Result.throw (Error.RefinementBigIntFunction funcRegion prefix name)
     Src.Call (A.At funcRegion (Src.VarQual Src.LowVar prefix name)) [(_, arg)]
       | isPath arg ->
           do
@@ -1485,6 +1501,21 @@ literalValue (Can.Expr _ _ expr) =
 bitOperations :: [String]
 bitOperations =
   ["and", "or", "xor", "complement", "popCount", "shiftLeftBy", "shiftRightBy", "shiftRightZfBy"]
+
+-- | The @BigInt@ module's functions a predicate may call, with their operand
+-- counts (geng-lang @m4-refine-wrap.md@ §WR43): those the checker reads
+-- exactly, as @bigIntOperation@ does in code. @abs@, @min@ and @max@ are a
+-- choice a predicate's terms cannot hold, and the divisions answer a
+-- @Maybe@.
+bigIntFunctions :: [(String, Int)]
+bigIntFunctions =
+  [ ("add", 2), ("mul", 2), ("subBy", 2), ("negate", 1),
+    ("fromInt", 1), ("fromInt64", 1),
+    ("isZero", 1), ("isNegative", 1), ("isEven", 1), ("isOdd", 1),
+    ("fitsSigned", 2), ("fitsUnsigned", 2),
+    ("and", 2), ("or", 2), ("xor", 2), ("complement", 1),
+    ("shiftLeftBy", 2), ("shiftRightBy", 2), ("maskTo", 2), ("toSigned", 2)
+  ]
 
 -- | The remainders a predicate may call, each of two sums, divisor first
 -- (geng-lang @m4-refine-wrap.md@ §WR5, Dgmk6).

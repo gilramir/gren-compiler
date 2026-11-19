@@ -16,6 +16,7 @@ module Gren.ModuleName
     Canonical (..),
     basics,
     bitwise,
+    bigIntModule,
     bytes,
     bytesTransient,
     bytesOwned,
@@ -163,6 +164,11 @@ basics = Canonical Pkg.core Name.basics
 -- @xor@, and those are `Basics`'s `Bool` operations.
 bitwise :: Canonical
 bitwise = Canonical Pkg.core Name.bitwise
+
+-- | `core`'s @BigInt@ module, whose exact functions a predicate may call
+-- (geng-lang @m4-refine-wrap.md@ §WR43). The type itself is `Basics`'.
+bigIntModule :: Canonical
+bigIntModule = Canonical Pkg.core Name.bigInt
 
 char :: Canonical
 char = Canonical Pkg.core Name.char

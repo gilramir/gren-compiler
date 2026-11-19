@@ -65,6 +65,7 @@ data Error
   | RefinementNameUnused A.Region Name.Name
   | RefinementNameNotInt A.Region Name.Name
   | RefinementNotMeasure A.Region Name.Name Name.Name
+  | RefinementBigIntFunction A.Region Name.Name Name.Name
   | RefinementNoSuchField A.Region Name.Name Name.Name [Name.Name]
   | RefinementNotCore A.Region Name.Name
   | RefinementNonlinear A.Region
@@ -608,6 +609,19 @@ toReport source err =
               "This refinement calls `" ++ (if Name.toChars prefix == "" then "" else Name.toChars prefix ++ ".") ++ Name.toChars name ++ "`, which is not a measure here:",
             D.reflow $
               "A refinement may apply only a measure, each to a name or a name's field, so that the checker knows what each means: core's `Array.length`, `Array.Builder.length`, `Bytes.length`, `Bytes.Owned.length`, `String.count`, `Dict.count`, `Set.count`, `Maybe.isJust` and `Result.isOk`, or a function declared `@measure`, applied to the type it measures."
+          )
+    RefinementBigIntFunction region prefix name ->
+      Report.Report "NOT A MEASURE" region [] $
+        Code.toSnippet
+          source
+          region
+          Nothing
+          ( D.reflow $
+              "This refinement calls `" ++ Name.toChars prefix ++ "." ++ Name.toChars name ++ "`, which a refinement cannot call:",
+            D.stack
+              [ D.reflow "A refinement may call the `BigInt` functions the checker reads exactly: `add`, `mul`, `subBy`, `negate`, `fromInt`, `fromInt64`, `isZero`, `isNegative`, `isEven`, `isOdd`, `fitsSigned`, `fitsUnsigned`, `and`, `or`, `xor`, `complement`, `shiftLeftBy`, `shiftRightBy`, `maskTo` and `toSigned`, each with all its arguments.",
+                D.reflow "`abs`, `min` and `max` choose between two values, which a refinement's terms cannot hold: write the comparisons, `-10 < x && x < 10` for `abs x < 10`. The divisions answer a `Maybe`, and the counts are not a refinement's arithmetic."
+              ]
           )
     RefinementNoSuchField region record field fields ->
       Report.Report "NO SUCH FIELD IN A REFINEMENT" region [] $

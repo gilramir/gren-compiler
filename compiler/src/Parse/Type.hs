@@ -266,12 +266,23 @@ remainders :: [Name.Name]
 remainders =
   map Name.fromChars ["modBy", "divFloor", "remainderBy"]
 
--- | @Bitwise@'s methods a predicate may call, by a qualified name (geng-lang
--- @m4-refine-wrap.md@ §WR12, §WR27): @complement@ and @popCount@ of one
--- operand, the rest of two.
+-- | The qualified functions a predicate may call with operands that are not
+-- paths: @Bitwise@'s methods (geng-lang @m4-refine-wrap.md@ §WR12, §WR27),
+-- and the @BigInt@ module's exact functions (§WR43), each by its name, the
+-- canonicalizer saying which module it must be. Those of one operand are
+-- 'oneOperand'; the rest take two.
 bitOperations :: [Name.Name]
 bitOperations =
-  map Name.fromChars ["and", "or", "xor", "complement", "popCount", "shiftLeftBy", "shiftRightBy", "shiftRightZfBy"]
+  oneOperand
+    ++ map
+      Name.fromChars
+      [ "and", "or", "xor", "shiftLeftBy", "shiftRightBy", "shiftRightZfBy",
+        "add", "mul", "subBy", "maskTo", "toSigned", "fitsSigned", "fitsUnsigned"
+      ]
+
+oneOperand :: [Name.Name]
+oneOperand =
+  map Name.fromChars ["complement", "popCount", "negate", "fromInt", "fromInt64", "isZero", "isNegative", "isEven", "isOdd"]
 
 operand :: Parser E.TParenthesis (Src.Expr, A.Position)
 operand =
@@ -331,11 +342,12 @@ operand =
                   -- @Bitwise.and c x@ and the rest of two operands, and
                   -- @Bitwise.complement x@ and @Bitwise.popCount x@ of one,
                   -- each operand as a remainder's (geng-lang
-                  -- @m4-refine-wrap.md@ §WR12, §WR27)
+                  -- @m4-refine-wrap.md@ §WR12, §WR27); @BigInt@'s the same
+                  -- (§WR43)
                   do
                     commentsA <- Space.chompAndCheckIndent E.TParenthesisSpace E.TParenthesisPredicate
                     (a, aEnd) <- remainderOperand
-                    if name `elem` map Name.fromChars ["complement", "popCount"]
+                    if name `elem` oneOperand
                       then return (A.at start aEnd (Src.Call func [(commentsA, a)]), aEnd)
                       else do
                         commentsB <- Space.chompAndCheckIndent E.TParenthesisSpace E.TParenthesisPredicate
