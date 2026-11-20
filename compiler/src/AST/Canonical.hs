@@ -288,6 +288,9 @@ data RefinementStep
   | Result
   | Element
   | Key
+  | -- | A record's field (geng-lang @m4-refine-wrap.md@ §WR61, Dgmk40),
+    -- after the positional steps and before an element or a key.
+    Field Name
   deriving (Eq, Show)
 
 -- DECLARATIONS
@@ -444,7 +447,12 @@ data Module = Module
     -- @m4-refine-wrap.md@ §WR11), held to a candidate's rules: lowering lists
     -- them in Core, and the refinement checker asks their refinements
     -- without requiring them.
-    _candidates :: Set.Set Name
+    _candidates :: Set.Set Name,
+    -- | Each constructor whose argument is a record a field of which names
+    -- its elements, with those names (geng-lang @m4-refine-wrap.md@ §WR62,
+    -- Dgmk40), each at @[Arg 0, Field f, Element]@ or its key's: part of
+    -- the constructor's contract, as '_ctorRefinements' is.
+    _ctorElements :: Map.Map Name [Refinement]
   }
 
 -- | A fallback marked as meant (geng-lang @m4-refine-t1.md@ TO23): the

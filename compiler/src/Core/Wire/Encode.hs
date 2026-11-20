@@ -674,12 +674,13 @@ dataDeclEnc (DataDecl name params transparency ctors classes affine) =
     <> bool_ 6 affine
 
 ctorEnc :: Ctor -> Enc
-ctorEnc (Ctor name tag fields refinement doc) =
+ctorEnc (Ctor name tag fields refinement elements doc) =
   qual 1 name
     <> u32 2 (fromIntegral tag)
     <> repType 3 fields
     <> optMsg 4 namedEnc refinement
     <> optText 5 doc
+    <> rep 6 namedEnc elements
 
 -- | C10 and §B10: an enum's wire codes come from a table in the source, so that
 -- reordering a data declaration cannot silently reinterpret a serialized
@@ -758,11 +759,15 @@ signatureEnc (Signature b nameds) =
 
 namedEnc :: Named -> Enc
 namedEnc (Named path b predicate source taken) =
-  let (position, element, isKey) =
+  let (inner, element, isKey) =
         case reverse path of
           StepElement : rest -> (reverse rest, True, False)
           StepKey : rest -> (reverse rest, False, True)
           _ -> (path, False, False)
+      -- the field steps after the positional ones (§WR61, Dgmk40)
+      position = takeWhile (not . isField) inner
+      fields = [f | StepField f <- dropWhile (not . isField) inner]
+      isField st = case st of StepField _ -> True; _ -> False
    in repU32 1 (map stepCode position)
         <> msg 2 (binderEnc b)
         <> optMsg 3 exprEnc predicate
@@ -770,6 +775,7 @@ namedEnc (Named path b predicate source taken) =
         <> bool_ 5 taken
         <> bool_ 6 element
         <> bool_ 7 isKey
+        <> repText 8 fields
 
 -- | A path's step: the result is 0 and argument @i@ is @i + 1@. An element is
 -- 'Named''s field 6 rather than a step of its own (geng-lang
@@ -782,6 +788,7 @@ stepCode st =
     StepArg i -> fromIntegral i + 1
     StepElement -> error "Core.Wire.Encode: an element step that is not a name's last"
     StepKey -> error "Core.Wire.Encode: a key step that is not a name's last"
+    StepField _ -> error "Core.Wire.Encode: a field step before a positional one"
 
 -- | @repeated uint32@ of plain numbers, packed (rule 3).
 repU32 :: Word32 -> [Word32] -> Enc

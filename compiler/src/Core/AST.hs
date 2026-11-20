@@ -373,6 +373,11 @@ data Ctor = Ctor
     -- 'Named' at @[StepArg 0]@ whose predicate reads its binder's name. Only
     -- the refinement checker reads it.
     _ctorRefinement :: !(Maybe Named),
+    -- | The elements its record argument's fields name (geng-lang
+    -- @m4-refine-wrap.md@ §WR62, Dgmk40), each at @[StepArg 0, StepField f
+    -- .., StepElement]@ or its key's: part of the contract, asked where it is
+    -- applied and known where a pattern matches it.
+    _ctorElements :: ![Named],
     -- | The variant's doc comment, trimmed (geng-lang @m4-refine-t1.md@
     -- TO24): the words a @meant@'s reason gives in the checks report. Only
     -- the refinement checker reads it.
@@ -553,11 +558,16 @@ data Named = Named
 -- or of the @Set@, or each value of the @Dict@ (§WR46), and @[StepArg 1,
 -- StepKey]@ each key of the @Dict@ that is the second argument (§WR46,
 -- Dgmk35). 'StepElement' and 'StepKey' are only ever the last step.
+-- @[StepArg 0, StepField "cells", StepElement]@ is each element of the
+-- @cells@ field of the record that is the first argument (§WR61, Dgmk40):
+-- a field step comes after every positional step and before an element or
+-- a key.
 data Step
   = StepArg !Int
   | StepResult
   | StepElement
   | StepKey
+  | StepField !Name
   deriving (Eq, Ord, Show)
 
 -- | An @\@extern@ declaration (@ffi.md@ F1, @m1b-extern.md@ §H12, D196).

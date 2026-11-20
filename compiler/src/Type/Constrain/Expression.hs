@@ -6,6 +6,7 @@ module Type.Constrain.Expression
     constrainRecursiveDefs,
     constrainCtorRefinement,
     constrainFieldElement,
+    constrainCtorElement,
   )
 where
 
@@ -714,6 +715,35 @@ constrainFieldElement recordType (Can.FieldElement _ record name elementType pre
           _headerCon = CTrue,
           _bodyCon = predicateCon
         }
+
+-- | An element a constructor's record's field names (geng-lang
+-- @m4-refine-wrap.md@ §WR62): its predicate a @Bool@ of the element alone,
+-- bound under a name no program can write, the type's variables flexible, as
+-- a contract's are.
+constrainCtorElement :: Can.Refinement -> IO Constraint
+constrainCtorElement r =
+  case Can._ref_predicate r of
+    Nothing -> return CTrue
+    Just predicate0 ->
+      do
+        let elementType = Can._ref_type r
+            A.At _ name = Can._ref_name r
+            vars = Map.keys (CanType.addFreeVars Map.empty elementType)
+            region = Can.exprRegion predicate0
+            element = Name.fromChars "$element"
+            predicate = renameLocal name element predicate0
+        flexes <- traverse (\v -> nameToFlex v []) vars
+        let rtv = Map.fromList (zip vars (map VarN flexes))
+        tipe <- Instantiate.fromSrcType rtv elementType
+        predicateCon <- constrain rtv (atInt (Map.singleton element elementType) predicate) (FromContext region (Refinement name) Type.bool)
+        return $
+          CLet
+            { _rigidVars = [],
+              _flexVars = flexes,
+              _header = Map.singleton element (A.At region tipe),
+              _headerCon = CTrue,
+              _bodyCon = predicateCon
+            }
 
 -- | A predicate with one local name read as another, each node keeping its
 -- number.

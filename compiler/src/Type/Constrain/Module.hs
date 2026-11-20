@@ -15,7 +15,7 @@ import Type.Type (Constraint (..))
 -- CONSTRAIN
 
 constrain :: Can.Module -> IO Constraint
-constrain (Can.Module _ _ _ decls unions aliases _ instances _ _ _ _ _ ctorRefinements _ _ _ _) =
+constrain (Can.Module _ _ _ decls unions aliases _ instances _ _ _ _ _ ctorRefinements _ _ _ _ ctorElements) =
   do
     inner <- constrainInstances instances
     contracts <- constrainCtorRefinements unions ctorRefinements
@@ -24,7 +24,11 @@ constrain (Can.Module _ _ _ decls unions aliases _ instances _ _ _ _ _ ctorRefin
     invariants <- traverse (\(Can.Alias _ body _ _, r) -> Expr.constrainCtorRefinement body r) [(a, r) | a <- Map.elems aliases, Just r <- [Can.aliasInvariant a]]
     -- and each element its fields name (geng-lang m4-refine-wrap.md §WR32)
     elements <- traverse (uncurry Expr.constrainFieldElement) [(body, fe) | Can.Alias [] body _ fes <- Map.elems aliases, fe <- fes]
-    constrainDecls decls (if null (contracts ++ invariants ++ elements) then inner else CAnd (contracts ++ invariants ++ elements ++ [inner]))
+    -- and each element a constructor's record's fields name (geng-lang
+    -- m4-refine-wrap.md §WR62), its predicate reading only its own name
+    ctorElementCons <- traverse Expr.constrainCtorElement (concat (Map.elems ctorElements))
+    let all_ = contracts ++ invariants ++ elements ++ ctorElementCons
+    constrainDecls decls (if null all_ then inner else CAnd (all_ ++ [inner]))
 
 -- | Each constructor's contract (geng-lang @m4-refine-t1.md@ TO13), where the
 -- module's own definitions are in scope, as an instance method is, since a

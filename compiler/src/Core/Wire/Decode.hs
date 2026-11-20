@@ -868,7 +868,7 @@ dataDeclP =
 
 ctorP :: P Ctor
 ctorP =
-  message "Ctor" 5 $
+  message "Ctor" 6 $
     do
       name <- qual "name" 1
       tag <- u32 "tag" 2
@@ -876,12 +876,28 @@ ctorP =
       here <- offset
       refinement <- optMsg "refinement" 4 namedP
       doc <- optText "doc" 5
+      elementsAt <- offset
+      elements <- rep "elements" 6 namedP
       case refinement of
         Just n
           | _namedPath n /= [StepArg 0] || length fields /= 1 ->
               failAt here "a constructor's refinement is not of its one argument"
-        _ ->
-          pure (Ctor name (fromIntegral tag) fields refinement doc)
+        _
+          | not (all (fieldElementOfArg . _namedPath) elements) || (not (null elements) && length fields /= 1) ->
+              failAt elementsAt "a constructor's element is not of its one argument's field"
+          | otherwise ->
+              pure (Ctor name (fromIntegral tag) fields refinement elements doc)
+  where
+    -- @[StepArg 0, StepField f .., StepElement]@ or its key's (geng-lang
+    -- m4-refine-wrap.md §WR62)
+    fieldElementOfArg path =
+      case path of
+        StepArg 0 : rest@(StepField _ : _) ->
+          case reverse rest of
+            last_ : inner -> (last_ == StepElement || last_ == StepKey) && all isFieldStep inner
+            [] -> False
+        _ -> False
+    isFieldStep st = case st of StepField _ -> True; _ -> False
 
 transparencyFromCode :: Word32 -> Maybe Transparency
 transparencyFromCode 0 = Just Transparent
@@ -1079,7 +1095,7 @@ signatureP =
 
 namedP :: P Named
 namedP =
-  message "Named" 6 $
+  message "Named" 8 $
     do
       here <- offset
       got <- next "path" 1 WBytes (submessage packedVarints)
@@ -1096,12 +1112,19 @@ namedP =
       elementAt <- offset
       element <- bool_ "element" 6
       key <- bool_ "key" 7
+      fieldsAt <- offset
+      -- the field steps after the positional ones (geng-lang
+      -- m4-refine-wrap.md §WR61, Dgmk40)
+      fields <- repText "fields" 8
       if Utf8.isEmpty source /= Maybe.isNothing predicate
         then failAt sourceAt "a name has source text without a predicate, or a predicate without its source text"
         else
           if element && key
             then failAt elementAt "a name is both an element and a key"
-            else pure (Named (path ++ [StepElement | element] ++ [StepKey | key]) b predicate source taken)
+            else
+              if not (null fields) && not (element || key)
+                then failAt fieldsAt "a name has a field step and is neither an element nor a key"
+                else pure (Named (path ++ map StepField fields ++ [StepElement | element] ++ [StepKey | key]) b predicate source taken)
   where
     stepOf code =
       if code == 0 then StepResult else StepArg (fromIntegral code - 1)

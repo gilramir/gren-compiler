@@ -84,7 +84,7 @@ lower platform annotations types coreTypes elaboration modul =
         { Core._moduleName = home,
           Core._moduleFiles = Map.singleton selfFile home,
           Core._moduleData =
-            [ withDocs (Can._ctorDocs modul) . withContracts env (Can._ctorRefinements modul) union $
+            [ withDocs (Can._ctorDocs modul) . withElements env (Can._ctorElements modul) . withContracts env (Can._ctorRefinements modul) union $
                 lowerUnion
                   (if Can.isAbstract (Can._exports modul) name then Core.Abstract else Core.Transparent)
                   (Set.member name (Can._affines modul))
@@ -136,6 +136,16 @@ withContracts env refinements (Can.Union _ ctors _ _) decl =
           (Just refinement, [argType]) -> c {Core._ctorRefinement = Just (Expr.ctorNamed env argType refinement)}
           _ -> c
    in decl {Core._dataCtors = map contract (Core._dataCtors decl)}
+
+-- | A data declaration's constructors given the elements their record
+-- arguments' fields name (geng-lang @m4-refine-wrap.md@ §WR62).
+withElements :: Expr.Env -> Map.Map Name [Can.Refinement] -> Core.DataDecl -> Core.DataDecl
+withElements env elements decl =
+  let given c =
+        case Map.lookup (Core._qnName (Core._ctorName c)) elements of
+          Just es -> c {Core._ctorElements = map (Expr.named env) es}
+          Nothing -> c
+   in decl {Core._dataCtors = map given (Core._dataCtors decl)}
 
 -- | A data declaration's constructors given their doc comments (geng-lang
 -- @m4-refine-t1.md@ TO24).

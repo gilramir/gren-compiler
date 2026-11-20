@@ -36,7 +36,9 @@ type Classes = Map.Map Name.Name Can.ClassDecl
 
 -- | Each constructor whose argument is a refined alias or a refined record,
 -- with that refinement (geng-lang @m4-refine-t1.md@ TO13).
-type CtorRefinements = Map.Map Name.Name Can.AliasRefinement
+-- | Each constructor's contract: its argument's refinement, and the elements
+-- its record's fields name (geng-lang @m4-refine-wrap.md@ §WR62).
+type CtorRefinements = (Map.Map Name.Name Can.AliasRefinement, Map.Map Name.Name [Can.Refinement])
 
 -- | The local module's own names, added to an environment that already holds
 -- the imported ones.
@@ -110,8 +112,8 @@ refineAliases :: Src.Module -> Env.Env -> Result i w Env.Env
 refineAliases module_ env0 =
   let refined env@(Env.Env home vs ts cs bs cls ms qvs qts qcs qcls qms sigs mss) (A.At _ (Src.Alias (A.At _ name) args tipe)) =
         do
-          (plain, _) <- Type.aliasFieldElements env (length args) name tipe
-          (ctype, refinement) <- Type.canonicalizeAliasBody True env name plain
+          (plain, elements) <- Type.aliasFieldElements env (length args) name tipe
+          (ctype, refinement) <- Type.canonicalizeAliasBody True (Type.elementAliasesPlain elements env) name plain
           Result.ok $
             case refinement of
               Just _ -> Env.Env home vs (Map.insert name (Env.Specific home (Env.Alias (length args) home (map A.toValue args) ctype refinement)) ts) cs bs cls ms qvs qts qcs qcls qms sigs mss
@@ -301,8 +303,8 @@ addAlias env@(Env.Env home vs ts cs bs cls ms qvs qts qcs qcls qms sigs mss) scc
     Graph.AcyclicSCC alias@(A.At _ (Src.Alias (A.At _ name) _ tipe)) ->
       do
         args <- checkAliasFreeVars alias
-        (plain, _) <- Type.aliasFieldElements env (length args) name tipe
-        (ctype, refinement) <- Type.canonicalizeAliasBody False env name plain
+        (plain, elements) <- Type.aliasFieldElements env (length args) name tipe
+        (ctype, refinement) <- Type.canonicalizeAliasBody False (Type.elementAliasesPlain elements env) name plain
         let one = Env.Specific home (Env.Alias (length args) home args ctype refinement)
         let ts1 = Map.insert name one ts
         Result.ok $ Env.Env home vs ts1 cs bs cls ms qvs qts qcs qcls qms sigs mss
@@ -424,7 +426,9 @@ addCtors (Src.Module _ _ _ _ _ _ _ unions aliases _ _ _ _ _ _ _ _) env@(Env.Env 
       ( Env.Env home vs ts cs2 bs cls ms qvs qts qcs qcls qms sigs mss,
         Map.fromList (map (\(union, _, _) -> union) unionInfo),
         Map.fromList (map fst aliasInfo),
-        Map.fromList (concatMap (\(_, _, refined) -> refined) unionInfo)
+        ( Map.fromList [(n, r) | (_, _, refined) <- unionInfo, (n, Just r, _) <- refined],
+          Map.fromList [(n, es) | (_, _, refined) <- unionInfo, (n, _, es@(_ : _)) <- refined]
+        )
       )
 
 type CtorDups = Dups.Dict (Env.Info Env.Ctor)
@@ -437,38 +441,39 @@ canonicalizeAlias env (A.At _ (Src.Alias (A.At _ name) args tipe)) =
     let vars = map A.toValue args
     -- the elements its fields name (geng-lang @m4-refine-wrap.md@ §WR32)
     (plain, elements) <- Type.aliasFieldElements env (length vars) name tipe
-    (ctipe, refinement) <- Type.canonicalizeAliasBody True env name plain
+    (ctipe, refinement) <- Type.canonicalizeAliasBody True (Type.elementAliasesPlain elements env) name plain
     celements <- traverse (Type.canonicalizeFieldElement env ctipe) elements
     Result.ok
       ((name, Can.Alias vars ctipe refinement celements), Dups.none)
 
 -- CANONICALIZE UNION
 
-canonicalizeUnion :: Env.Env -> A.Located Src.Union -> Result i w ((Name.Name, Can.Union), CtorDups, [(Name.Name, Can.AliasRefinement)])
+canonicalizeUnion :: Env.Env -> A.Located Src.Union -> Result i w ((Name.Name, Can.Union), CtorDups, [(Name.Name, Maybe Can.AliasRefinement, [Can.Refinement])])
 canonicalizeUnion env@(Env.Env home _ _ _ _ _ _ _ _ _ _ _ _ _) (A.At _ (Src.Union (A.At _ name) avars ctors _ _)) =
   do
     canonical <- Index.indexedTraverse (canonicalizeCtor env) ctors
-    let cctors = map fst canonical
+    let cctors = map (\(c, _, _) -> c) canonical
     let vars = map (A.toValue . snd) avars
     let alts = map A.toValue cctors
     let union = Can.Union vars alts (length alts) (toOpts ctors)
     Result.ok
       ( (name, union),
         Dups.unions $ map (toCtor home name union) cctors,
-        [(ctorName, refinement) | (A.At _ (Can.Ctor ctorName _ _ _), Just refinement) <- canonical]
+        [(ctorName, refinement, elements) | (A.At _ (Can.Ctor ctorName _ _ _), refinement, elements) <- canonical]
       )
 
-canonicalizeCtor :: Env.Env -> Index.ZeroBased -> Src.UnionVariant -> Result i w (A.Located Can.Ctor, Maybe Can.AliasRefinement)
+canonicalizeCtor :: Env.Env -> Index.ZeroBased -> Src.UnionVariant -> Result i w (A.Located Can.Ctor, Maybe Can.AliasRefinement, [Can.Refinement])
 canonicalizeCtor env index (_, _, A.At region ctor, tipes, _) =
   let argLength = length tipes
    in if argLength > 1
         then Result.throw (Error.CustomTypeTooManyParams region ctor argLength)
         else do
           canonical <- traverse (Type.canonicalizeVariantArg env) (fmap snd tipes)
-          let ctipes = map fst canonical
+          let ctipes = map (\(t, _, _) -> t) canonical
           Result.ok
             ( A.At region (Can.Ctor ctor index (length ctipes) ctipes),
-              Maybe.listToMaybe (Maybe.mapMaybe snd canonical)
+              Maybe.listToMaybe (Maybe.mapMaybe (\(_, r, _) -> r) canonical),
+              concatMap (\(_, _, es) -> es) canonical
             )
 
 toOpts :: [Src.UnionVariant] -> Can.CtorOpts

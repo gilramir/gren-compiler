@@ -162,10 +162,21 @@ spec = do
         refused ((moduleWith []) {_moduleSignatures = [Signature (Binder "f" intType (at 1 1 1 2)) [Named [StepArg 0] (Binder "n" intType (at 1 6 1 7)) Nothing (utf8 "n > 0") False]]})
         refused ((moduleWith []) {_moduleSignatures = [Signature (Binder "f" intType (at 1 1 1 2)) [Named [] (Binder "n" intType (at 1 6 1 7)) Nothing (utf8 "") False]]})
 
+    it "refuses a name's field steps that end at neither an element nor a key (geng-lang m4-refine-wrap.md §WR61)" $
+      refused ((moduleWith []) {_moduleSignatures = [Signature (Binder "f" intType (at 1 1 1 2)) [Named [StepArg 0, StepField "cells"] (Binder "c" intType (at 1 6 1 7)) Nothing (utf8 "") False]]})
+
     it "refuses a constructor's contract that is not of its one argument (geng-lang m4-refine-t1.md TO13)" $
       do
-        refused ((moduleWith []) {_moduleData = [dataDecl {_dataCtors = [Ctor (qual "Just") 1 [TVar "a"] (Just (Named [StepResult] (Binder "x" (TVar "a") (at 3 6 3 7)) Nothing (utf8 "") False)) Nothing]}]})
-        refused ((moduleWith []) {_moduleData = [dataDecl {_dataCtors = [Ctor (qual "Nothing") 0 [] (Just (Named [StepArg 0] (Binder "x" (TVar "a") (at 3 6 3 7)) Nothing (utf8 "") False)) Nothing]}]})
+        refused ((moduleWith []) {_moduleData = [dataDecl {_dataCtors = [Ctor (qual "Just") 1 [TVar "a"] (Just (Named [StepResult] (Binder "x" (TVar "a") (at 3 6 3 7)) Nothing (utf8 "") False)) [] Nothing]}]})
+        refused ((moduleWith []) {_moduleData = [dataDecl {_dataCtors = [Ctor (qual "Nothing") 0 [] (Just (Named [StepArg 0] (Binder "x" (TVar "a") (at 3 6 3 7)) Nothing (utf8 "") False)) [] Nothing]}]})
+
+    it "carries the elements a constructor's record's fields name (geng-lang m4-refine-wrap.md §WR62)" $
+      roundTrip ((moduleWith []) {_moduleData = [dataDecl {_dataCtors = [screenCtor [cellsNamed]]}]})
+
+    it "refuses a constructor's element not at its argument's field, or on a constructor without one argument" $
+      do
+        refused ((moduleWith []) {_moduleData = [dataDecl {_dataCtors = [screenCtor [cellsNamed {_namedPath = [StepArg 0, StepElement]}]]}]})
+        refused ((moduleWith []) {_moduleData = [dataDecl {_dataCtors = [(screenCtor [cellsNamed]) {_ctorFields = []}]}]})
 
     it "carries the definitions written with a signature, and refuses them out of order (D920)" $
       do
@@ -422,6 +433,9 @@ signatureAt row =
       Named [StepArg 2, StepArg 0] (Binder "i" intType (at row 40 row 41)) (Just (Expr (EVar "i") intType (at row 44 row 45))) (utf8 "i < n") False,
       Named [StepArg 3, StepElement] (Binder "c" intType (at row 56 row 57)) (Just (Expr (EVar "c") intType (at row 64 row 65))) (utf8 "c < n") False,
       Named [StepArg 4, StepKey] (Binder "k" intType (at row 76 row 77)) (Just (Expr (EVar "k") intType (at row 84 row 85))) (utf8 "k < 16") False,
+      -- a record's field's elements and a field of a field's keys (§WR61)
+      Named [StepArg 3, StepField "cells", StepElement] (Binder "d" intType (at row 90 row 91)) (Just (Expr (EVar "d") intType (at row 94 row 95))) (utf8 "d < 256") False,
+      Named [StepArg 4, StepField "screen", StepField "sizes", StepKey] (Binder "s" intType (at row 100 row 101)) (Just (Expr (EVar "s") intType (at row 104 row 105))) (utf8 "s > 0") False,
       Named [StepResult] (Binder "r" intType (at (row + 1) 3 (row + 1) 4)) (Just (Expr (EVar "r") intType (at (row + 1) 8 (row + 1) 9))) (utf8 "r >= 0") False,
       Named [StepResult, StepElement] (Binder "e" intType (at (row + 1) 30 (row + 1) 31)) (Just (Expr (EVar "e") intType (at (row + 1) 36 (row + 1) 37))) (utf8 "e >= 0") False
     ]
@@ -546,6 +560,16 @@ refused m =
         Left _ -> return ()
         Right _ -> expectationFailure "the reader accepted an extern it should refuse"
 
+-- | A constructor of one record argument whose field names its elements
+-- (geng-lang m4-refine-wrap.md §WR62).
+screenCtor :: [Named] -> Ctor
+screenCtor elements =
+  Ctor (qual "Just") 1 [screenType] Nothing elements Nothing
+
+cellsNamed :: Named
+cellsNamed =
+  Named [StepArg 0, StepField "cells", StepElement] (Binder "c" intType (at 4 20 4 21)) (Just (Expr (EVar "c") intType (at 4 30 4 31))) (utf8 "0 <= c") False
+
 everyMain :: [Main]
 everyMain = [MainTask]
 
@@ -556,9 +580,9 @@ dataDecl =
       _dataParams = ["a"],
       _dataTransparency = Abstract,
       _dataCtors =
-        [ Ctor (qual "Nothing") 0 [] Nothing Nothing,
+        [ Ctor (qual "Nothing") 0 [] Nothing [] Nothing,
           -- A constructor's contract (geng-lang m4-refine-t1.md TO13).
-          Ctor (qual "Just") 1 [TVar "a"] (Just (Named [StepArg 0] (Binder "x" (TVar "a") (at 3 6 3 7)) (Just (Expr (EVar "x") intType (at 3 20 3 21))) (utf8 "x > 0") False)) Nothing
+          Ctor (qual "Just") 1 [TVar "a"] (Just (Named [StepArg 0] (Binder "x" (TVar "a") (at 3 6 3 7)) (Just (Expr (EVar "x") intType (at 3 20 3 21))) (utf8 "x > 0") False)) [] Nothing
         ],
       _dataClasses = [qual "Eq", qual "Ord"],
       _dataAffine = True

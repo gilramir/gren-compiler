@@ -449,7 +449,7 @@ recordsIn t =
 -- @m4-refine-t1.md@ TO13).
 ctorContracts :: Core.Module -> [Core.QualName]
 ctorContracts m =
-  [Core._ctorName c | d <- Core._moduleData m, c <- Core._dataCtors d, Maybe.isJust (Core._ctorRefinement c)]
+  [Core._ctorName c | d <- Core._moduleData m, c <- Core._dataCtors d, Maybe.isJust (Core._ctorRefinement c) || not (null (Core._ctorElements c))]
 
 -- | What the checker reads of a program (geng-lang @m4-refine.md@ §RF36,
 -- D874): the modules it walks in full, and of every other module only the
@@ -477,7 +477,7 @@ checkerReads cores =
         d <- Core._moduleData m,
         c <- Core._dataCtors d,
         Set.member (Core._ctorName c) ctorsUsed,
-        Just n <- [Core._ctorRefinement c],
+        n <- Maybe.maybeToList (Core._ctorRefinement c) ++ Core._ctorElements c,
         Just p <- [Core._namedPredicate n]
       ]
     -- Each record alias's invariant (geng-lang @m4-refine-t1.md@ TO17), which

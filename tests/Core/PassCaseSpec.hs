@@ -198,4 +198,4 @@ modul defs =
     }
 
 ctorDecl :: Name -> Int -> [Core.Type] -> Core.Ctor
-ctorDecl n tag fields = Core.Ctor (q n) tag fields Nothing Nothing
+ctorDecl n tag fields = Core.Ctor (q n) tag fields Nothing [] Nothing

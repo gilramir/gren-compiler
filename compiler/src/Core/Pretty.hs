@@ -104,6 +104,7 @@ signatureDecl opts (Signature b nameds) =
         StepResult -> "result"
         StepElement -> "element"
         StepKey -> "key"
+        StepField f -> "field " <> name f
 
 -- | An @\@extern@ declaration (D196): the binder, then one line per language,
 -- and a last line when the declaration has a Geng body (D222), which is the
@@ -210,7 +211,16 @@ ctor opts c =
     <> maybe "" (\d -> "  {-| " <> name d <> " -}") (_ctorDoc c)
     <> "\n"
     <> maybe "" contract (_ctorRefinement c)
+    <> mconcat (map element (_ctorElements c))
   where
+    -- An element its record's field names (geng-lang m4-refine-wrap.md §WR62).
+    element n =
+      "      "
+        <> mconcat [name f <> "." | StepField f <- _namedPath n]
+        <> name (_binderName (_namedBinder n))
+        <> " where "
+        <> B.stringUtf8 (show (Utf8.toChars (_namedSource n)))
+        <> "\n"
     -- A constructor's contract (geng-lang m4-refine-t1.md TO13).
     contract n =
       "      "

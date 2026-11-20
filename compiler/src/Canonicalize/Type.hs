@@ -6,6 +6,7 @@ module Canonicalize.Type
     canonicalize,
     canonicalizeAliasBody,
     aliasFieldElements,
+    elementAliasesPlain,
     canonicalizeFieldElement,
     FieldElementSrc,
     canonicalizeVariantArg,
@@ -248,13 +249,33 @@ aliasBody readPredicate env alias srcType@(A.At region tipe) =
 -- matched, so the refinement comes back with the type. Anything else is
 -- canonicalized as any type there is, so a name or a predicate written on the
 -- argument itself is still refused, as Dnene17 has it.
-canonicalizeVariantArg :: Env.Env -> Src.Type -> Result i w (Can.Type, Maybe Can.AliasRefinement)
+canonicalizeVariantArg :: Env.Env -> Src.Type -> Result i w (Can.Type, Maybe Can.AliasRefinement, [Can.Refinement])
 canonicalizeVariantArg env srcType =
   do
     refined <- refinedPositionAt env srcType
+    -- the elements a record's fields name (geng-lang @m4-refine-wrap.md@
+    -- §WR62, Dgmk40), each a name of the constructor's argument, read by
+    -- its own predicate only
+    named <- if isRecord srcType then recordElements env [Can.Arg 0] srcType else Result.ok []
+    elements <- if null named then Result.ok [] else fst <$> refine env named
     case refined of
-      Just (tipe, refinement) -> Result.ok (tipe, Just refinement)
-      Nothing -> (\tipe -> (tipe, Nothing)) <$> canonicalize Error.InConstructor env srcType
+      Just (tipe, refinement) -> Result.ok (tipe, Just refinement, elements)
+      Nothing
+        | null named -> (\tipe -> (tipe, Nothing, [])) <$> canonicalize Error.InConstructor env srcType
+        | otherwise ->
+            do
+              found <- containerElement env [Can.Arg 0] srcType
+              case found of
+                Just (tipe, _) -> Result.ok (tipe, Nothing, elements)
+                Nothing -> (\tipe -> (tipe, Nothing, [])) <$> canonicalize Error.InConstructor env srcType
+
+-- | A closed record, in parentheses or not.
+isRecord :: Src.Type -> Bool
+isRecord (A.At _ tipe) =
+  case tipe of
+    Src.TParens inner _ -> isRecord inner
+    Src.TRecord _ Nothing -> True
+    _ -> False
 
 -- | The refined alias a signature's position is written as, when it is one,
 -- canonicalized: its type, and its name and predicate (D872).
@@ -407,7 +428,9 @@ position env path srcType@(A.At region tipe) =
         aliased <- refinedPositionAt env inner
         case aliased of
           Just (innerType, refinement) ->
-            Result.ok (innerType, [Named region path name innerType (fst <$> maybePredicate) (maybe "" snd maybePredicate) (Just refinement) False takenAt])
+            do
+              elements <- recordElements env path inner
+              Result.ok (innerType, Named region path name innerType (fst <$> maybePredicate) (maybe "" snd maybePredicate) (Just refinement) False takenAt : elements)
           Nothing ->
             do
               (innerType, innerNamed) <- positionType env path inner
@@ -422,9 +445,20 @@ position env path srcType@(A.At region tipe) =
           -- A refined alias with no name of its own here is the alias's name,
           -- made distinct from the signature's other names in 'refine'.
           Just (innerType, refinement) ->
-            Result.ok (innerType, [Named region path (A.At region (Can._ar_name refinement)) innerType Nothing "" (Just refinement) True Nothing])
+            do
+              elements <- recordElements env path srcType
+              Result.ok (innerType, Named region path (A.At region (Can._ar_name refinement)) innerType Nothing "" (Just refinement) True Nothing : elements)
           Nothing ->
             positionType env path srcType
+
+-- | The elements a refined record's fields name, beside the record's own
+-- refinement (§WR61): a record may have a refined alias or a predicate on one
+-- field and name another's elements.
+recordElements :: Env.Env -> [Can.RefinementStep] -> Src.Type -> Result i w [Named]
+recordElements env path srcType =
+  if namesElement srcType
+    then maybe [] snd <$> containerElement env path srcType
+    else Result.ok []
 
 -- | A position refined by what it is written as: a refined alias (D872), or a
 -- record one of whose fields is one.
@@ -519,7 +553,13 @@ recordRefinementAs readOwn named env (A.At region tipe) =
         aliased <- refinedPositionAt env srcType
         case aliased of
           Just (t, r) -> Result.ok (name, t, Just r)
-          Nothing -> (\t -> (name, t, Nothing)) <$> canonicalize Error.InRecordField env srcType
+          Nothing -> (\t -> (name, t, Nothing)) <$> fieldType srcType
+    -- A field naming its elements is its type with the names off; the
+    -- names are the position's, which 'position' gathers (§WR61).
+    fieldType srcType =
+      do
+        found <- if namesElement srcType then containerElement env [] srcType else Result.ok Nothing
+        maybe (canonicalize Error.InRecordField env srcType) (Result.ok . fst) found
 
 -- | An alias's predicate read of a record's field: the alias's name as
 -- @record.field@, every node at the position.
@@ -658,13 +698,19 @@ lowerFirst name =
 -- §WR32, Dgmk28), as written: the field, the element's name, its type and
 -- its predicate read through the record named @_fes_record@, as a field's
 -- predicate is ('fieldPredicates').
-data FieldElementSrc = FieldElementSrc
-  { _fes_field :: Name.Name,
-    _fes_record :: Name.Name,
-    _fes_name :: A.Located Name.Name,
-    _fes_type :: Src.Type,
-    _fes_predicate :: (Src.Expr, String)
-  }
+data FieldElementSrc
+  = FieldElementSrc
+      { _fes_field :: Name.Name,
+        _fes_record :: Name.Name,
+        _fes_name :: A.Located Name.Name,
+        _fes_type :: Src.Type,
+        _fes_predicate :: (Src.Expr, String)
+      }
+  | -- | An element written as a refined alias, @cells : Array Byte@
+    -- (geng-lang @m4-refine-wrap.md@ §WR60): the field, the record's name,
+    -- the alias as written and its refinement, whose predicate reads the
+    -- alias's own name for the element.
+    FieldElementAliased Name.Name Name.Name Src.Type Can.AliasRefinement
 
 -- | A record alias's body with the elements its fields name taken off, and
 -- those elements (geng-lang @m4-refine-wrap.md@ §WR32, Dgmk28): @cells :
@@ -712,11 +758,39 @@ aliasFieldElements env arity alias srcType =
         Src.TType at name [(comments, arg)]
           | isNamed arg ->
               container base names fieldName arg (\plain -> A.At region (Src.TType at name [(comments, plain)])) name =<< Env.findType at env name
+          | otherwise ->
+              aliasedElement base fieldName arg name (A.At region tipe) =<< Env.findType at env name
         Src.TTypeQual at home name [(comments, arg)]
           | isNamed arg ->
               container base names fieldName arg (\plain -> A.At region (Src.TTypeQual at home name [(comments, plain)])) name =<< Env.findTypeQual at env home name
+          | otherwise ->
+              aliasedElement base fieldName arg name (A.At region tipe) =<< Env.findTypeQual at env home name
         _ ->
           Result.ok Nothing
+    -- an element written as a refined alias that is not a record's
+    -- (§WR60): the field keeps its type, which 'elementAliasesPlain' lets
+    -- the alias's body canonicalize, and the element's predicate is the
+    -- alias's
+    aliasedElement base fieldName arg name whole info =
+      case containerOf name info of
+        Nothing ->
+          Result.ok Nothing
+        Just _ ->
+          do
+            aliased <- refinedAliasAt env arg
+            case aliased of
+              Just (_, refinement)
+                | not (usedAsField (namedAlias arg)) ->
+                    Result.ok (Just (whole, FieldElementAliased fieldName base arg refinement))
+              _ ->
+                Result.ok Nothing
+    usedAsField wanted =
+      case unparen srcType of
+        A.At _ (Src.TRecord fields Nothing) ->
+          any (\(_, t, _) -> namedAlias t == wanted && wanted /= Nothing) fields
+        A.At _ (Src.TNamed _ _ (A.At _ (Src.TRecord fields Nothing)) _) ->
+          any (\(_, t, _) -> namedAlias t == wanted && wanted /= Nothing) fields
+        _ -> False
     container base names fieldName arg rebuild name info =
       case (containerOf name info, unparen arg) of
         (Just _, A.At _ (Src.TNamed takenAt elementName inner maybePredicate)) ->
@@ -744,10 +818,42 @@ aliasFieldElements env arity alias srcType =
         Src.TParens inner _ -> unparen inner
         _ -> whole
 
+-- | The name a type is written by, when it is one: @Byte@, @Bytes.Byte@.
+namedAlias :: Src.Type -> Maybe (Maybe Name.Name, Name.Name)
+namedAlias (A.At _ tipe) =
+  case tipe of
+    Src.TParens inner _ -> namedAlias inner
+    Src.TType _ name [] -> Just (Nothing, name)
+    Src.TTypeQual _ home name [] -> Just (Just home, name)
+    _ -> Nothing
+
+-- | The environment an alias's body is canonicalized in when its fields'
+-- elements are written as refined aliases (geng-lang @m4-refine-wrap.md@
+-- §WR60): each such alias plain, since the element, not the field, carries
+-- its predicate. 'aliasFieldElements' takes none that is also a field's whole
+-- type, which would lose its refinement here.
+elementAliasesPlain :: [FieldElementSrc] -> Env.Env -> Env.Env
+elementAliasesPlain elements env =
+  foldr plain env [n | FieldElementAliased _ _ arg _ <- elements, Just n <- [namedAlias arg]]
+  where
+    unrefine info =
+      case info of
+        Env.Specific home (Env.Alias arity h vars body (Just _)) -> Env.Specific home (Env.Alias arity h vars body Nothing)
+        other -> other
+    plain (qualifier, name) e =
+      case qualifier of
+        Nothing -> e {Env._types = Map.adjust unrefine name (Env._types e)}
+        Just home -> e {Env._q_types = Map.adjust (Map.adjust unrefine name) home (Env._q_types e)}
+
 -- | An element a record alias's field names, canonicalized against the
 -- alias's record type (geng-lang @m4-refine-wrap.md@ §WR32): its predicate
 -- reads the element, and the record as a result's element reads the result.
 canonicalizeFieldElement :: Env.Env -> Can.Type -> FieldElementSrc -> Result i w Can.FieldElement
+canonicalizeFieldElement env _ (FieldElementAliased fieldName base arg refinement) =
+  do
+    -- the alias's own predicate, reading its own name for the element (§WR60)
+    elementType <- canonicalize Error.InTypeArgument (elementAliasesPlain [FieldElementAliased fieldName base arg refinement] env) arg
+    Result.ok (Can.FieldElement fieldName base (Can._ar_name refinement) elementType (Can._ar_predicate refinement) (Can._ar_source refinement))
 canonicalizeFieldElement env recordType (FieldElementSrc fieldName base name@(A.At region _) srcType (predicate, text)) =
   do
     elementType <- canonicalize Error.InTypeArgument env srcType
@@ -790,9 +896,33 @@ containerElement env path (A.At _ tipe) =
       withDict name key value =<< Env.findType region env name
     Src.TTypeQual region home name [(_, key), (_, value)] ->
       withDict name key value =<< Env.findTypeQual region env home name
+    -- A record whose fields name their elements (§WR61, Dgmk40): each
+    -- field's elements at the position's path, the field's step, and the
+    -- element's, and the record of the fields' types with the names off.
+    Src.TRecord fields Nothing
+      | any (\(_, t, _) -> namesElement t) fields ->
+          do
+            -- A field's own predicate is the record's (TO8), read by
+            -- 'recordRefinement'; here only its type is.
+            found <- traverse (\(fieldName, t, _) -> (,,) fieldName t <$> containerElement env (path ++ [Can.Field (A.toValue fieldName)]) t) (map withoutWhere fields)
+            ctypes <-
+              traverse
+                ( \(index, (fieldName, t, element)) ->
+                    case element of
+                      Just (elementType, _) -> Result.ok (A.toValue fieldName, Can.FieldType index elementType)
+                      Nothing -> (\ct -> (A.toValue fieldName, Can.FieldType index ct)) <$> plainField t
+                )
+                (zip [0 ..] found)
+            Result.ok (Just (Can.TRecord (Map.fromList ctypes) Nothing, concat [named | (_, _, Just (_, named)) <- found]))
     _ ->
       Result.ok Nothing
   where
+    -- A field naming nothing: a refined alias's is its type, its predicate
+    -- the record's, which 'recordRefinement' reads beside these elements.
+    plainField t =
+      do
+        aliased <- refinedPositionAt env t
+        maybe (canonicalize Error.InRecordField env t) (Result.ok . fst) aliased
     -- A @Dict@'s key and value, either named or both (§WR46, Dgmk35): its
     -- value is its element, as an array's, and its key a step of its own.
     withDict name key value info =
@@ -878,6 +1008,18 @@ elementPosition env path srcType@(A.At region tipe) =
             Result.ok (Just (innerType, [Named region path (A.At region (Can._ar_name refinement)) innerType Nothing "" (Just refinement) True Nothing]))
           Nothing ->
             Result.ok Nothing
+
+-- | Whether a field's type names an element, here or in a record inside it
+-- (§WR61).
+namesElement :: Src.Type -> Bool
+namesElement (A.At _ tipe) =
+  case tipe of
+    Src.TParens inner _ -> namesElement inner
+    Src.TWhere inner _ -> namesElement inner
+    Src.TType _ _ args -> any (isNamed . snd) args
+    Src.TTypeQual _ _ _ args -> any (isNamed . snd) args
+    Src.TRecord fields Nothing -> any (\(_, t, _) -> namesElement t) fields
+    _ -> False
 
 isElement :: [Can.RefinementStep] -> Bool
 isElement path =

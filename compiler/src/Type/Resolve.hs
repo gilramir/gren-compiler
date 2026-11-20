@@ -795,6 +795,8 @@ onePass env modul inferred =
           -- and each element a record alias's field names (geng-lang
           -- @m4-refine-wrap.md@ §WR32)
           mapM_ (expr env tops scope . Can._fe_predicate) [fe | Can.Alias _ _ _ fes <- Map.elems (Can._aliases modul), fe <- fes]
+          -- and each element a constructor's record's fields name (§WR62)
+          mapM_ (expr env tops scope) [p | es <- Map.elems (Can._ctorElements modul), Just p <- map Can._ref_predicate es]
    in execState walk (Progress Map.empty Map.empty [] 0 inferred False Map.empty)
 
 -- | Witness parameter names for a binding whose body names nothing else local.

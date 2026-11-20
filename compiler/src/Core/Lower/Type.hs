@@ -208,6 +208,7 @@ lowerCtor home (Can.Ctor name index _ argTypes) =
       Core._ctorFields = map lowerType argTypes,
       -- Filled by "Core.Lower.Module", which lowers expressions.
       Core._ctorRefinement = Nothing,
+      Core._ctorElements = [],
       -- Filled by "Core.Lower.Module", from the module's doc comments.
       Core._ctorDoc = Nothing
     }

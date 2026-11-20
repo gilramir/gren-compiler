@@ -214,8 +214,8 @@ spec = do
                 Core._dataParams = ["a"],
                 Core._dataTransparency = Core.Transparent,
                 Core._dataCtors =
-                  [ Core.Ctor (qual "Nothing") 0 [] Nothing Nothing,
-                    Core.Ctor (qual "Just") 1 [Core.TVar "a"] Nothing Nothing
+                  [ Core.Ctor (qual "Nothing") 0 [] Nothing [] Nothing,
+                    Core.Ctor (qual "Just") 1 [Core.TVar "a"] Nothing [] Nothing
                   ],
                 Core._dataClasses = [],
                 Core._dataAffine = False

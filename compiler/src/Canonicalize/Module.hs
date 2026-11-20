@@ -60,7 +60,7 @@ canonicalize pkg ifaces modul@(Src.Module _ exports docs imports valuesWithSourc
     let home = ModuleName.Canonical pkg (Src.getName modul)
     let cbinops = Map.fromList (map canonicalizeBinop binops)
 
-    (env, cunions, caliases, cclasses, ctorRefinements) <-
+    (env, cunions, caliases, cclasses, (ctorRefinements, ctorElements)) <-
       Local.add modul
         . withOwnMeasures home measures values
         =<< Foreign.createInitialEnv home ifaces (fmap snd imports)
@@ -101,7 +101,7 @@ canonicalize pkg ifaces modul@(Src.Module _ exports docs imports valuesWithSourc
     checkClosedClassesCovered home (fmap snd classes) cclasses cinstances
     Candidate.check home cexports candidates cvalues (concatMap (Map.elems . Can._in_methods) (Map.elems cinstances))
 
-    return $ Can.Module home cexports docs cvalues cunions caliases cclasses cinstances cbinops (externBodies values) (Set.fromList (map A.toValue capabilities)) (Set.fromList (map A.toValue inlines)) (Set.fromList (map A.toValue affines)) ctorRefinements (Set.fromList (map A.toValue measures)) meant (ctorDocs (fmap snd unions)) (Set.fromList (map A.toValue candidates))
+    return $ Can.Module home cexports docs cvalues cunions caliases cclasses cinstances cbinops (externBodies values) (Set.fromList (map A.toValue capabilities)) (Set.fromList (map A.toValue inlines)) (Set.fromList (map A.toValue affines)) ctorRefinements (Set.fromList (map A.toValue measures)) meant (ctorDocs (fmap snd unions)) (Set.fromList (map A.toValue candidates)) ctorElements
 
 -- | Each variant's doc comment, by its constructor's name, trimmed (geng-lang
 -- @m4-refine-t1.md@ TO24).

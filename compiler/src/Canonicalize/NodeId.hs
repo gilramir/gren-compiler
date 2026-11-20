@@ -212,9 +212,12 @@ number modul =
           is <- traverse instanceMethods (Can._instances modul)
           cs <- traverse ctorRefinement (Can._ctorRefinements modul)
           as <- traverse aliasInvariant (Can._aliases modul)
-          pure (ds, is, cs, as)
-      ((ds', is', cs', as'), _) = runState numbered 0
-   in modul {Can._decls = ds', Can._instances = is', Can._ctorRefinements = cs', Can._aliases = as'}
+          -- a constructor's record's fields' elements (geng-lang
+          -- @m4-refine-wrap.md@ §WR62), last, so nothing else's numbers move
+          es <- traverse (traverse refinement) (Can._ctorElements modul)
+          pure (ds, is, cs, as, es)
+      ((ds', is', cs', as', es'), _) = runState numbered 0
+   in modul {Can._decls = ds', Can._instances = is', Can._ctorRefinements = cs', Can._aliases = as', Can._ctorElements = es'}
 
 -- | A record alias's invariant (geng-lang @m4-refine-t1.md@ TO17), numbered
 -- as a constructor's contract is.
