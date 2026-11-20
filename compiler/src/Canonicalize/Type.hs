@@ -770,7 +770,8 @@ positionType env path srcType =
 
 -- | An @Array@, an @Array.Builder@ or a @Maybe@ at a signature's position whose
 -- element is named, or written as a refined alias (geng-lang
--- @m4-refine-wrap.md@ §WR30, Dgmk25; a @Maybe@'s payload, §WR33): the element is a name of the signature at the position's path and
+-- @m4-refine-wrap.md@ §WR30, Dgmk25; a @Maybe@'s payload, §WR33; a
+-- @Result@'s @Ok@, §WR54): the element is a name of the signature at the position's path and
 -- 'Can.Element', and the position's type is the container of the element's
 -- type with the name taken off. An array is never changed, so what holds of its
 -- elements where it is made holds wherever it is read. Nothing when the type is
@@ -809,6 +810,19 @@ containerElement env path (A.At _ tipe) =
                       keyType <- maybe (canonicalize Error.InTypeArgument env key) (Result.ok . fst) keyFound
                       valueType <- maybe (canonicalize Error.InTypeArgument env value) (Result.ok . fst) valueFound
                       Result.ok (Just (Can.TType home name [keyType, valueType], maybe [] snd keyFound ++ maybe [] snd valueFound))
+        -- A @Result@'s @Ok@, its element as a @Maybe@'s @Just@ is (§WR54);
+        -- its error is not one, and is refused where it is named.
+        Env.Union 2 home
+          | home == ModuleName.result && Name.toChars name == "Result" ->
+              do
+                found <- elementPosition env (path ++ [Can.Element]) value
+                case found of
+                  Nothing ->
+                    Result.ok Nothing
+                  Just (valueType, named) ->
+                    do
+                      errorType <- canonicalize Error.InTypeArgument env key
+                      Result.ok (Just (Can.TType home name [errorType, valueType], named))
         _ ->
           Result.ok Nothing
     withContainer name arg info =
