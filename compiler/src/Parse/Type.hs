@@ -268,16 +268,17 @@ remainders =
 
 -- | The qualified functions a predicate may call with operands that are not
 -- paths: @Bitwise@'s methods (geng-lang @m4-refine-wrap.md@ §WR12, §WR27),
--- and the @BigInt@ module's exact functions (§WR43), each by its name, the
--- canonicalizer saying which module it must be. Those of one operand are
--- 'oneOperand'; the rest take two.
+-- the @BigInt@ module's exact functions (§WR43), and a container's @member@
+-- (§WR47), each by its name, the canonicalizer saying which module it must be.
+-- Those of one operand are 'oneOperand'; the rest take two.
 bitOperations :: [Name.Name]
 bitOperations =
   oneOperand
     ++ map
       Name.fromChars
       [ "and", "or", "xor", "shiftLeftBy", "shiftRightBy", "shiftRightZfBy",
-        "add", "mul", "subBy", "maskTo", "toSigned", "fitsSigned", "fitsUnsigned"
+        "add", "mul", "subBy", "maskTo", "toSigned", "fitsSigned", "fitsUnsigned",
+        "member"
       ]
 
 oneOperand :: [Name.Name]

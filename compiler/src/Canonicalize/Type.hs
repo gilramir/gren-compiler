@@ -1276,6 +1276,27 @@ canonicalizePredicate env scope (A.At region expression) =
           _ ->
             Result.throw (Error.RefinementNotCore funcRegion name)
     Src.Call (A.At funcRegion (Src.VarQual Src.LowVar prefix name)) args
+      | Just (Env.Specific home (Can.Forall freeVars tipe)) <- Map.lookup name =<< Map.lookup prefix (Env._q_vars env),
+        home `elem` [ModuleName.array, ModuleName.set, ModuleName.dict],
+        Name.toChars name == "member" ->
+          -- A value one of a container's (geng-lang @m4-refine-wrap.md@
+          -- §WR47, Dgmk36): @Array.member x items@, @Set.member x s@ or
+          -- @Dict.member k d@, a name and the container's name. The checker
+          -- reads it as where the value came from, not as a comparison, so
+          -- its type's @Eq@ or @Ord@ is not asked of the signature: the
+          -- annotation is taken with its classes cleared, and Core is handed
+          -- no dictionary.
+          case args of
+            [(_, value), (_, container)]
+              | isPath value && isPath container ->
+                  do
+                    (cvalue, _) <- predicatePath scope value
+                    (ccontainer, _) <- predicatePath scope container
+                    let unclassed = Can.Forall (Map.map (const []) freeVars) tipe
+                    Result.ok (Can.at region (Can.Call (Can.at funcRegion (Can.VarForeign home name unclassed)) [cvalue, ccontainer]))
+            _ ->
+              Result.throw (Error.RefinementMemberArguments funcRegion prefix name)
+    Src.Call (A.At funcRegion (Src.VarQual Src.LowVar prefix name)) args
       | Just (Env.Specific home annotation) <- Map.lookup name =<< Map.lookup prefix (Env._q_vars env),
         home == ModuleName.bigIntModule ->
           -- One of the @BigInt@ module's exact functions (geng-lang

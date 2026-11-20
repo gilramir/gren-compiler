@@ -66,6 +66,9 @@ data Error
   | RefinementNameNotInt A.Region Name.Name
   | RefinementNotMeasure A.Region Name.Name Name.Name
   | RefinementBigIntFunction A.Region Name.Name Name.Name
+  | -- | A container's @member@ in a predicate not given a name and the
+    -- container's name (geng-lang @m4-refine-wrap.md@ §WR47).
+    RefinementMemberArguments A.Region Name.Name Name.Name
   | RefinementNoSuchField A.Region Name.Name Name.Name [Name.Name]
   | RefinementNotCore A.Region Name.Name
   | RefinementNonlinear A.Region
@@ -621,6 +624,19 @@ toReport source err =
             D.stack
               [ D.reflow "A refinement may call the `BigInt` functions the checker reads exactly: `add`, `mul`, `subBy`, `negate`, `fromInt`, `fromInt64`, `isZero`, `isNegative`, `isEven`, `isOdd`, `fitsSigned`, `fitsUnsigned`, `and`, `or`, `xor`, `complement`, `shiftLeftBy`, `shiftRightBy`, `maskTo` and `toSigned`, each with all its arguments.",
                 D.reflow "`abs`, `min` and `max` choose between two values, which a refinement's terms cannot hold: write the comparisons, `-10 < x && x < 10` for `abs x < 10`. The divisions answer a `Maybe`, and the counts are not a refinement's arithmetic."
+              ]
+          )
+    RefinementMemberArguments region prefix name ->
+      Report.Report "NOT A MEASURE" region [] $
+        Code.toSnippet
+          source
+          region
+          Nothing
+          ( D.reflow $
+              "This refinement calls `" ++ Name.toChars prefix ++ "." ++ Name.toChars name ++ "` with something other than two names:",
+            D.stack
+              [ D.reflow $ "A refinement may say a value is one of a container's, `" ++ Name.toChars prefix ++ "." ++ Name.toChars name ++ " x items`, where `x` and `items` are each a name of the signature or a field of one. The checker reads it as where `x` came from, so it takes no other expression.",
+                D.reflow "A callback whose argument says so, `(x : a where Array.member x items) -> b`, is handed only values read out of `items`, and a caller's lambda knows what `items`' elements are known to be."
               ]
           )
     RefinementNoSuchField region record field fields ->
