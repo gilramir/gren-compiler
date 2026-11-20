@@ -430,7 +430,11 @@ partials is args =
 site1 :: Env -> Ctx -> Core.Expr -> Core.QualName -> [Int] -> Info -> [Core.Expr] -> [Core.Expr] -> Core.Expr -> M Core.Expr
 site1 env ctx fn g is info orig args e =
           do
-            let kinds = [(i, classify ctx (args !! i)) | i <- is, i < length args]
+            let paramTs = case Core.typeOf fn of
+                  Core.TFun ts _ -> ts
+                  _ -> []
+                expected i = if i < length paramTs then Just (paramTs !! i) else Nothing
+                kinds = [(i, classify ctx (expected i) (args !! i)) | i <- is, i < length args]
                 known = [(i, a) | (i, Right a) <- kinds]
                 desc = List.intercalate "," [either id (kindOf (orig !! i)) k | (i, k) <- kinds]
             if null kinds
@@ -475,8 +479,8 @@ kindOf orig a =
     _ -> "?"
 
 -- | A known function, or why not.
-classify :: Ctx -> Core.Expr -> Either String Core.Expr
-classify ctx a =
+classify :: Ctx -> Maybe Core.Type -> Core.Expr -> Either String Core.Expr
+classify ctx expected a =
   case Core._exprValue a of
     Core.ELam _ _ -> Right a
     Core.EGlobal _ -> Right a
@@ -485,9 +489,18 @@ classify ctx a =
     -- its captures kept them, which "Core.Pass.Mono" could not determine and
     -- made @{}@ (D493), so a value it pushed onto a Builder was pushed as a
     -- unit (geng-lang @m3-sweep.md@ §SW37).
+    --
+    -- The type it is matched to is the callee's parameter at this call, not
+    -- the use's own: a use inside another generalized @let@ can still carry
+    -- the definition's row variables, and a function it captures was then
+    -- typed with them, which "Core.Pass.Mono" closed to the fields written
+    -- and laid the records out by (geng-lang @m4-refine-wrap.md@ §WR49).
+    -- Rows are matched and substituted, as Mono's are.
     Core.EVar n
       | Just l <- Map.lookup n (_lets ctx) ->
-          Right (Specialize.retype (Specialize.substituteT (Specialize.matchT (Specialize.unquantified (Core.typeOf l)) (Core.typeOf a))) l)
+          let declared = Specialize.unquantified (Core.typeOf l)
+              target = Maybe.fromMaybe (Core.typeOf a) expected
+           in Right (Specialize.retype (rowSubst (rowMatch declared target Map.empty)) l)
       | Set.member n (_staticHere ctx) -> Left "param-static"
       | otherwise -> Left "var"
     Core.EApp _ _ -> Left "call"
@@ -495,6 +508,46 @@ classify ctx a =
     Core.ECase {} -> Left "case"
     Core.ELet _ _ -> Left "let"
     _ -> Left "other"
+
+-- | The substitution that turns one type into another, with a record's row
+-- variable bound to the fields the other has beyond it and the other's own
+-- row. The first binding of a variable stands.
+rowMatch :: Core.Type -> Core.Type -> Map Name Core.Type -> Map Name Core.Type
+rowMatch declared used acc =
+  case (declared, used) of
+    (Core.TVar v, _) -> Map.insertWith (\_ old -> old) v used acc
+    (Core.TCon q ps, Core.TCon q' ts)
+      | q == q' && length ps == length ts -> foldl (\m (p, t) -> rowMatch p t m) acc (zip ps ts)
+    (Core.TFun pa pr, Core.TFun ta tr)
+      | length pa == length ta -> rowMatch pr tr (foldl (\m (p, t) -> rowMatch p t m) acc (zip pa ta))
+    (Core.TRecord pfs prow, Core.TRecord tfs trow) ->
+      let acc' = foldl (\m (f, p) -> maybe m (\t -> rowMatch p t m) (lookup f tfs)) acc pfs
+       in case prow of
+            Just r -> Map.insertWith (\_ old -> old) r (Core.TRecord [(f, t) | (f, t) <- tfs, f `notElem` map fst pfs] trow) acc'
+            Nothing -> acc'
+    (Core.TForall _ _ p, _) -> rowMatch p used acc
+    (_, Core.TForall _ _ t) -> rowMatch declared t acc
+    _ -> acc
+
+-- | Substitution with rows: a row variable bound to a record extends the
+-- record it is the row of, whose fields stay alphabetical.
+rowSubst :: Map Name Core.Type -> Core.Type -> Core.Type
+rowSubst sub tipe
+  | Map.null sub || Core.typeIsClosed tipe = tipe
+  | otherwise =
+      case tipe of
+        Core.TVar v -> Map.findWithDefault tipe v sub
+        Core.TCon q args -> Core.TCon q (map (rowSubst sub) args)
+        Core.TFun args result -> Core.TFun (map (rowSubst sub) args) (rowSubst sub result)
+        Core.TRecord fields row ->
+          let fields' = [(f, rowSubst sub t) | (f, t) <- fields]
+           in case row >>= (`Map.lookup` sub) of
+                Just (Core.TRecord more row') -> Core.TRecord (List.sortOn fst (fields' ++ more)) row'
+                Just (Core.TVar r) -> Core.TRecord fields' (Just r)
+                _ -> Core.TRecord fields' row
+        Core.TForall vars constraints body ->
+          let inner = foldr Map.delete sub vars
+           in Core.TForall vars [Core.CClass c (rowSubst inner t) | Core.CClass c t <- constraints] (rowSubst inner body)
 
 logSite :: Ctx -> Core.QualName -> String -> String -> M ()
 logSite ctx g desc outcome =
