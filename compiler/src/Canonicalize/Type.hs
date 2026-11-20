@@ -1552,12 +1552,13 @@ bitOperations =
 
 -- | The @BigInt@ module's functions a predicate may call, with their operand
 -- counts (geng-lang @m4-refine-wrap.md@ §WR43): those the checker reads
--- exactly, as @bigIntOperation@ does in code. @abs@, @min@ and @max@ are a
--- choice a predicate's terms cannot hold, and the divisions answer a
--- @Maybe@.
+-- exactly, as @bigIntOperation@ does in code; @abs@, @min@ and @max@ a
+-- choice the checker splits the comparison on (§WR52). The divisions answer
+-- a @Maybe@, and the counts are not a predicate's arithmetic.
 bigIntFunctions :: [(String, Int)]
 bigIntFunctions =
   [ ("add", 2), ("mul", 2), ("subBy", 2), ("negate", 1),
+    ("abs", 1), ("min", 2), ("max", 2),
     ("fromInt", 1), ("fromInt64", 1),
     ("isZero", 1), ("isNegative", 1), ("isEven", 1), ("isOdd", 1),
     ("fitsSigned", 2), ("fitsUnsigned", 2),

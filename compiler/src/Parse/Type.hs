@@ -278,12 +278,12 @@ bitOperations =
       Name.fromChars
       [ "and", "or", "xor", "shiftLeftBy", "shiftRightBy", "shiftRightZfBy",
         "add", "mul", "subBy", "maskTo", "toSigned", "fitsSigned", "fitsUnsigned",
-        "member"
+        "member", "min", "max"
       ]
 
 oneOperand :: [Name.Name]
 oneOperand =
-  map Name.fromChars ["complement", "popCount", "negate", "fromInt", "fromInt64", "isZero", "isNegative", "isEven", "isOdd"]
+  map Name.fromChars ["complement", "popCount", "negate", "abs", "fromInt", "fromInt64", "isZero", "isNegative", "isEven", "isOdd"]
 
 operand :: Parser E.TParenthesis (Src.Expr, A.Position)
 operand =

@@ -622,8 +622,8 @@ toReport source err =
           ( D.reflow $
               "This refinement calls `" ++ Name.toChars prefix ++ "." ++ Name.toChars name ++ "`, which a refinement cannot call:",
             D.stack
-              [ D.reflow "A refinement may call the `BigInt` functions the checker reads exactly: `add`, `mul`, `subBy`, `negate`, `fromInt`, `fromInt64`, `isZero`, `isNegative`, `isEven`, `isOdd`, `fitsSigned`, `fitsUnsigned`, `and`, `or`, `xor`, `complement`, `shiftLeftBy`, `shiftRightBy`, `maskTo` and `toSigned`, each with all its arguments.",
-                D.reflow "`abs`, `min` and `max` choose between two values, which a refinement's terms cannot hold: write the comparisons, `-10 < x && x < 10` for `abs x < 10`. The divisions answer a `Maybe`, and the counts are not a refinement's arithmetic."
+              [ D.reflow "A refinement may call the `BigInt` functions the checker reads exactly: `add`, `mul`, `subBy`, `negate`, `abs`, `min`, `max`, `fromInt`, `fromInt64`, `isZero`, `isNegative`, `isEven`, `isOdd`, `fitsSigned`, `fitsUnsigned`, `and`, `or`, `xor`, `complement`, `shiftLeftBy`, `shiftRightBy`, `maskTo` and `toSigned`, each with all its arguments.",
+                D.reflow "The divisions answer a `Maybe`, and the counts, `bitLength` and `popCount`, are not a refinement's arithmetic."
               ]
           )
     RefinementMemberArguments region prefix name ->
