@@ -157,7 +157,8 @@ build config runHeld =
 {-| `geng checks` (geng-lang `m4-proof-report.md` PR15, Dnene34): the
 build held at the refinement cut as `build` holds it, with every module
 staged (`GENG_REFINE_EVERY_MODULE`), and the checker run over the modules
-outside `core` and the packages in `skip`, with every fallback asked about. `report` is given the goals
+outside `core` and the packages in `skip`, with every fallback asked about,
+and its questions written where `GENG_REFINE_QUERIES` says, as `build`'s are. `report` is given the goals
 and writes the report; the binary is then told to stop, so nothing is
 built, and a report that fails, as `--baseline` does on a new entry, is the
 command's failure. A program the checker cannot show its refinements of is
@@ -176,7 +177,8 @@ checks config skip report runHeld =
                         |> Dict.set "GENG_REFINE_EVERY_MODULE" "1"
                         |> Dict.union (Terminal.Own.checkerVariables config.envVars config.script)
                     )
-                    (checkStage config { everyModule = True, fallbacks = True, explain = False, queries = False, profile = False, core = False, skip = skip } dir
+                    (checkStage config { everyModule = True, fallbacks = True, explain = False, queries = Dict.member "GENG_REFINE_QUERIES" config.envVars, profile = False, core = False, skip = skip } dir
+                        |> Task.andThen (\checked -> writeQueries config checked.queries |> Task.map (\_ -> checked))
                         |> Task.andThen
                             (\checked ->
                                 checked.goals
