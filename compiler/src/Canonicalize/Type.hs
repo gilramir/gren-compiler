@@ -1364,6 +1364,22 @@ canonicalizePredicate env scope (A.At region expression) =
                  in Result.ok (Can.at region (Can.VarCtor opts home name index (Can.Forall freeVars tipe)))
           _ ->
             Result.throw (Error.RefinementNotCore region name)
+    Src.Call (A.At funcRegion (Src.VarQual Src.LowVar prefix name)) args
+      | Env._home env == ModuleName.bigIntModule,
+        ModuleName.Canonical _ own <- Env._home env,
+        prefix == own,
+        Just (Env.TopLevel _) <- Map.lookup name (Env._vars env),
+        Just arity <- lookup (Name.toChars name) bigIntFunctions,
+        arity == length args,
+        Just annotation <- bigIntAnnotation name ->
+          -- The @BigInt@ module names its own exact functions by its own
+          -- name, as @core@'s containers name their measures (above), so
+          -- that @toInt@ can say @BigInt.fromInt n == value@ (geng-lang
+          -- @m4-refine-wrap.md@ Dnene66). Typed from the table here, since
+          -- the module's own annotations are not solved yet.
+          do
+            cargs <- traverse (canonicalizePredicate env scope . snd) args
+            Result.ok (Can.at region (Can.Call (Can.at funcRegion (Can.VarForeign ModuleName.bigIntModule name annotation)) cargs))
     Src.Call (A.At funcRegion (Src.VarQual Src.LowVar prefix name)) [(_, arg)]
       | isPath arg,
         ModuleName.Canonical _ own <- Env._home env,
@@ -1746,6 +1762,32 @@ bigIntFunctions =
     ("shiftLeftBy", 2), ("shiftRightBy", 2), ("maskTo", 2), ("toSigned", 2)
   ]
 
+-- | The 'bigIntFunctions' that answer a condition, which @==@ may compare
+-- with another, @Maybe.isJust r == BigInt.fitsSigned 32 value@.
+bigIntTests :: [String]
+bigIntTests =
+  ["isZero", "isNegative", "isEven", "isOdd", "fitsSigned", "fitsUnsigned"]
+
+-- | The type of one of 'bigIntFunctions', for the @BigInt@ module's own
+-- predicates, which name them before their annotations are solved.
+bigIntAnnotation :: Name.Name -> Maybe Can.Annotation
+bigIntAnnotation name =
+  let big = Can.TType ModuleName.basics Name.bigInt []
+      int = Can.TType ModuleName.basics Name.int []
+      bool = Can.TType ModuleName.basics Name.bool []
+      int64 = Can.TType ModuleName.basics (Name.fromChars "Int64") []
+      fn = Just . Can.Forall Map.empty . foldr1 Can.TLambda
+   in case Name.toChars name of
+        "fromInt" -> fn [int, big]
+        "fromInt64" -> fn [int64, big]
+        n
+          | n `elem` ["negate", "abs", "complement"] -> fn [big, big]
+          | n `elem` ["add", "mul", "subBy", "min", "max", "and", "or", "xor"] -> fn [big, big, big]
+          | n `elem` ["isZero", "isNegative", "isEven", "isOdd"] -> fn [big, bool]
+          | n `elem` ["fitsSigned", "fitsUnsigned"] -> fn [int, big, bool]
+          | n `elem` ["shiftLeftBy", "shiftRightBy", "maskTo", "toSigned"] -> fn [int, big, big]
+          | otherwise -> Nothing
+
 -- | The remainders a predicate may call, each of two sums, divisor first
 -- (geng-lang @m4-refine-wrap.md@ §WR5, Dgmk6).
 remainders :: [String]
@@ -1826,7 +1868,10 @@ isCondition boolAt e@(Can.Expr _ _ expr) =
   boolAt e ||
   case expr of
     Can.Binop op _ _ _ _ -> Name.toChars op `elem` ("&&" : "||" : comparisons)
-    Can.Call (Can.Expr _ _ (Can.VarForeign home name _)) _ -> home == ModuleName.basics || (home, name) `elem` boolMeasures
+    Can.Call (Can.Expr _ _ (Can.VarForeign home name _)) _ ->
+      home == ModuleName.basics
+        || (home, name) `elem` boolMeasures
+        || (home == ModuleName.bigIntModule && Name.toChars name `elem` bigIntTests)
     Can.VarCtor {} -> True
     _ -> False
 
