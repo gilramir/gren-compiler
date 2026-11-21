@@ -30,7 +30,17 @@ unify v1 v2 =
       k [] onSuccess $ \vars () ->
         do
           (t1, t2) <- Type.toErrorTypePair v1 v2
-          UF.union v1 v2 errorDescriptor
+          -- A shared class (a closed alias's, `m4-compiler-ram.md` §CR7)
+          -- is every mention's at once, so it is left as it is and only
+          -- the other side becomes @Error@: each later mention is checked
+          -- as it would be with a copy of its own.
+          shared1 <- UF.isShared v1
+          shared2 <- UF.isShared v2
+          case (shared1, shared2) of
+            (False, False) -> UF.union v1 v2 errorDescriptor
+            (True, False) -> UF.set v2 errorDescriptor
+            (False, True) -> UF.set v1 errorDescriptor
+            (True, True) -> return ()
           return (Err vars t1 t2)
 
 onSuccess :: [Variable] -> () -> IO Answer
@@ -118,6 +128,20 @@ merge (Context var1 (Descriptor _ rank1 _ _) var2 (Descriptor _ rank2 _ _)) cont
     ok vars
       =<< UF.union var1 var2 (Descriptor content (min rank1 rank2) noMark Nothing)
 
+-- | Unifying with @Error@ succeeds and makes the other side @Error@ too, so
+-- one mistake is reported once. A shared class is left as it is (§CR7):
+-- making it @Error@ would make every mention of its alias accept anything.
+mergeError :: Context -> Unify ()
+mergeError context@(Context var1 _ var2 _) =
+  Unify $ \vars ok err ->
+    do
+      shared1 <- UF.isShared var1
+      shared2 <- UF.isShared var2
+      if shared1 || shared2
+        then ok vars ()
+        else case merge context Error of
+          Unify k -> k vars ok err
+
 fresh :: Context -> Content -> Unify Variable
 fresh (Context _ (Descriptor _ rank1 _ _) _ (Descriptor _ rank2 _ _)) content =
   register $
@@ -162,7 +186,7 @@ actuallyUnify context@(Context _ (Descriptor firstContent _ _ _) _ (Descriptor s
     Error ->
       -- If there was an error, just pretend it is okay. This lets us avoid
       -- "cascading" errors where one problem manifests as multiple message.
-      merge context Error
+      mergeError context
 
 -- UNIFY FLEXIBLE VARIABLES
 
@@ -170,7 +194,7 @@ unifyFlex :: Context -> Content -> Content -> Unify ()
 unifyFlex context content otherContent =
   case otherContent of
     Error ->
-      merge context Error
+      mergeError context
     FlexVar maybeName ->
       merge context $
         case maybeName of
@@ -213,7 +237,7 @@ unifyRigid context maybeClasses content otherContent =
     Structure _ ->
       mismatch
     Error ->
-      merge context Error
+      mergeError context
 
 -- UNIFY SUPER VARIABLES
 
@@ -259,7 +283,7 @@ unifyFlexSuper context classes content otherContent =
     Alias _ _ _ realVar ->
       subUnify (_first context) realVar
     Error ->
-      merge context Error
+      mergeError context
 
 unifyFlexSuperStructure :: Context -> Class.Classes -> FlatType -> Unify ()
 unifyFlexSuperStructure context classes flatType =
@@ -333,7 +357,7 @@ unifyAlias context home name args realVar otherContent =
     Structure _ ->
       subUnify realVar (_second context)
     Error ->
-      merge context Error
+      mergeError context
 
 unifyAliasArgs :: [Variable] -> Context -> [(Name.Name, Variable)] -> [(Name.Name, Variable)] -> ([Variable] -> () -> IO r) -> ([Variable] -> () -> IO r) -> IO r
 unifyAliasArgs vars context args1 args2 ok err =
@@ -404,7 +428,7 @@ unifyStructure context flatType content otherContent =
         _ ->
           mismatch
     Error ->
-      merge context Error
+      mergeError context
 
 -- UNIFY ARGS
 

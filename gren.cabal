@@ -328,6 +328,7 @@ Test-Suite gren-tests
         Parse.ModuleHeaderSpec
         Reporting.Error.ImportSpec
         Type.ClassSpec
+        Type.UnionFindSpec
         Type.ResolveSpec
 
     Build-Depends:

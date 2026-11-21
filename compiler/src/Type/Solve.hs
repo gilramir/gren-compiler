@@ -11,6 +11,7 @@ import AST.Canonical qualified as Can
 import Control.Monad
 import Core.AST qualified as Core
 import Data.Map.Strict ((!))
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Maybe qualified as Maybe
 import Data.Name qualified as Name
@@ -35,9 +36,10 @@ run :: Constraint -> IO (Either (NE.List Error.Error) Solved)
 run constraint =
   do
     pools <- MVector.replicate 8 []
+    closed <- newIORef Map.empty
 
-    (State env mark errors nodes literals) <-
-      solve Map.empty outermostRank pools emptyState constraint
+    (State env mark errors nodes literals _) <-
+      solve Map.empty outermostRank pools (emptyState closed) constraint
 
     case errors of
       [] ->
@@ -95,9 +97,9 @@ resolveWidth (site, region, value, tipe) =
     name <- Type.numericName tipe
     return (site, region, value, name)
 
-emptyState :: State
-emptyState =
-  State Map.empty (nextMark noMark) [] Map.empty []
+emptyState :: Closed -> State
+emptyState closed =
+  State Map.empty (nextMark noMark) [] Map.empty [] closed
 
 -- SOLVER
 
@@ -117,7 +119,9 @@ data State = State
     _nodes :: Map.Map Can.NodeId Type,
     -- | 'CLiteral's, newest first; reversed once at the end so that a module's
     -- errors come out in source order.
-    _literals :: [(LiteralSite, A.Region, Integer, Type)]
+    _literals :: [(LiteralSite, A.Region, Integer, Type)],
+    -- | The module's closed aliases, one variable each (§CR7).
+    _closed :: Closed
   }
 
 atom :: (ModuleName.Canonical, Name.Name) -> Can.Type
@@ -133,8 +137,8 @@ solve env rank pools state constraint =
       return (state {_env = env})
     CEqual region category tipe expectation ->
       do
-        actual <- typeToVariable rank pools tipe
-        expected <- expectedToVariable rank pools expectation
+        actual <- typeToVariable (_closed state) rank pools tipe
+        expected <- expectedToVariable (_closed state) rank pools expectation
         answer <- Unify.unify actual expected
         case answer of
           Unify.Ok vars ->
@@ -151,7 +155,7 @@ solve env rank pools state constraint =
     CLocal region name expectation ->
       do
         actual <- makeCopy rank pools (env ! name)
-        expected <- expectedToVariable rank pools expectation
+        expected <- expectedToVariable (_closed state) rank pools expectation
         answer <- Unify.unify actual expected
         case answer of
           Unify.Ok vars ->
@@ -168,7 +172,7 @@ solve env rank pools state constraint =
     CForeign region name (Can.Forall freeVars srcType) expectation ->
       do
         actual <- srcTypeToVariable rank pools freeVars srcType
-        expected <- expectedToVariable rank pools expectation
+        expected <- expectedToVariable (_closed state) rank pools expectation
         answer <- Unify.unify actual expected
         case answer of
           Unify.Ok vars ->
@@ -184,8 +188,8 @@ solve env rank pools state constraint =
                     Error.typeReplace expectation expectedType
     CPattern region category tipe expectation ->
       do
-        actual <- typeToVariable rank pools tipe
-        expected <- patternExpectationToVariable rank pools expectation
+        actual <- typeToVariable (_closed state) rank pools tipe
+        expected <- patternExpectationToVariable (_closed state) rank pools expectation
         answer <- Unify.unify actual expected
         case answer of
           Unify.Ok vars ->
@@ -218,7 +222,7 @@ solve env rank pools state constraint =
     CLet [] [] header headerCon subCon ->
       do
         state1 <- solve env rank pools state headerCon
-        locals <- traverse (A.traverse (typeToVariable rank pools)) header
+        locals <- traverse (A.traverse (typeToVariable (_closed state) rank pools)) header
         let newEnv = Map.union env (Map.map A.toValue locals)
         state2 <- solve newEnv rank pools state1 subCon
         foldM occurs state2 $ Map.toList locals
@@ -250,8 +254,8 @@ solveLet restricted env rank pools state rigids flexs header headerCon subCon =
         MVector.write nextPools nextRank vars
 
         -- run solver in next pool
-        locals <- traverse (A.traverse (typeToVariable nextRank nextPools)) header
-        (State savedEnv mark errors nodes literals) <-
+        locals <- traverse (A.traverse (typeToVariable (_closed state) nextRank nextPools)) header
+        (State savedEnv mark errors nodes literals closed) <-
           solve env nextRank nextPools state headerCon
 
         let youngMark = mark
@@ -270,7 +274,7 @@ solveLet restricted env rank pools state rigids flexs header headerCon subCon =
         mapM_ isGeneric rigids
 
         let newEnv = Map.union env (Map.map A.toValue locals)
-        let tempState = State savedEnv finalMark errors nodes literals
+        let tempState = State savedEnv finalMark errors nodes literals closed
         newState <- solve newEnv rank nextPools tempState subCon
 
         foldM occurs newState (Map.toList locals)
@@ -296,9 +300,9 @@ isGeneric var =
 
 -- EXPECTATIONS TO VARIABLE
 
-expectedToVariable :: Int -> Pools -> Error.Expected Type -> IO Variable
-expectedToVariable rank pools expectation =
-  typeToVariable rank pools $
+expectedToVariable :: Closed -> Int -> Pools -> Error.Expected Type -> IO Variable
+expectedToVariable closed rank pools expectation =
+  typeToVariable closed rank pools $
     case expectation of
       Error.NoExpectation tipe ->
         tipe
@@ -307,9 +311,9 @@ expectedToVariable rank pools expectation =
       Error.FromAnnotation _ _ _ tipe ->
         tipe
 
-patternExpectationToVariable :: Int -> Pools -> Error.PExpected Type -> IO Variable
-patternExpectationToVariable rank pools expectation =
-  typeToVariable rank pools $
+patternExpectationToVariable :: Closed -> Int -> Pools -> Error.PExpected Type -> IO Variable
+patternExpectationToVariable closed rank pools expectation =
+  typeToVariable closed rank pools $
     case expectation of
       Error.PNoExpectation tipe ->
         tipe
@@ -319,8 +323,8 @@ patternExpectationToVariable rank pools expectation =
 -- ERROR HELPERS
 
 addError :: State -> Error.Error -> State
-addError (State savedEnv rank errors nodes literals) err =
-  State savedEnv rank (err : errors) nodes literals
+addError (State savedEnv rank errors nodes literals closed) err =
+  State savedEnv rank (err : errors) nodes literals closed
 
 -- OCCURS CHECK
 
@@ -645,9 +649,9 @@ introduce rank pools variables =
 
 -- TYPE TO VARIABLE
 
-typeToVariable :: Int -> Pools -> Type -> IO Variable
-typeToVariable rank pools tipe =
-  typeToVar rank pools Map.empty tipe
+typeToVariable :: Closed -> Int -> Pools -> Type -> IO Variable
+typeToVariable closed rank pools tipe =
+  typeToVar closed rank pools Map.empty tipe
 
 -- PERF working with @mgriffith we noticed that a 784 line entry in a `let` was
 -- causing a ~1.5 second slowdown. Moving it to the top-level to be a function
@@ -656,9 +660,9 @@ typeToVariable rank pools tipe =
 -- are recommended in cases like this anyway, so there is at least a safety
 -- valve for now.
 --
-typeToVar :: Int -> Pools -> Map.Map Name.Name Variable -> Type -> IO Variable
-typeToVar rank pools aliasDict tipe =
-  let go = typeToVar rank pools aliasDict
+typeToVar :: Closed -> Int -> Pools -> Map.Map Name.Name Variable -> Type -> IO Variable
+typeToVar closed rank pools aliasDict tipe =
+  let go = typeToVar closed rank pools aliasDict
    in case tipe of
         VarN v ->
           return v
@@ -671,11 +675,18 @@ typeToVar rank pools aliasDict tipe =
             aVar <- go a
             bVar <- go b
             register rank pools (Structure (Fun1 aVar bVar))
-        AliasN home name args aliasType ->
-          do
-            argVars <- traverse (traverse go) args
-            aliasVar <- typeToVar rank pools (Map.fromList argVars) aliasType
-            register rank pools (Alias home name argVars aliasVar)
+        AliasN home name args aliasType
+          | Just argKeys <- traverse (closedKey . snd) args ->
+              sharedAlias closed (ClosedKey home name argKeys) tipe $
+                do
+                  argVars <- traverse (traverse go) args
+                  aliasVar <- typeToVar closed rank pools (Map.fromList argVars) aliasType
+                  register rank pools (Alias home name argVars aliasVar)
+          | otherwise ->
+              do
+                argVars <- traverse (traverse go) args
+                aliasVar <- typeToVar closed rank pools (Map.fromList argVars) aliasType
+                register rank pools (Alias home name argVars aliasVar)
         PlaceHolder name ->
           return (aliasDict ! name)
         RecordN fields ext ->
@@ -685,6 +696,135 @@ typeToVar rank pools aliasDict tipe =
             register rank pools (Structure (Record1 fieldVars extVar))
         EmptyRecordN ->
           register rank pools emptyRecord1
+
+-- CLOSED ALIASES
+
+-- | One variable for each closed alias a module's constraints mention (geng-lang
+-- @m4-compiler-ram.md@ §CR7, Dgmk41). An annotation's alias is a constraint
+-- type holding its whole expansion, and 'typeToVar' built all of it at each
+-- mention: puritty's @Model@, 70 fields of other aliases, 137 signatures, was
+-- 93% of a 3.45 GB heap. A closed type has no variable for unification to
+-- bind, so every mention's copy was equal; one, at the outermost rank as a
+-- closed nullary type already is, serves them all. Its points are
+-- 'UF.freshShared', so "Type.Unify" keeps a mismatch from making it @Error@
+-- for every mention at once.
+type Closed =
+  IORef (Map.Map ClosedKey (Maybe Variable))
+
+-- | An alias and its arguments, each closed. An alias's expansion is fixed by
+-- its arguments, so they are the whole key.
+data ClosedKey
+  = ClosedKey ModuleName.Canonical Name.Name [ArgKey]
+  deriving (Eq, Ord)
+
+data ArgKey
+  = KAlias ModuleName.Canonical Name.Name [ArgKey]
+  | KApp ModuleName.Canonical Name.Name [ArgKey]
+  | KFun ArgKey ArgKey
+  | KRecord [(Name.Name, ArgKey)]
+  deriving (Eq, Ord)
+
+-- | An argument's key, 'Nothing' if it holds a variable or an open record.
+closedKey :: Type -> Maybe ArgKey
+closedKey tipe =
+  case tipe of
+    AliasN home name args _ -> KAlias home name <$> traverse (closedKey . snd) args
+    AppN home name args -> KApp home name <$> traverse closedKey args
+    FunN a b -> KFun <$> closedKey a <*> closedKey b
+    RecordN fields EmptyRecordN -> KRecord <$> traverse (traverse closedKey) (Map.toList fields)
+    EmptyRecordN -> Just (KRecord [])
+    RecordN _ _ -> Nothing
+    VarN _ -> Nothing
+    PlaceHolder _ -> Nothing
+
+-- | The alias's one variable, built the first time it is asked for. Its
+-- expansion is checked closed then, once; one that is not (which a closed
+-- argument list should rule out) is built at each mention as before, by
+-- @perMention@.
+sharedAlias :: Closed -> ClosedKey -> Type -> IO Variable -> IO Variable
+sharedAlias closed key tipe perMention =
+  do
+    known <- readIORef closed
+    case Map.lookup key known of
+      Just (Just var) ->
+        return var
+      Just Nothing ->
+        perMention
+      Nothing ->
+        if closedType tipe
+          then do
+            var <- closedAlias closed tipe
+            modifyIORef' closed (Map.insert key (Just var))
+            return var
+          else do
+            modifyIORef' closed (Map.insert key Nothing)
+            perMention
+
+-- | An alias's own variable, its arguments and expansion through
+-- 'closedToVar', so a closed alias inside it is shared as well.
+closedAlias :: Closed -> Type -> IO Variable
+closedAlias closed tipe =
+  case tipe of
+    AliasN home name args aliasType ->
+      do
+        argVars <- traverse (traverse (closedToVar closed Map.empty)) args
+        aliasVar <- closedToVar closed (Map.fromList argVars) aliasType
+        UF.freshShared (Descriptor (Alias home name argVars aliasVar) outermostRank noMark Nothing)
+    _ ->
+      closedToVar closed Map.empty tipe
+
+-- | Whether a type holds no variable: its alias placeholders are its own
+-- arguments'.
+closedType :: Type -> Bool
+closedType tipe =
+  case tipe of
+    AliasN _ _ args aliasType -> all (closedType . snd) args && closedType aliasType
+    AppN _ _ args -> all closedType args
+    FunN a b -> closedType a && closedType b
+    RecordN fields ext -> all closedType fields && closedType ext
+    EmptyRecordN -> True
+    PlaceHolder _ -> True
+    VarN _ -> False
+
+-- | A closed type's variables, shared, at the outermost rank, and in no pool:
+-- nothing at that rank is ever generalized. A nested closed alias is the
+-- module's one variable for it too.
+closedToVar :: Closed -> Map.Map Name.Name Variable -> Type -> IO Variable
+closedToVar closed aliasDict tipe =
+  let go = closedToVar closed aliasDict
+      shared content = UF.freshShared (Descriptor content outermostRank noMark Nothing)
+      build home name args aliasType =
+        do
+          argVars <- traverse (traverse go) args
+          aliasVar <- closedToVar closed (Map.fromList argVars) aliasType
+          shared (Alias home name argVars aliasVar)
+   in case tipe of
+        AliasN home name args aliasType
+          | Just argKeys <- traverse (closedKey . snd) args ->
+              sharedAlias closed (ClosedKey home name argKeys) tipe (build home name args aliasType)
+          | otherwise ->
+              build home name args aliasType
+        AppN home name args ->
+          do
+            argVars <- traverse go args
+            shared (Structure (App1 home name argVars))
+        FunN a b ->
+          do
+            aVar <- go a
+            bVar <- go b
+            shared (Structure (Fun1 aVar bVar))
+        RecordN fields ext ->
+          do
+            fieldVars <- traverse go fields
+            extVar <- go ext
+            shared (Structure (Record1 fieldVars extVar))
+        EmptyRecordN ->
+          shared emptyRecord1
+        PlaceHolder name ->
+          return (aliasDict ! name)
+        VarN var ->
+          -- 'closedType' rules this out
+          return var
 
 register :: Int -> Pools -> Content -> IO Variable
 register rank pools content =

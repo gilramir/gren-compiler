@@ -4,6 +4,8 @@
 module Type.UnionFind
   ( Point,
     fresh,
+    freshShared,
+    isShared,
     union,
     equivalent,
     redundant,
@@ -29,6 +31,7 @@ Compared to the Haskell implementation, the major changes here include:
 -}
 
 import Control.Monad (when)
+import Data.Bits (complement, testBit, (.&.), (.|.))
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
 import Data.Word (Word32)
 import System.IO.Unsafe (unsafePerformIO)
@@ -59,6 +62,37 @@ fresh value =
     i <- atomicModifyIORef' counter (\n -> (n + 1, n))
     link <- newIORef (Info weight desc i)
     return (Pt link)
+
+-- | A point of a structure shared by every mention of a closed alias in a
+-- module (geng-lang @m4-compiler-ram.md@ §CR7, Dgmk41). The class it is in
+-- stays shared through every 'union', which is what lets "Type.Unify" leave
+-- it out of an error: a mismatch would otherwise make it @Error@ for every
+-- mention at once. Kept as the weight's top bit, which a count of points
+-- never reaches.
+freshShared :: a -> IO (Point a)
+freshShared value =
+  do
+    weight <- newIORef (1 .|. sharedBit)
+    desc <- newIORef value
+    i <- atomicModifyIORef' counter (\n -> (n + 1, n))
+    link <- newIORef (Info weight desc i)
+    return (Pt link)
+
+-- | Whether a point's class holds a shared point.
+isShared :: Point a -> IO Bool
+isShared point =
+  do
+    Pt ref <- repr point
+    pInfo <- readIORef ref
+    case pInfo of
+      Info w _ _ ->
+        (\weight -> testBit weight 31) <$> readIORef w
+      Link _ ->
+        error "Type.UnionFind.isShared: a representative is never a link"
+
+sharedBit :: Word32
+sharedBit =
+  0x80000000
 
 repr :: Point a -> IO (Point a)
 repr point@(Pt ref) =
@@ -155,10 +189,12 @@ union p1 p2 newDesc =
     if point1 == point2
       then writeIORef d1 newDesc
       else do
-        weight1 <- readIORef w1
-        weight2 <- readIORef w2
+        bits1 <- readIORef w1
+        bits2 <- readIORef w2
 
-        let !newWeight = weight1 + weight2
+        let weight1 = bits1 .&. complement sharedBit
+            weight2 = bits2 .&. complement sharedBit
+            !newWeight = (weight1 + weight2) .|. ((bits1 .|. bits2) .&. sharedBit)
 
         if weight1 >= weight2
           then do
