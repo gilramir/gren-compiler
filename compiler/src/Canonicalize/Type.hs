@@ -765,6 +765,19 @@ aliasFieldElements env arity alias srcType =
               container base names fieldName arg (\plain -> A.At region (Src.TTypeQual at home name [(comments, plain)])) name =<< Env.findTypeQual at env home name
           | otherwise ->
               aliasedElement base fieldName arg name (A.At region tipe) =<< Env.findTypeQual at env home name
+        -- a `Dict`'s value is its element, as the checker reads it
+        -- (geng-lang @m4-refine-wrap.md@ Dgmk35, Dnene65); its key, a step of
+        -- its own, is not named here
+        Src.TType at name [key, (comments, arg)]
+          | isNamed arg ->
+              container base names fieldName arg (\plain -> A.At region (Src.TType at name [key, (comments, plain)])) name =<< Env.findType at env name
+          | otherwise ->
+              aliasedElement base fieldName arg name (A.At region tipe) =<< Env.findType at env name
+        Src.TTypeQual at home name [key, (comments, arg)]
+          | isNamed arg ->
+              container base names fieldName arg (\plain -> A.At region (Src.TTypeQual at home name [key, (comments, plain)])) name =<< Env.findTypeQual at env home name
+          | otherwise ->
+              aliasedElement base fieldName arg name (A.At region tipe) =<< Env.findTypeQual at env home name
         _ ->
           Result.ok Nothing
     -- an element written as a refined alias that is not a record's
@@ -772,7 +785,7 @@ aliasFieldElements env arity alias srcType =
     -- the alias's body canonicalize, and the element's predicate is the
     -- alias's
     aliasedElement base fieldName arg name whole info =
-      case containerOf name info of
+      case fieldContainer name info of
         Nothing ->
           Result.ok Nothing
         Just _ ->
@@ -792,7 +805,7 @@ aliasFieldElements env arity alias srcType =
           any (\(_, t, _) -> namedAlias t == wanted && wanted /= Nothing) fields
         _ -> False
     container base names fieldName arg rebuild name info =
-      case (containerOf name info, unparen arg) of
+      case (fieldContainer name info, unparen arg) of
         (Just _, A.At _ (Src.TNamed takenAt elementName inner maybePredicate)) ->
           do
             maybe (Result.ok ()) (\at -> Result.throw (Error.TakenMisplaced at Error.TakenInAlias)) takenAt
@@ -967,6 +980,17 @@ containerElement env path (A.At _ tipe) =
 -- | @core@'s @Array@ and @Array.Builder@, each as the type of its element,
 -- @Maybe@, whose element is its payload: an array of at most one
 -- (geng-lang @m4-refine-wrap.md@ §WR33, Dgmk29), and @Set@ (§WR46).
+-- | A container whose elements a record alias's field may name: 'containerOf''s,
+-- and a `Dict`, whose value is its element (geng-lang @m4-refine-wrap.md@
+-- Dgmk35, Dnene65).
+fieldContainer :: Name.Name -> Env.Type -> Maybe ()
+fieldContainer name info =
+  case (containerOf name info, info) of
+    (Just _, _) -> Just ()
+    (Nothing, Env.Union 2 home)
+      | home == ModuleName.dict && Name.toChars name == "Dict" -> Just ()
+    _ -> Nothing
+
 containerOf :: Name.Name -> Env.Type -> Maybe (Can.Type -> Can.Type)
 containerOf name info =
   case info of
