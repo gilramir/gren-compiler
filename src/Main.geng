@@ -265,22 +265,16 @@ parseUserArgs : Context -> Path -> Task x Int
 parseUserArgs context compilerPath =
     let
         printOpts =
-            { useColor = context.useColor }
+            printOptsIn context
 
-        endWithError prettyErr =
-            Report.prettyPrint printOpts prettyErr
-                |> endWithErrorString
+        endWithError =
+            endWithErrorIn context
 
-        endWithErrorString stringErr =
-            Stream.Log.string context.stderr stringErr
-                |> Task.map (\_ -> 1)
+        endWithErrorString =
+            endWithErrorStringIn context
 
-        endWithErrorReport outputType report =
-            Report.toString outputType context.pathToString report
-                |> endWithErrorString
-
-        succeeded task =
-            Task.map (\_ -> 0) task
+        endWithErrorReport =
+            endWithErrorReportIn context
     in
     when Cli.Parser.run CliParser.parser context.args is
         Cli.Parser.UnknownCommand commandName ->
@@ -304,80 +298,8 @@ parseUserArgs context compilerPath =
 
         Cli.Parser.Success parsedCommand ->
             let
-                encodeFor backendCommand =
-                    Compiler.Backend.encodeCommand
-                        { interactiveSession = context.interactive
-                        , pathToString = context.pathToString
-                        }
-                        backendCommand
-
-                -- A build's run of the binary, checked by the refinement
-                -- checker (D833); `backend` is every other command's.
-                makeBackend resolution backendCommand =
-                    checkedBackend context
-                        compilerPath
-                        Dict.empty
-                        (Terminal.Refine.sourcesOf resolution)
-                        { headless = False
-                        , encodedCommand = encodeFor backendCommand
-                        }
-
-                -- `geng package diff`, `bump` and `validate`'s run of the
-                -- binary, the refinements compared by the checker (D855);
-                -- `validate`'s own goals checked too, with its sources (D858), and its
-                -- ownership violations refused (geng-lang m4-own.md §OW36).
-                versionsBackend refuseOwnership sources backendCommand =
-                    Terminal.Refine.compareVersions { refuseOwnership = refuseOwnership }
-                        { fs = context.fsPermission
-                        , envVars = context.envVars
-                        , sources = sources
-                        , toString = context.pathToString
-                        , fromString = context.pathFromString
-                        , script = context.script
-                        , run =
-                            \extra ->
-                                startBackend context compilerPath extra
-                                    |> Task.andThen
-                                        (talkWith context
-                                            { headless = False
-                                            , encodedCommand = encodeFor backendCommand
-                                            , readInput = Basics.not (Dict.member "GENG_REFINE_STAGE" extra)
-                                            }
-                                        )
-                        }
-
-                -- `geng docs`'s two runs of the binary, each exposed
-                -- function's ownership facts found between them (geng-lang
-                -- `m4-own.md` §OW33, D972).
-                docsBackend backendCommand =
-                    Terminal.Own.docs
-                        { fs = context.fsPermission
-                        , envVars = context.envVars
-                        , toString = context.pathToString
-                        , script = context.script
-                        , run =
-                            \extra ->
-                                startBackend context compilerPath extra
-                                    |> Task.andThen
-                                        (talkWith context
-                                            { headless = False
-                                            , encodedCommand = encodeFor backendCommand
-                                            , readInput = Basics.not (Dict.member "GENG_OWN_STAGE" extra)
-                                            }
-                                        )
-                        }
-
-                noSources =
-                    { projectPath = Path.empty, root = Dict.empty, dependencies = Dict.empty }
-
-                backend backendCommand =
-                    startBackend context compilerPath Dict.empty
-                        |> Task.andThen
-                            (talkToBackend context
-                                { headless = False
-                                , encodedCommand = encodeFor backendCommand
-                                }
-                            )
+                versionsBackend =
+                    versionsBackendIn context compilerPath
             in
             when parsedCommand is
                 CliParser.Init flags ->
@@ -398,396 +320,16 @@ parseUserArgs context compilerPath =
                         |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
 
                 CliParser.Make flags ->
-                    let
-                        determineOutputStreamForResolve =
-                            when flags.output is
-                                Just Compiler.Backend.StdOut ->
-                                    -- We only want to print the actual generated JS
-                                    -- in this case, ignoring everything else
-                                    Terminal.Help.getNullStream
-                                        |> Task.map Stream.writable
-
-                                _ ->
-                                    Task.succeed context.stdout
-
-                        reportType =
-                            when flags.report is
-                                Just {} ->
-                                    Report.Json
-
-                                Nothing ->
-                                    Report.Terminal printOpts
-                    in
-                    determineOutputStreamForResolve
-                        |> Task.andThen (\output -> resolveProject { context | stdout = output })
-                        |> Task.andThen (verifyMakeFlags context.fsPermission flags.entryPoints flags.output)
-                        |> Task.andThen
-                            (\resolved ->
-                                let
-                                    command =
-                                        Compiler.Backend.Make
-                                            { optimize = flags.optimize
-                                            , sourcemaps = flags.sourcemaps
-                                            , output = flags.output
-                                            , report = flags.report
-                                            , projectPath = resolved.projectPath
-                                            , entryPoints = flags.entryPoints
-                                            , outline = resolved.outline
-                                            , rootSources = resolved.rootSources
-                                            , dependencies = resolved.dependencies
-                                            }
-                                in
-                                -- A `beam` build finishes in this process, because
-                                -- the backend for that target is a Geng package
-                                -- here rather than code in the binary (D382,
-                                -- `m2-beam.md` §BM23). With no entry points there
-                                -- is nothing to generate for any target, so that
-                                -- build is the ordinary one.
-                                if Terminal.Beam.isTarget resolved.outline && Array.length flags.entryPoints /= 0 then
-                                    beamMake context
-                                        compilerPath
-                                        { encodedCommand = encodeFor command
-                                        , headless = False
-                                        , output = flags.output
-                                        , erlc = flags.erlc
-                                        , escript = flags.escript
-                                        }
-                                        resolved
-                                        (makeBackend resolved command)
-
-                                else if Terminal.Native.isTarget resolved.outline && Array.length flags.entryPoints /= 0 then
-                                    -- The same for `native`: the backend is
-                                    -- `packages/c-backend` (D491, geng-lang
-                                    -- `m3-native.md` §NA25).
-                                    when nativeProfile context flags is
-                                        Err report ->
-                                            Task.fail report
-
-                                        Ok profile ->
-                                            nativeMake context
-                                                compilerPath
-                                                { encodedCommand = encodeFor command
-                                                , headless = False
-                                                , output = flags.output
-                                                , optimization = "-O2"
-                                                , debugInfo = flags.debugInfo
-                                                , profile = profile
-                                                , platform = Maybe.withDefault context.host flags.platform
-                                                }
-                                                resolved
-                                                (makeBackend resolved command)
-
-                                else
-                                    makeBackend resolved command
-                            )
-                        |> Task.onError (endWithErrorReport reportType)
+                    commandMake context compilerPath flags
 
                 CliParser.Release flags ->
-                    -- D437 (geng-lang `m2-otp-app.md`): the build `make`
-                    -- does, into `.gren/release/`, and then the release of the
-                    -- application it wrote.
-                    resolveProject context
-                        |> Task.andThen
-                            (\resolved ->
-                                when Terminal.Beam.releaseIdentity resolved.outline is
-                                    Err report ->
-                                        Task.fail report
-
-                                    Ok identity ->
-                                        if Array.isEmpty flags.entryPoints then
-                                            Task.fail <|
-                                                Report.create
-                                                    "NO MODULES TO RELEASE"
-                                                    Nothing
-                                                    (PP.words "Name the modules to build, as geng make takes them: a module with a main, the modules Erlang calls, or both. The manifest's [application] supervisor is built with them.")
-
-                                        else
-                                            let
-                                                buildPath =
-                                                    resolved.projectPath
-                                                        |> Path.append (Path.fromPosixString ".gren/release")
-                                                        |> Path.append (Path.fromPosixString identity.name)
-
-                                                output =
-                                                    Just (Compiler.Backend.Exe (context.pathToString buildPath))
-
-                                                directory =
-                                                    context.pathFromString (Maybe.withDefault "release" flags.output)
-
-                                                command =
-                                                    Compiler.Backend.Make
-                                                        { optimize = False
-                                                        , sourcemaps = False
-                                                        , output = output
-                                                        , report = Nothing
-                                                        , projectPath = resolved.projectPath
-                                                        , entryPoints = flags.entryPoints
-                                                        , outline = resolved.outline
-                                                        , rootSources = resolved.rootSources
-                                                        , dependencies = resolved.dependencies
-                                                        }
-                                            in
-                                            beamMake context
-                                                compilerPath
-                                                { encodedCommand = encodeFor command
-                                                , headless = False
-                                                , output = output
-                                                , erlc = flags.erlc
-                                                , escript = flags.escript
-                                                }
-                                                resolved
-                                                (makeBackend resolved command)
-                                                |> Task.andThen
-                                                    (\exitCode ->
-                                                        if exitCode /= 0 then
-                                                            Task.succeed exitCode
-
-                                                        else
-                                                            when Terminal.Beam.plan context.pathFromString output is
-                                                                Ok (Just thePlan) ->
-                                                                    Terminal.Beam.release
-                                                                        { fs = context.fsPermission
-                                                                        , cp = context.cpPermission
-                                                                        , stderr = context.stderr
-                                                                        , toString = context.pathToString
-                                                                        , tools =
-                                                                            Terminal.Beam.toolchain context.envVars
-                                                                                { erlc = flags.erlc, escript = flags.escript }
-                                                                        , packages = beamPackages context resolved
-                                                                        , libraries = Terminal.Beam.libraries resolved.projectPath resolved.outline
-                                                                        , environment =
-                                                                            Terminal.Beam.libraryEnvironment context.pathToString
-                                                                                context.envVars
-                                                                                (Terminal.Beam.libraries resolved.projectPath resolved.outline)
-                                                                        , identity = Terminal.Beam.identity thePlan resolved.outline
-                                                                        }
-                                                                        thePlan
-                                                                        directory
-                                                                        |> Task.map (\_ -> 0)
-
-                                                                _ ->
-                                                                    Task.succeed 0
-                                                    )
-                            )
-                        |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
+                    commandRelease context compilerPath flags
 
                 CliParser.Run opts ->
-                    -- `geng run` on a `beam` project is `geng make` and then
-                    -- the escript, for the same reason the Make branch above
-                    -- finishes in this process: the backend for that target
-                    -- is a Geng package here and not code in the binary
-                    -- (D382, `m2-beam.md` §BM25). On a `native` project it is
-                    -- `geng make` at `-O0` and then the executable (geng-lang
-                    -- `m3-native.md` §NA28).
-                    Terminal.Run.make
-                        { fsPermission = context.fsPermission
-                        , cpPermission = context.cpPermission
-                        , cacheRoot = context.cacheRoot
-                        , corePath = context.corePath
-                        , useColor = context.useColor
-                        , pathToString = context.pathToString
-                        , moduleName = opts.moduleName
-                        , package = opts.package
-                        }
-                        |> Task.mapError Terminal.Run.prettifyError
-                        |> Task.andThen
-                            (\compiling ->
-                                let
-                                    tools =
-                                        Terminal.Beam.toolchain context.envVars
-                                            { erlc = opts.erlc, escript = opts.escript }
-
-                                    ordinary =
-                                        checkedBackend context
-                                            compilerPath
-                                            Dict.empty
-                                            (Terminal.Refine.sourcesOf compiling.resolution)
-                                            { headless = True
-                                            , encodedCommand = compiling.encodedCommand
-                                            }
-
-                                    built =
-                                        if compiling.beam then
-                                            Terminal.Beam.forgetProgram context.fsPermission compiling.outputPath
-                                                |> Task.andThen
-                                                    (\_ ->
-                                                        beamMake context
-                                                            compilerPath
-                                                            { encodedCommand = compiling.encodedCommand
-                                                            , headless = True
-                                                            , output = Just compiling.output
-                                                            , erlc = opts.erlc
-                                                            , escript = opts.escript
-                                                            }
-                                                            compiling.resolution
-                                                            ordinary
-                                                    )
-                                                |> Task.andThen
-                                                    (\exitCode ->
-                                                        if exitCode == 0 then
-                                                            Terminal.Beam.requireProgram context.fsPermission
-                                                                (ModuleName.toString opts.moduleName)
-                                                                compiling.outputPath
-                                                                |> Task.map (\_ -> exitCode)
-
-                                                        else
-                                                            Task.succeed exitCode
-                                                    )
-
-                                        else if compiling.native then
-                                            -- A program an earlier run left
-                                            -- goes first, so that a build that
-                                            -- stops at the stage cannot run it.
-                                            Terminal.Beam.forgetProgram context.fsPermission compiling.outputPath
-                                                |> Task.andThen
-                                                    (\_ ->
-                                                        nativeMake context
-                                                            compilerPath
-                                                            { encodedCommand = compiling.encodedCommand
-                                                            , headless = True
-                                                            , output = Just compiling.output
-                                                            , optimization = "-O0"
-                                                            , debugInfo = opts.debugInfo
-                                                            , profile = Terminal.Native.NoProfile
-                                                            , platform = context.host
-                                                            }
-                                                            compiling.resolution
-                                                            ordinary
-                                                    )
-                                                |> Task.andThen
-                                                    (\exitCode ->
-                                                        if exitCode == 0 then
-                                                            Terminal.Native.requireProgram context.fsPermission compiling.outputPath
-                                                                |> Task.map (\_ -> exitCode)
-
-                                                        else
-                                                            Task.succeed exitCode
-                                                    )
-
-                                        else
-                                            ordinary
-                                in
-                                built
-                                    |> Task.andThen
-                                        (\exitCode ->
-                                            if exitCode == 0 then
-                                                Terminal.Run.run
-                                                    { cpPermission = context.cpPermission
-                                                    , fsPermission = context.fsPermission
-                                                    , pathToString = context.pathToString
-                                                    , path = compiling.outputPath
-                                                    , runner =
-                                                        if compiling.beam then
-                                                            Terminal.Run.Escript tools.escript
-
-                                                        else if compiling.native then
-                                                            Terminal.Run.Executable
-
-                                                        else
-                                                            Terminal.Run.ByPlatform
-                                                    , environment =
-                                                        Terminal.Beam.libraryEnvironment context.pathToString
-                                                            context.envVars
-                                                            (Terminal.Beam.libraries compiling.resolution.projectPath compiling.resolution.outline)
-                                                    }
-                                                    |> Task.mapError Terminal.Run.prettifyError
-
-                                            else
-                                                Task.succeed exitCode
-                                        )
-                            )
-                        |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
+                    commandRun context compilerPath opts
 
                 CliParser.Profile opts ->
-                    -- `geng profile` (geng-lang `m4-profile.md` T2, D1004):
-                    -- `geng run`'s build for a native project, at -O2 and with
-                    -- the build directory kept, and then the program under
-                    -- callgrind and the report.
-                    Terminal.Run.make
-                        { fsPermission = context.fsPermission
-                        , cpPermission = context.cpPermission
-                        , cacheRoot = context.cacheRoot
-                        , corePath = context.corePath
-                        , useColor = context.useColor
-                        , pathToString = context.pathToString
-                        , moduleName = opts.moduleName
-                        , package = opts.package
-                        }
-                        |> Task.mapError Terminal.Run.prettifyError
-                        |> Task.andThen
-                            (\compiling ->
-                                if Basics.not compiling.native then
-                                    Task.fail
-                                        (Report.create "NOT A NATIVE PROJECT"
-                                            Nothing
-                                            (PP.words "geng profile builds the program for the native target, and this project's target is another. Profile a project whose geng.toml says target = \"native\".")
-                                        )
-
-                                else
-                                    let
-                                        ordinary =
-                                            checkedBackend context
-                                                compilerPath
-                                                Dict.empty
-                                                (Terminal.Refine.sourcesOf compiling.resolution)
-                                                { headless = True
-                                                , encodedCommand = compiling.encodedCommand
-                                                }
-                                    in
-                                    Terminal.Beam.forgetProgram context.fsPermission compiling.outputPath
-                                        |> Task.andThen
-                                            (\_ ->
-                                                nativeMake context
-                                                    compilerPath
-                                                    { encodedCommand = compiling.encodedCommand
-                                                    , headless = True
-                                                    , output = Just compiling.output
-                                                    , optimization = "-O2"
-                                                    , debugInfo = True
-                                                    , profile = Terminal.Native.NoProfile
-                                                    , platform = context.host
-                                                    }
-                                                    compiling.resolution
-                                                    ordinary
-                                            )
-                                        |> Task.andThen
-                                            (\exitCode ->
-                                                if exitCode /= 0 then
-                                                    Task.succeed exitCode
-
-                                                else
-                                                    Terminal.Native.requireProgram context.fsPermission compiling.outputPath
-                                                        |> Task.andThen
-                                                            (\_ ->
-                                                                Terminal.Profile.profile
-                                                                    { fs = context.fsPermission
-                                                                    , cp = context.cpPermission
-                                                                    , toString = context.pathToString
-                                                                    , fromString = context.pathFromString
-                                                                    , exe = compiling.outputPath
-                                                                    , build = context.pathFromString (context.pathToString compiling.outputPath ++ ".native-build")
-                                                                    , program = Dict.foldl (\_ file acc -> Array.pushLast (context.pathToString file.path) acc) [] compiling.resolution.rootSources
-                                                                    , modules = Dict.foldl (\name file acc -> Dict.set (context.pathToString file.path) name acc) Dict.empty compiling.resolution.rootSources
-                                                                    , valgrind = Dict.get "GENG_VALGRIND" context.envVars |> Maybe.withDefault "valgrind"
-                                                                    , addr2line = Dict.get "GENG_ADDR2LINE" context.envVars |> Maybe.withDefault "addr2line"
-                                                                    , perf = Dict.get "GENG_PERF" context.envVars |> Maybe.withDefault "perf"
-                                                                    , options =
-                                                                        { arguments = opts.arguments
-                                                                        , ops = opts.ops
-                                                                        , json = opts.json
-                                                                        , html = opts.html
-                                                                        , top = Maybe.withDefault 20 opts.top
-                                                                        }
-                                                                    }
-                                                            )
-                                                        |> Task.andThen
-                                                            (\profiled ->
-                                                                Stream.Log.string context.stdout profiled.text
-                                                                    |> Task.map (\_ -> profiled.exitCode)
-                                                            )
-                                            )
-                            )
-                        |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
+                    commandProfile context compilerPath opts
 
                 CliParser.Checks opts ->
                     -- `geng checks` (geng-lang `m4-proof-report.md` PR15,
@@ -810,182 +352,10 @@ parseUserArgs context compilerPath =
                         |> Task.andThen (\text -> Stream.Log.string context.stdout text |> Task.map (\_ -> 0))
 
                 CliParser.Test opts ->
-                    -- `geng test` (D461, geng-lang `m2-beam-toptier.md` §TT33):
-                    -- `geng run`'s build of a module the command writes, and
-                    -- then, for a `beam` application with a tree, the
-                    -- application in a node of its own instead of the escript.
-                    Terminal.Test.make
-                        { fsPermission = context.fsPermission
-                        , cpPermission = context.cpPermission
-                        , cacheRoot = context.cacheRoot
-                        , corePath = context.corePath
-                        , useColor = context.useColor
-                        , pathToString = context.pathToString
-                        }
-                        opts.modules
-                        |> Task.mapError Terminal.Test.prettifyError
-                        |> Task.andThen
-                            (\made ->
-                                let
-                                    compiling =
-                                        made.compiling
-
-                                    tools =
-                                        Terminal.Beam.toolchain context.envVars
-                                            { erlc = opts.erlc, escript = opts.escript }
-
-                                    environment =
-                                        Terminal.Beam.libraryEnvironment context.pathToString
-                                            context.envVars
-                                            (Terminal.Beam.libraries compiling.resolution.projectPath compiling.resolution.outline)
-
-                                    ordinary =
-                                        checkedBackend context
-                                            compilerPath
-                                            Dict.empty
-                                            (Terminal.Refine.sourcesOf compiling.resolution)
-                                            { headless = True
-                                            , encodedCommand = compiling.encodedCommand
-                                            }
-
-                                    built =
-                                        if compiling.beam then
-                                            Terminal.Beam.forgetProgram context.fsPermission compiling.outputPath
-                                                |> Task.andThen
-                                                    (\_ ->
-                                                        beamMake context
-                                                            compilerPath
-                                                            { encodedCommand = compiling.encodedCommand
-                                                            , headless = True
-                                                            , output = Just compiling.output
-                                                            , erlc = opts.erlc
-                                                            , escript = opts.escript
-                                                            }
-                                                            compiling.resolution
-                                                            ordinary
-                                                    )
-                                                |> Task.andThen
-                                                    (\exitCode ->
-                                                        if exitCode == 0 then
-                                                            Terminal.Beam.requireProgram context.fsPermission
-                                                                "GengTest"
-                                                                compiling.outputPath
-                                                                |> Task.map (\_ -> exitCode)
-
-                                                        else
-                                                            Task.succeed exitCode
-                                                    )
-
-                                        else if compiling.native then
-                                            -- `geng run`'s native build
-                                            -- (geng-lang `m3-closeout.md`
-                                            -- D759).
-                                            Terminal.Beam.forgetProgram context.fsPermission compiling.outputPath
-                                                |> Task.andThen
-                                                    (\_ ->
-                                                        nativeMake context
-                                                            compilerPath
-                                                            { encodedCommand = compiling.encodedCommand
-                                                            , headless = True
-                                                            , output = Just compiling.output
-                                                            , optimization = "-O0"
-                                                            , debugInfo = False
-                                                            , profile = Terminal.Native.NoProfile
-                                                            , platform = context.host
-                                                            }
-                                                            compiling.resolution
-                                                            ordinary
-                                                    )
-                                                |> Task.andThen
-                                                    (\exitCode ->
-                                                        if exitCode == 0 then
-                                                            Terminal.Native.requireProgram context.fsPermission compiling.outputPath
-                                                                |> Task.map (\_ -> exitCode)
-
-                                                        else
-                                                            Task.succeed exitCode
-                                                    )
-
-                                        else
-                                            ordinary
-
-                                    thePlan =
-                                        Terminal.Beam.paths compiling.outputPath
-                                in
-                                built
-                                    |> Task.andThen
-                                        (\exitCode ->
-                                            if exitCode /= 0 then
-                                                Task.succeed exitCode
-
-                                            else if Terminal.Test.startsApplication made then
-                                                Terminal.Test.runApplication
-                                                    { cpPermission = context.cpPermission
-                                                    , erl = Terminal.Test.erlBeside context.envVars tools.escript
-                                                    , ebin = context.pathToString thePlan.ebin
-                                                    , application = (Terminal.Beam.identity thePlan made.outline).name
-                                                    , environment = environment
-                                                    }
-                                                    |> Task.mapError Terminal.Test.prettifyError
-
-                                            else
-                                                Terminal.Run.run
-                                                    { cpPermission = context.cpPermission
-                                                    , fsPermission = context.fsPermission
-                                                    , pathToString = context.pathToString
-                                                    , path = compiling.outputPath
-                                                    , runner =
-                                                        if compiling.beam then
-                                                            Terminal.Run.Escript tools.escript
-
-                                                        else if compiling.native then
-                                                            Terminal.Run.Executable
-
-                                                        else
-                                                            Terminal.Run.ByPlatform
-                                                    , environment = environment
-                                                    }
-                                                    |> Task.mapError Terminal.Run.prettifyError
-                                        )
-                            )
-                        |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
+                    commandTest context compilerPath opts
 
                 CliParser.Docs flags ->
-                    let
-                        determineOutputStreamForResolve =
-                            when flags.output is
-                                Just Compiler.Backend.DocsStdOut ->
-                                    -- We only want to print the actual generated JS
-                                    -- in this case, ignoring everything else
-                                    Terminal.Help.getNullStream
-                                        |> Task.map Stream.writable
-
-                                _ ->
-                                    Task.succeed context.stdout
-
-                        reportType =
-                            when flags.report is
-                                Just {} ->
-                                    Report.Json
-
-                                Nothing ->
-                                    Report.Terminal printOpts
-                    in
-                    determineOutputStreamForResolve
-                        |> Task.andThen (\output -> resolveProject { context | stdout = output })
-                        |> Task.andThen
-                            (\resolved ->
-                                docsBackend <|
-                                    Compiler.Backend.Docs
-                                        { output = flags.output
-                                        , report = flags.report
-                                        , projectPath = resolved.projectPath
-                                        , outline = resolved.outline
-                                        , rootSources = resolved.rootSources
-                                        , dependencies = resolved.dependencies
-                                        }
-                            )
-                        |> Task.onError (endWithErrorReport reportType)
+                    commandDocs context compilerPath flags
 
                 CliParser.PackageInstall Nothing ->
                     resolveProject context
@@ -1112,85 +482,7 @@ parseUserArgs context compilerPath =
                         |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
 
                 CliParser.PackageDiff args ->
-                    let
-                        diffTask =
-                            when args is
-                                CliParser.DiffLatest ->
-                                    Terminal.PackageDiff.runLocal
-                                        { fsPermission = context.fsPermission
-                                        , cpPermission = context.cpPermission
-                                        , cacheRoot = context.cacheRoot
-                                        , corePath = context.corePath
-                                        , interactive = context.interactive
-                                        , useColor = context.useColor
-                                        , stdout = context.stdout
-                                        , stdin = context.stdin
-                                        }
-                                        Nothing
-                                        |> Task.mapError Terminal.PackageDiff.prettifyLocalError
-
-                                CliParser.DiffVersion version ->
-                                    Terminal.PackageDiff.runLocal
-                                        { fsPermission = context.fsPermission
-                                        , cpPermission = context.cpPermission
-                                        , cacheRoot = context.cacheRoot
-                                        , corePath = context.corePath
-                                        , interactive = context.interactive
-                                        , useColor = context.useColor
-                                        , stdout = context.stdout
-                                        , stdin = context.stdin
-                                        }
-                                        (Just version)
-                                        |> Task.mapError Terminal.PackageDiff.prettifyLocalError
-
-                                CliParser.DiffRange { lower, upper } ->
-                                    Terminal.PackageInstall.readProjectOutline context.fsPermission
-                                        |> Task.mapError Terminal.PackageInstall.prettifyProjectOutlineError
-                                        |> Task.andThen
-                                            (\{ outline } ->
-                                                when outline is
-                                                    Outline.App _ ->
-                                                        -- TODO
-                                                        Terminal.PackageDiff.LocalCannotDiffApplication
-                                                            |> Terminal.PackageDiff.prettifyLocalError
-                                                            |> Task.fail
-
-                                                    Outline.Pkg pkgOutline ->
-                                                        Terminal.PackageDiff.runGlobal
-                                                            { fsPermission = context.fsPermission
-                                                            , cpPermission = context.cpPermission
-                                                            , cacheRoot = context.cacheRoot
-                                                            , corePath = context.corePath
-                                                            , interactive = context.interactive
-                                                            , useColor = context.useColor
-                                                            , stdout = context.stdout
-                                                            , stdin = context.stdin
-                                                            }
-                                                            pkgOutline.name
-                                                            lower
-                                                            upper
-                                                            |> Task.mapError Terminal.PackageDiff.prettifyGlobalError
-                                            )
-
-                                CliParser.DiffGlobal { package, lower, upper } ->
-                                    Terminal.PackageDiff.runGlobal
-                                        { fsPermission = context.fsPermission
-                                        , cpPermission = context.cpPermission
-                                        , cacheRoot = context.cacheRoot
-                                        , corePath = context.corePath
-                                        , interactive = context.interactive
-                                        , useColor = context.useColor
-                                        , stdout = context.stdout
-                                        , stdin = context.stdin
-                                        }
-                                        package
-                                        lower
-                                        upper
-                                        |> Task.mapError Terminal.PackageDiff.prettifyGlobalError
-                    in
-                    diffTask
-                        |> Task.andThen (\backendFlags -> versionsBackend False noSources (Compiler.Backend.PackageDiff backendFlags))
-                        |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
+                    commandPackageDiff context compilerPath args
 
                 CliParser.Paths opts ->
                     Terminal.Paths.run
@@ -1244,6 +536,870 @@ parseUserArgs context compilerPath =
                         |> Task.andThen (Stream.Log.line context.stdout)
                         |> succeeded
                         |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
+
+
+{-| The options a report is printed with. -}
+printOptsIn : Context -> { useColor : Bool }
+printOptsIn context =
+    { useColor = context.useColor }
+
+
+{-| A pretty-printed error on stderr, and the exit code 1. -}
+endWithErrorIn : Context -> PP.Document -> Task x Int
+endWithErrorIn context prettyErr =
+    Report.prettyPrint (printOptsIn context) prettyErr
+        |> endWithErrorStringIn context
+
+
+{-| An error's text on stderr, and the exit code 1. -}
+endWithErrorStringIn : Context -> String -> Task x Int
+endWithErrorStringIn context stringErr =
+    Stream.Log.string context.stderr stringErr
+        |> Task.map (\_ -> 1)
+
+
+{-| A report on stderr in the form asked for, and the exit code 1. -}
+endWithErrorReportIn : Context -> Report.OutputType -> Report -> Task x Int
+endWithErrorReportIn context outputType report =
+    Report.toString outputType context.pathToString report
+        |> endWithErrorStringIn context
+
+
+{-| The exit code 0 once a task is done. -}
+succeeded : Task x a -> Task x Int
+succeeded task =
+    Task.map (\_ -> 0) task
+
+
+{-| A command for the backend, as the binary reads it. -}
+encodeForIn : Context -> Compiler.Backend.Command -> Bytes
+encodeForIn context backendCommand =
+    Compiler.Backend.encodeCommand
+        { interactiveSession = context.interactive
+        , pathToString = context.pathToString
+        }
+        backendCommand
+
+
+{-| A build's run of the binary, checked by the refinement checker (D833);
+`backend` is every other command's. -}
+makeBackendIn : Context -> Path -> { r | projectPath : Path, rootSources : Dict String { s | path : Path, data : String }, dependencies : Dict String { d | path : Path, outline : { o | version : SemanticVersion }, sources : Dict String String } } -> Compiler.Backend.Command -> Task Report Int
+makeBackendIn context compilerPath resolution backendCommand =
+    checkedBackend context
+        compilerPath
+        Dict.empty
+        (Terminal.Refine.sourcesOf resolution)
+        { headless = False
+        , encodedCommand = encodeForIn context backendCommand
+        }
+
+
+{-| `geng package diff`, `bump` and `validate`'s run of the binary, the
+refinements compared by the checker (D855); `validate`'s own goals checked
+too, with its sources (D858), and its ownership violations refused (geng-lang
+m4-own.md §OW36). -}
+versionsBackendIn : Context -> Path -> Bool -> Terminal.Refine.Sources -> Compiler.Backend.Command -> Task Report Int
+versionsBackendIn context compilerPath refuseOwnership sources backendCommand =
+    Terminal.Refine.compareVersions { refuseOwnership = refuseOwnership }
+        { fs = context.fsPermission
+        , envVars = context.envVars
+        , sources = sources
+        , toString = context.pathToString
+        , fromString = context.pathFromString
+        , script = context.script
+        , run =
+            \extra ->
+                startBackend context compilerPath extra
+                    |> Task.andThen
+                        (talkWith context
+                            { headless = False
+                            , encodedCommand = encodeForIn context backendCommand
+                            , readInput = Basics.not (Dict.member "GENG_REFINE_STAGE" extra)
+                            }
+                        )
+        }
+
+
+{-| `geng docs`'s two runs of the binary, each exposed function's ownership
+facts found between them (geng-lang `m4-own.md` §OW33, D972). -}
+docsBackendIn : Context -> Path -> Compiler.Backend.Command -> Task Report Int
+docsBackendIn context compilerPath backendCommand =
+    Terminal.Own.docs
+        { fs = context.fsPermission
+        , envVars = context.envVars
+        , toString = context.pathToString
+        , script = context.script
+        , run =
+            \extra ->
+                startBackend context compilerPath extra
+                    |> Task.andThen
+                        (talkWith context
+                            { headless = False
+                            , encodedCommand = encodeForIn context backendCommand
+                            , readInput = Basics.not (Dict.member "GENG_OWN_STAGE" extra)
+                            }
+                        )
+        }
+
+
+{-| A build with no sources, for a command that reads none. -}
+noSources : Terminal.Refine.Sources
+noSources =
+    { projectPath = Path.empty, root = Dict.empty, dependencies = Dict.empty }
+
+
+{-| Every other command's run of the binary. -}
+backendIn : Context -> Path -> Compiler.Backend.Command -> Task Report Int
+backendIn context compilerPath backendCommand =
+    startBackend context compilerPath Dict.empty
+        |> Task.andThen
+            (talkToBackend context
+                { headless = False
+                , encodedCommand = encodeForIn context backendCommand
+                }
+            )
+
+
+{-| `geng make`, as `parseUserArgs` dispatches it. -}
+commandMake : Context -> Path -> CliParser.MakeFlags -> Task x Int
+commandMake context compilerPath flags =
+    let
+        printOpts =
+            printOptsIn context
+
+        endWithErrorReport =
+            endWithErrorReportIn context
+
+        encodeFor =
+            encodeForIn context
+
+        makeBackend =
+            makeBackendIn context compilerPath
+
+        backend =
+            backendIn context compilerPath
+
+        determineOutputStreamForResolve =
+            when flags.output is
+                Just Compiler.Backend.StdOut ->
+                    -- We only want to print the actual generated JS
+                    -- in this case, ignoring everything else
+                    Terminal.Help.getNullStream
+                        |> Task.map Stream.writable
+
+                _ ->
+                    Task.succeed context.stdout
+
+        reportType =
+            when flags.report is
+                Just {} ->
+                    Report.Json
+
+                Nothing ->
+                    Report.Terminal printOpts
+    in
+    determineOutputStreamForResolve
+        |> Task.andThen (\output -> resolveProject { context | stdout = output })
+        |> Task.andThen (verifyMakeFlags context.fsPermission flags.entryPoints flags.output)
+        |> Task.andThen
+            (\resolved ->
+                let
+                    command =
+                        Compiler.Backend.Make
+                            { optimize = flags.optimize
+                            , sourcemaps = flags.sourcemaps
+                            , output = flags.output
+                            , report = flags.report
+                            , projectPath = resolved.projectPath
+                            , entryPoints = flags.entryPoints
+                            , outline = resolved.outline
+                            , rootSources = resolved.rootSources
+                            , dependencies = resolved.dependencies
+                            }
+                in
+                -- A `beam` build finishes in this process, because
+                -- the backend for that target is a Geng package
+                -- here rather than code in the binary (D382,
+                -- `m2-beam.md` §BM23). With no entry points there
+                -- is nothing to generate for any target, so that
+                -- build is the ordinary one.
+                if Terminal.Beam.isTarget resolved.outline && Array.length flags.entryPoints /= 0 then
+                    beamMake context
+                        compilerPath
+                        { encodedCommand = encodeFor command
+                        , headless = False
+                        , output = flags.output
+                        , erlc = flags.erlc
+                        , escript = flags.escript
+                        }
+                        resolved
+                        (makeBackend resolved command)
+
+                else if Terminal.Native.isTarget resolved.outline && Array.length flags.entryPoints /= 0 then
+                    -- The same for `native`: the backend is
+                    -- `packages/c-backend` (D491, geng-lang
+                    -- `m3-native.md` §NA25).
+                    when nativeProfile context flags is
+                        Err report ->
+                            Task.fail report
+
+                        Ok profile ->
+                            nativeMake context
+                                compilerPath
+                                { encodedCommand = encodeFor command
+                                , headless = False
+                                , output = flags.output
+                                , optimization = "-O2"
+                                , debugInfo = flags.debugInfo
+                                , profile = profile
+                                , platform = Maybe.withDefault context.host flags.platform
+                                }
+                                resolved
+                                (makeBackend resolved command)
+
+                else
+                    makeBackend resolved command
+            )
+        |> Task.onError (endWithErrorReport reportType)
+
+
+{-| `geng release`, as `parseUserArgs` dispatches it. -}
+commandRelease : Context -> Path -> CliParser.ReleaseFlags -> Task x Int
+commandRelease context compilerPath flags =
+    let
+        printOpts =
+            printOptsIn context
+
+        endWithErrorReport =
+            endWithErrorReportIn context
+
+        encodeFor =
+            encodeForIn context
+
+        makeBackend =
+            makeBackendIn context compilerPath
+    in
+    -- D437 (geng-lang `m2-otp-app.md`): the build `make`
+    -- does, into `.gren/release/`, and then the release of the
+    -- application it wrote.
+    resolveProject context
+        |> Task.andThen
+            (\resolved ->
+                when Terminal.Beam.releaseIdentity resolved.outline is
+                    Err report ->
+                        Task.fail report
+
+                    Ok identity ->
+                        if Array.isEmpty flags.entryPoints then
+                            Task.fail <|
+                                Report.create
+                                    "NO MODULES TO RELEASE"
+                                    Nothing
+                                    (PP.words "Name the modules to build, as geng make takes them: a module with a main, the modules Erlang calls, or both. The manifest's [application] supervisor is built with them.")
+
+                        else
+                            let
+                                buildPath =
+                                    resolved.projectPath
+                                        |> Path.append (Path.fromPosixString ".gren/release")
+                                        |> Path.append (Path.fromPosixString identity.name)
+
+                                output =
+                                    Just (Compiler.Backend.Exe (context.pathToString buildPath))
+
+                                directory =
+                                    context.pathFromString (Maybe.withDefault "release" flags.output)
+
+                                command =
+                                    Compiler.Backend.Make
+                                        { optimize = False
+                                        , sourcemaps = False
+                                        , output = output
+                                        , report = Nothing
+                                        , projectPath = resolved.projectPath
+                                        , entryPoints = flags.entryPoints
+                                        , outline = resolved.outline
+                                        , rootSources = resolved.rootSources
+                                        , dependencies = resolved.dependencies
+                                        }
+                            in
+                            beamMake context
+                                compilerPath
+                                { encodedCommand = encodeFor command
+                                , headless = False
+                                , output = output
+                                , erlc = flags.erlc
+                                , escript = flags.escript
+                                }
+                                resolved
+                                (makeBackend resolved command)
+                                |> Task.andThen
+                                    (\exitCode ->
+                                        if exitCode /= 0 then
+                                            Task.succeed exitCode
+
+                                        else
+                                            when Terminal.Beam.plan context.pathFromString output is
+                                                Ok (Just thePlan) ->
+                                                    Terminal.Beam.release
+                                                        { fs = context.fsPermission
+                                                        , cp = context.cpPermission
+                                                        , stderr = context.stderr
+                                                        , toString = context.pathToString
+                                                        , tools =
+                                                            Terminal.Beam.toolchain context.envVars
+                                                                { erlc = flags.erlc, escript = flags.escript }
+                                                        , packages = beamPackages context resolved
+                                                        , libraries = Terminal.Beam.libraries resolved.projectPath resolved.outline
+                                                        , environment =
+                                                            Terminal.Beam.libraryEnvironment context.pathToString
+                                                                context.envVars
+                                                                (Terminal.Beam.libraries resolved.projectPath resolved.outline)
+                                                        , identity = Terminal.Beam.identity thePlan resolved.outline
+                                                        }
+                                                        thePlan
+                                                        directory
+                                                        |> Task.map (\_ -> 0)
+
+                                                _ ->
+                                                    Task.succeed 0
+                                    )
+            )
+        |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
+
+
+{-| `geng run`, as `parseUserArgs` dispatches it. -}
+commandRun : Context -> Path -> CliParser.RunOptions -> Task x Int
+commandRun context compilerPath opts =
+    let
+        printOpts =
+            printOptsIn context
+
+        endWithErrorReport =
+            endWithErrorReportIn context
+
+        backend =
+            backendIn context compilerPath
+    in
+    -- `geng run` on a `beam` project is `geng make` and then
+    -- the escript, for the same reason the Make branch above
+    -- finishes in this process: the backend for that target
+    -- is a Geng package here and not code in the binary
+    -- (D382, `m2-beam.md` §BM25). On a `native` project it is
+    -- `geng make` at `-O0` and then the executable (geng-lang
+    -- `m3-native.md` §NA28).
+    Terminal.Run.make
+        { fsPermission = context.fsPermission
+        , cpPermission = context.cpPermission
+        , cacheRoot = context.cacheRoot
+        , corePath = context.corePath
+        , useColor = context.useColor
+        , pathToString = context.pathToString
+        , moduleName = opts.moduleName
+        , package = opts.package
+        }
+        |> Task.mapError Terminal.Run.prettifyError
+        |> Task.andThen
+            (\compiling ->
+                let
+                    tools =
+                        Terminal.Beam.toolchain context.envVars
+                            { erlc = opts.erlc, escript = opts.escript }
+
+                    ordinary =
+                        checkedBackend context
+                            compilerPath
+                            Dict.empty
+                            (Terminal.Refine.sourcesOf compiling.resolution)
+                            { headless = True
+                            , encodedCommand = compiling.encodedCommand
+                            }
+
+                    built =
+                        if compiling.beam then
+                            Terminal.Beam.forgetProgram context.fsPermission compiling.outputPath
+                                |> Task.andThen
+                                    (\_ ->
+                                        beamMake context
+                                            compilerPath
+                                            { encodedCommand = compiling.encodedCommand
+                                            , headless = True
+                                            , output = Just compiling.output
+                                            , erlc = opts.erlc
+                                            , escript = opts.escript
+                                            }
+                                            compiling.resolution
+                                            ordinary
+                                    )
+                                |> Task.andThen
+                                    (\exitCode ->
+                                        if exitCode == 0 then
+                                            Terminal.Beam.requireProgram context.fsPermission
+                                                (ModuleName.toString opts.moduleName)
+                                                compiling.outputPath
+                                                |> Task.map (\_ -> exitCode)
+
+                                        else
+                                            Task.succeed exitCode
+                                    )
+
+                        else if compiling.native then
+                            -- A program an earlier run left
+                            -- goes first, so that a build that
+                            -- stops at the stage cannot run it.
+                            Terminal.Beam.forgetProgram context.fsPermission compiling.outputPath
+                                |> Task.andThen
+                                    (\_ ->
+                                        nativeMake context
+                                            compilerPath
+                                            { encodedCommand = compiling.encodedCommand
+                                            , headless = True
+                                            , output = Just compiling.output
+                                            , optimization = "-O0"
+                                            , debugInfo = opts.debugInfo
+                                            , profile = Terminal.Native.NoProfile
+                                            , platform = context.host
+                                            }
+                                            compiling.resolution
+                                            ordinary
+                                    )
+                                |> Task.andThen
+                                    (\exitCode ->
+                                        if exitCode == 0 then
+                                            Terminal.Native.requireProgram context.fsPermission compiling.outputPath
+                                                |> Task.map (\_ -> exitCode)
+
+                                        else
+                                            Task.succeed exitCode
+                                    )
+
+                        else
+                            ordinary
+                in
+                built
+                    |> Task.andThen
+                        (\exitCode ->
+                            if exitCode == 0 then
+                                Terminal.Run.run
+                                    { cpPermission = context.cpPermission
+                                    , fsPermission = context.fsPermission
+                                    , pathToString = context.pathToString
+                                    , path = compiling.outputPath
+                                    , runner =
+                                        if compiling.beam then
+                                            Terminal.Run.Escript tools.escript
+
+                                        else if compiling.native then
+                                            Terminal.Run.Executable
+
+                                        else
+                                            Terminal.Run.ByPlatform
+                                    , environment =
+                                        Terminal.Beam.libraryEnvironment context.pathToString
+                                            context.envVars
+                                            (Terminal.Beam.libraries compiling.resolution.projectPath compiling.resolution.outline)
+                                    }
+                                    |> Task.mapError Terminal.Run.prettifyError
+
+                            else
+                                Task.succeed exitCode
+                        )
+            )
+        |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
+
+
+{-| `geng profile`, as `parseUserArgs` dispatches it. -}
+commandProfile : Context -> Path -> CliParser.ProfileOptions -> Task x Int
+commandProfile context compilerPath opts =
+    let
+        printOpts =
+            printOptsIn context
+
+        endWithErrorReport =
+            endWithErrorReportIn context
+    in
+    -- `geng profile` (geng-lang `m4-profile.md` T2, D1004):
+    -- `geng run`'s build for a native project, at -O2 and with
+    -- the build directory kept, and then the program under
+    -- callgrind and the report.
+    Terminal.Run.make
+        { fsPermission = context.fsPermission
+        , cpPermission = context.cpPermission
+        , cacheRoot = context.cacheRoot
+        , corePath = context.corePath
+        , useColor = context.useColor
+        , pathToString = context.pathToString
+        , moduleName = opts.moduleName
+        , package = opts.package
+        }
+        |> Task.mapError Terminal.Run.prettifyError
+        |> Task.andThen
+            (\compiling ->
+                if Basics.not compiling.native then
+                    Task.fail
+                        (Report.create "NOT A NATIVE PROJECT"
+                            Nothing
+                            (PP.words "geng profile builds the program for the native target, and this project's target is another. Profile a project whose geng.toml says target = \"native\".")
+                        )
+
+                else
+                    let
+                        ordinary =
+                            checkedBackend context
+                                compilerPath
+                                Dict.empty
+                                (Terminal.Refine.sourcesOf compiling.resolution)
+                                { headless = True
+                                , encodedCommand = compiling.encodedCommand
+                                }
+                    in
+                    Terminal.Beam.forgetProgram context.fsPermission compiling.outputPath
+                        |> Task.andThen
+                            (\_ ->
+                                nativeMake context
+                                    compilerPath
+                                    { encodedCommand = compiling.encodedCommand
+                                    , headless = True
+                                    , output = Just compiling.output
+                                    , optimization = "-O2"
+                                    , debugInfo = True
+                                    , profile = Terminal.Native.NoProfile
+                                    , platform = context.host
+                                    }
+                                    compiling.resolution
+                                    ordinary
+                            )
+                        |> Task.andThen
+                            (\exitCode ->
+                                if exitCode /= 0 then
+                                    Task.succeed exitCode
+
+                                else
+                                    Terminal.Native.requireProgram context.fsPermission compiling.outputPath
+                                        |> Task.andThen
+                                            (\_ ->
+                                                Terminal.Profile.profile
+                                                    { fs = context.fsPermission
+                                                    , cp = context.cpPermission
+                                                    , toString = context.pathToString
+                                                    , fromString = context.pathFromString
+                                                    , exe = compiling.outputPath
+                                                    , build = context.pathFromString (context.pathToString compiling.outputPath ++ ".native-build")
+                                                    , program = Dict.foldl (\_ file acc -> Array.pushLast (context.pathToString file.path) acc) [] compiling.resolution.rootSources
+                                                    , modules = Dict.foldl (\name file acc -> Dict.set (context.pathToString file.path) name acc) Dict.empty compiling.resolution.rootSources
+                                                    , valgrind = Dict.get "GENG_VALGRIND" context.envVars |> Maybe.withDefault "valgrind"
+                                                    , addr2line = Dict.get "GENG_ADDR2LINE" context.envVars |> Maybe.withDefault "addr2line"
+                                                    , perf = Dict.get "GENG_PERF" context.envVars |> Maybe.withDefault "perf"
+                                                    , options =
+                                                        { arguments = opts.arguments
+                                                        , ops = opts.ops
+                                                        , json = opts.json
+                                                        , html = opts.html
+                                                        , top = Maybe.withDefault 20 opts.top
+                                                        }
+                                                    }
+                                            )
+                                        |> Task.andThen
+                                            (\profiled ->
+                                                Stream.Log.string context.stdout profiled.text
+                                                    |> Task.map (\_ -> profiled.exitCode)
+                                            )
+                            )
+            )
+        |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
+
+
+{-| `geng test`, as `parseUserArgs` dispatches it. -}
+commandTest : Context -> Path -> CliParser.TestOptions -> Task x Int
+commandTest context compilerPath opts =
+    let
+        printOpts =
+            printOptsIn context
+
+        endWithErrorReport =
+            endWithErrorReportIn context
+    in
+    -- `geng test` (D461, geng-lang `m2-beam-toptier.md` §TT33):
+    -- `geng run`'s build of a module the command writes, and
+    -- then, for a `beam` application with a tree, the
+    -- application in a node of its own instead of the escript.
+    Terminal.Test.make
+        { fsPermission = context.fsPermission
+        , cpPermission = context.cpPermission
+        , cacheRoot = context.cacheRoot
+        , corePath = context.corePath
+        , useColor = context.useColor
+        , pathToString = context.pathToString
+        }
+        opts.modules
+        |> Task.mapError Terminal.Test.prettifyError
+        |> Task.andThen
+            (\made ->
+                let
+                    compiling =
+                        made.compiling
+
+                    tools =
+                        Terminal.Beam.toolchain context.envVars
+                            { erlc = opts.erlc, escript = opts.escript }
+
+                    environment =
+                        Terminal.Beam.libraryEnvironment context.pathToString
+                            context.envVars
+                            (Terminal.Beam.libraries compiling.resolution.projectPath compiling.resolution.outline)
+
+                    ordinary =
+                        checkedBackend context
+                            compilerPath
+                            Dict.empty
+                            (Terminal.Refine.sourcesOf compiling.resolution)
+                            { headless = True
+                            , encodedCommand = compiling.encodedCommand
+                            }
+
+                    built =
+                        if compiling.beam then
+                            Terminal.Beam.forgetProgram context.fsPermission compiling.outputPath
+                                |> Task.andThen
+                                    (\_ ->
+                                        beamMake context
+                                            compilerPath
+                                            { encodedCommand = compiling.encodedCommand
+                                            , headless = True
+                                            , output = Just compiling.output
+                                            , erlc = opts.erlc
+                                            , escript = opts.escript
+                                            }
+                                            compiling.resolution
+                                            ordinary
+                                    )
+                                |> Task.andThen
+                                    (\exitCode ->
+                                        if exitCode == 0 then
+                                            Terminal.Beam.requireProgram context.fsPermission
+                                                "GengTest"
+                                                compiling.outputPath
+                                                |> Task.map (\_ -> exitCode)
+
+                                        else
+                                            Task.succeed exitCode
+                                    )
+
+                        else if compiling.native then
+                            -- `geng run`'s native build
+                            -- (geng-lang `m3-closeout.md`
+                            -- D759).
+                            Terminal.Beam.forgetProgram context.fsPermission compiling.outputPath
+                                |> Task.andThen
+                                    (\_ ->
+                                        nativeMake context
+                                            compilerPath
+                                            { encodedCommand = compiling.encodedCommand
+                                            , headless = True
+                                            , output = Just compiling.output
+                                            , optimization = "-O0"
+                                            , debugInfo = False
+                                            , profile = Terminal.Native.NoProfile
+                                            , platform = context.host
+                                            }
+                                            compiling.resolution
+                                            ordinary
+                                    )
+                                |> Task.andThen
+                                    (\exitCode ->
+                                        if exitCode == 0 then
+                                            Terminal.Native.requireProgram context.fsPermission compiling.outputPath
+                                                |> Task.map (\_ -> exitCode)
+
+                                        else
+                                            Task.succeed exitCode
+                                    )
+
+                        else
+                            ordinary
+
+                    thePlan =
+                        Terminal.Beam.paths compiling.outputPath
+                in
+                built
+                    |> Task.andThen
+                        (\exitCode ->
+                            if exitCode /= 0 then
+                                Task.succeed exitCode
+
+                            else if Terminal.Test.startsApplication made then
+                                Terminal.Test.runApplication
+                                    { cpPermission = context.cpPermission
+                                    , erl = Terminal.Test.erlBeside context.envVars tools.escript
+                                    , ebin = context.pathToString thePlan.ebin
+                                    , application = (Terminal.Beam.identity thePlan made.outline).name
+                                    , environment = environment
+                                    }
+                                    |> Task.mapError Terminal.Test.prettifyError
+
+                            else
+                                Terminal.Run.run
+                                    { cpPermission = context.cpPermission
+                                    , fsPermission = context.fsPermission
+                                    , pathToString = context.pathToString
+                                    , path = compiling.outputPath
+                                    , runner =
+                                        if compiling.beam then
+                                            Terminal.Run.Escript tools.escript
+
+                                        else if compiling.native then
+                                            Terminal.Run.Executable
+
+                                        else
+                                            Terminal.Run.ByPlatform
+                                    , environment = environment
+                                    }
+                                    |> Task.mapError Terminal.Run.prettifyError
+                        )
+            )
+        |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
+
+
+{-| `geng docs`, as `parseUserArgs` dispatches it. -}
+commandDocs : Context -> Path -> CliParser.DocsFlags -> Task x Int
+commandDocs context compilerPath flags =
+    let
+        printOpts =
+            printOptsIn context
+
+        endWithErrorReport =
+            endWithErrorReportIn context
+
+        docsBackend =
+            docsBackendIn context compilerPath
+
+        determineOutputStreamForResolve =
+            when flags.output is
+                Just Compiler.Backend.DocsStdOut ->
+                    -- We only want to print the actual generated JS
+                    -- in this case, ignoring everything else
+                    Terminal.Help.getNullStream
+                        |> Task.map Stream.writable
+
+                _ ->
+                    Task.succeed context.stdout
+
+        reportType =
+            when flags.report is
+                Just {} ->
+                    Report.Json
+
+                Nothing ->
+                    Report.Terminal printOpts
+    in
+    determineOutputStreamForResolve
+        |> Task.andThen (\output -> resolveProject { context | stdout = output })
+        |> Task.andThen
+            (\resolved ->
+                docsBackend <|
+                    Compiler.Backend.Docs
+                        { output = flags.output
+                        , report = flags.report
+                        , projectPath = resolved.projectPath
+                        , outline = resolved.outline
+                        , rootSources = resolved.rootSources
+                        , dependencies = resolved.dependencies
+                        }
+            )
+        |> Task.onError (endWithErrorReport reportType)
+
+
+{-| `geng package diff`, as `parseUserArgs` dispatches it. -}
+commandPackageDiff : Context -> Path -> CliParser.DiffArgs -> Task x Int
+commandPackageDiff context compilerPath args =
+    let
+        printOpts =
+            printOptsIn context
+
+        endWithErrorReport =
+            endWithErrorReportIn context
+
+        versionsBackend =
+            versionsBackendIn context compilerPath
+
+        diffTask =
+            when args is
+                CliParser.DiffLatest ->
+                    Terminal.PackageDiff.runLocal
+                        { fsPermission = context.fsPermission
+                        , cpPermission = context.cpPermission
+                        , cacheRoot = context.cacheRoot
+                        , corePath = context.corePath
+                        , interactive = context.interactive
+                        , useColor = context.useColor
+                        , stdout = context.stdout
+                        , stdin = context.stdin
+                        }
+                        Nothing
+                        |> Task.mapError Terminal.PackageDiff.prettifyLocalError
+
+                CliParser.DiffVersion version ->
+                    Terminal.PackageDiff.runLocal
+                        { fsPermission = context.fsPermission
+                        , cpPermission = context.cpPermission
+                        , cacheRoot = context.cacheRoot
+                        , corePath = context.corePath
+                        , interactive = context.interactive
+                        , useColor = context.useColor
+                        , stdout = context.stdout
+                        , stdin = context.stdin
+                        }
+                        (Just version)
+                        |> Task.mapError Terminal.PackageDiff.prettifyLocalError
+
+                CliParser.DiffRange { lower, upper } ->
+                    Terminal.PackageInstall.readProjectOutline context.fsPermission
+                        |> Task.mapError Terminal.PackageInstall.prettifyProjectOutlineError
+                        |> Task.andThen
+                            (\{ outline } ->
+                                when outline is
+                                    Outline.App _ ->
+                                        -- TODO
+                                        Terminal.PackageDiff.LocalCannotDiffApplication
+                                            |> Terminal.PackageDiff.prettifyLocalError
+                                            |> Task.fail
+
+                                    Outline.Pkg pkgOutline ->
+                                        Terminal.PackageDiff.runGlobal
+                                            { fsPermission = context.fsPermission
+                                            , cpPermission = context.cpPermission
+                                            , cacheRoot = context.cacheRoot
+                                            , corePath = context.corePath
+                                            , interactive = context.interactive
+                                            , useColor = context.useColor
+                                            , stdout = context.stdout
+                                            , stdin = context.stdin
+                                            }
+                                            pkgOutline.name
+                                            lower
+                                            upper
+                                            |> Task.mapError Terminal.PackageDiff.prettifyGlobalError
+                            )
+
+                CliParser.DiffGlobal { package, lower, upper } ->
+                    Terminal.PackageDiff.runGlobal
+                        { fsPermission = context.fsPermission
+                        , cpPermission = context.cpPermission
+                        , cacheRoot = context.cacheRoot
+                        , corePath = context.corePath
+                        , interactive = context.interactive
+                        , useColor = context.useColor
+                        , stdout = context.stdout
+                        , stdin = context.stdin
+                        }
+                        package
+                        lower
+                        upper
+                        |> Task.mapError Terminal.PackageDiff.prettifyGlobalError
+    in
+    diffTask
+        |> Task.andThen (\backendFlags -> versionsBackend False noSources (Compiler.Backend.PackageDiff backendFlags))
+        |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
 
 
 {-| A `beam` build: the compiler binary stopped after the passes, and then the

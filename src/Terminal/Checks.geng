@@ -34,7 +34,7 @@ import Cli.Report as Report exposing (Report)
 import Dict exposing (Dict)
 import FileSystem
 import FileSystem.Path as Path exposing (Path)
-import Geng.Refine.Check as Check
+import Geng.Refine.Goal as Goal
 import Json.Encode as Encode
 import Stream
 import Stream.Log
@@ -73,15 +73,15 @@ type alias Item =
     , reason : String
     , verdict : String
     , fallback : Maybe { label : String, default : Bool }
-      -- a `meant`'s reason, "" for none (geng-lang m4-refine-t1.md TO23)
+    -- a `meant`'s reason, "" for none (geng-lang m4-refine-t1.md TO23)
     , meantReason : String
-      -- its doc comment, the words the report shows beside it (TO24)
+    -- its doc comment, the words the report shows beside it (TO24)
     , meantWords : String
     }
 
 
 {-| A goal as the report reads it, or nothing for one it leaves out. -}
-item : Check.Goal -> Maybe Item
+item : Goal.Goal -> Maybe Item
 item g =
     if String.contains "$" g.definition then
         Nothing
@@ -89,7 +89,7 @@ item g =
     else
         let
             about =
-                Check.aboutText g.about
+                Goal.aboutText g.about
                     ++ (if g.requirement == "" then
                             ""
 
@@ -99,19 +99,19 @@ item g =
 
             kind =
                 when g.about is
-                    Check.Fallback _ ->
+                    Goal.Fallback _ ->
                         "fallback"
 
-                    Check.UnusedReason _ ->
+                    Goal.UnusedReason _ ->
                         "reason"
 
-                    Check.Obligation _ ->
+                    Goal.Obligation _ ->
                         "overflow"
 
-                    Check.Invariant _ ->
+                    Goal.Invariant _ ->
                         "invariant"
 
-                    Check.TypeInvariant _ ->
+                    Goal.TypeInvariant _ ->
                         "invariant"
 
                     _ ->
@@ -119,27 +119,27 @@ item g =
 
             outcome =
                 when g.outcome is
-                    Check.Proved ->
+                    Goal.Proved ->
                         { name = "proved", values = "", reason = "" }
 
-                    Check.Refuted values ->
+                    Goal.Refuted values ->
                         { name = "refuted", values = String.join ", " (Array.map (\v -> v.name ++ " = " ++ v.value) values), reason = "" }
 
-                    Check.Undecided why ->
+                    Goal.Undecided why ->
                         { name = "undecided", values = "", reason = why }
 
-                    Check.NotChecked why ->
+                    Goal.NotChecked why ->
                         { name = "not checked", values = "", reason = why }
 
-                    Check.Inferred why ->
+                    Goal.Inferred why ->
                         { name = "inferred", values = "", reason = why }
 
             meantReason =
                 when g.about is
-                    Check.Fallback f ->
+                    Goal.Fallback f ->
                         f.meantReason
 
-                    Check.UnusedReason u ->
+                    Goal.UnusedReason u ->
                         u.reason
 
                     _ ->
@@ -147,10 +147,10 @@ item g =
 
             meantWords =
                 when g.about is
-                    Check.Fallback f ->
+                    Goal.Fallback f ->
                         f.meantWords
 
-                    Check.UnusedReason u ->
+                    Goal.UnusedReason u ->
                         u.words
 
                     _ ->
@@ -213,7 +213,7 @@ item g =
             , verdict = verdict
             , fallback =
                 when g.about is
-                    Check.Fallback { kind = what } ->
+                    Goal.Fallback { kind = what } ->
                         Just { label = what, default = String.startsWith "the default of" what }
 
                     _ ->
@@ -223,10 +223,10 @@ item g =
             }
 
 
-isTypeInvariant : Check.About -> Bool
+isTypeInvariant : Goal.About -> Bool
 isTypeInvariant about =
     when about is
-        Check.TypeInvariant _ ->
+        Goal.TypeInvariant _ ->
             True
 
         _ ->
@@ -236,7 +236,7 @@ isTypeInvariant about =
 -- THE REPORT
 
 
-report : Config -> Array Check.Goal -> Task Report {}
+report : Config -> Array Goal.Goal -> Task Report {}
 report config goals =
     let
         items =
@@ -276,13 +276,35 @@ holdMeant items =
                 (PP.verticalBlock
                     [ PP.words
                         ((if stale > 0 then
-                            String.fromInt stale ++ " fallback" ++ (if stale == 1 then " is" else "s are") ++ " marked `meant` but never run" ++ (if unused > 0 then ", and " else ".")
+                            String.fromInt stale
+                                ++ " fallback"
+                                ++ (if stale == 1 then
+                                        " is"
+
+                                    else
+                                        "s are"
+                                   )
+                                ++ " marked `meant` but never run"
+                                ++ (if unused > 0 then
+                                        ", and "
+
+                                    else
+                                        "."
+                                   )
 
                           else
                             ""
                          )
                             ++ (if unused > 0 then
-                                    String.fromInt unused ++ " reason" ++ (if unused == 1 then " is" else "s are") ++ " used by no `meant`."
+                                    String.fromInt unused
+                                        ++ " reason"
+                                        ++ (if unused == 1 then
+                                                " is"
+
+                                            else
+                                                "s are"
+                                           )
+                                        ++ " used by no `meant`."
 
                                 else
                                     ""
@@ -373,8 +395,18 @@ render program items =
                     "    "
                         ++ String.fromInt t.meantCount
                         ++ " meant"
-                        ++ (if t.stale > 0 then "    " ++ String.fromInt t.stale ++ " stale" else "")
-                        ++ (if t.unused > 0 then "    " ++ String.fromInt t.unused ++ " reasons unused" else "")
+                        ++ (if t.stale > 0 then
+                                "    " ++ String.fromInt t.stale ++ " stale"
+
+                            else
+                                ""
+                           )
+                        ++ (if t.unused > 0 then
+                                "    " ++ String.fromInt t.unused ++ " reasons unused"
+
+                            else
+                                ""
+                           )
 
                 else
                     ""

@@ -79,6 +79,7 @@ import Geng.Core.Wire as Wire
 import Geng.Own.Error as OwnError
 import Geng.Refine.Check as Check
 import Geng.Refine.Error as Error
+import Geng.Refine.Goal as Goal
 import Geng.Refine.Report as RefineReport
 import Geng.Refine.Semver as Semver
 import Json.Decode as Decode
@@ -163,7 +164,7 @@ command's failure. A program the checker cannot show its refinements of is
 reported, not refused: the report is for reading what holds and what does
 not.
 -}
-checks : Config -> Array String -> (Array Check.Goal -> Task Report {}) -> (Dict String String -> Task Report Bool -> Task Report Int) -> Task Report Int
+checks : Config -> Array String -> (Array Goal.Goal -> Task Report {}) -> (Dict String String -> Task Report Bool -> Task Report Int) -> Task Report Int
 checks config skip report runHeld =
     FileSystem.makeTempDirectory config.fs "geng-checks-"
         |> Task.mapError (\e -> failure "I cannot make a directory for the refinement checker" (FileSystem.errorToString e))
@@ -495,7 +496,7 @@ checkGoals config staged =
 of them, the ownership errors first, unless what each would refuse is let
 through by its development switch.
 -}
-refuseWith : Config -> Array OwnError.Violation -> Array Check.Goal -> Task Report {}
+refuseWith : Config -> Array OwnError.Violation -> Array Goal.Goal -> Task Report {}
 refuseWith config violations refusing =
     let
         ownErrors =
@@ -533,7 +534,7 @@ refuseWith config violations refusing =
 `dir`, with the report and the questions written where they are asked for.
 No modules is nothing to check, and nothing written.
 -}
-goalErrors : Config -> Path -> Task Report (Array Check.Goal)
+goalErrors : Config -> Path -> Task Report (Array Goal.Goal)
 goalErrors config dir =
     let
         asked name =
@@ -589,7 +590,7 @@ type alias Ask =
 questions and the profile, rendered, when they were asked for. -}
 type alias Checked =
     { modules : Int
-    , goals : Array Check.Goal
+    , goals : Array Goal.Goal
     , queries : Maybe String
     , profile : Maybe String
     }
@@ -746,7 +747,7 @@ type alias Problem =
     }
 
 
-writeReport : Config -> Array Check.Goal -> Task Report {}
+writeReport : Config -> Array Goal.Goal -> Task Report {}
 writeReport config goals =
     when Dict.get "GENG_REFINE_REPORT" config.envVars is
         Just out ->
@@ -822,7 +823,7 @@ type alias Laid =
 
 {-| A goal not proved as an error (D811), with whose it is when it is a
 dependency's (D861). -}
-fromGoal : Config -> Check.Goal -> Laid
+fromGoal : Config -> Goal.Goal -> Laid
 fromGoal config goal =
     let
         found =

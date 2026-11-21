@@ -5,6 +5,10 @@ module Terminal.Parser exposing
     , FormatFlags
     , ProtobufFlags
     , ChecksOptions
+    , DocsFlags
+    , ProfileOptions
+    , RunOptions
+    , TestOptions
     , DiffArgs (..)
     , parser
     )

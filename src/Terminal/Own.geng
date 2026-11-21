@@ -34,6 +34,7 @@ import Geng.Core as Core
 import Geng.Core.Wire as Wire
 import Geng.Own.Check as Check
 import Geng.Own.Error as Error
+import Geng.Own.Record as Record
 import Json.Decode as Decode
 import Json.Encode as Encode
 import Task exposing (Task)
@@ -292,7 +293,7 @@ readManifest config stage =
 
 
 {-| The record of every module the manifest says has one. -}
-loadRecords : { c | fs : FileSystem.Permission } -> Manifest -> Task Problem (Array Check.Record)
+loadRecords : { c | fs : FileSystem.Permission } -> Manifest -> Task Problem (Array Record.Record)
 loadRecords config manifest =
     when manifest.records is
         Nothing ->
@@ -327,7 +328,7 @@ loadRecords config manifest =
                                             Task.fail (failure ("I cannot read the ownership record " ++ key) (Wire.errorToString e))
 
                                         Ok declarations ->
-                                            when Check.recordFromText (Bytes.toString found.facts |> Maybe.withDefault "") declarations is
+                                            when Record.recordFromText (Bytes.toString found.facts |> Maybe.withDefault "") declarations is
                                                 Ok record ->
                                                     Task.succeed record
 
@@ -342,7 +343,7 @@ loadRecords config manifest =
 Core first, then its facts, each written beside its name and moved there, so
 that a record whose facts are there is whole. Two builds writing one record
 write the same bytes. -}
-writeRecords : { c | fs : FileSystem.Permission } -> Path -> Manifest -> Array Check.Record -> Task Problem {}
+writeRecords : { c | fs : FileSystem.Permission } -> Path -> Manifest -> Array Record.Record -> Task Problem {}
 writeRecords config dir manifest records =
     when manifest.records is
         Nothing ->
@@ -398,7 +399,7 @@ writeRecords config dir manifest records =
 
                                 Ok core ->
                                     put (key ++ ".corepb") core
-                                        |> Task.andThen (\_ -> put (key ++ ".facts") (Bytes.fromString (Check.recordToText record)))
+                                        |> Task.andThen (\_ -> put (key ++ ".facts") (Bytes.fromString (Record.recordToText record)))
             in
             if Dict.isEmpty keys then
                 Task.succeed {}
