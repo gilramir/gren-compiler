@@ -31,13 +31,20 @@ if [ ! -f app ]; then
   exit 1
 fi
 
-GENG_BIN="$PWD/geng" node app make Main --output=app.new
+# The first build is the previous `app`'s, and its checkers read Core in the
+# format it was built to read, which the new `geng` may have grown past: a new
+# field it refuses, a new primitive it does not know (geng-lang
+# `m4-refine-wrap.md` §WR14, Dnene64). So it builds with `GENG_BOOTSTRAP`, which
+# the binary takes as checked and stages nothing for. The second build, below,
+# is the new bundle's own, with every check, and must agree byte for byte.
+GENG_BOOTSTRAP=1 GENG_BIN="$PWD/geng" node app make Main --output=app.new
 
 # A bootstrap is one bad bundle away from having nothing to build with: an `app`
 # that cannot find `gren.json` cannot build its own fix, and it happened once
 # (`docs/m1b-classes.md` §G49.2 in geng-lang). So the new bundle has to build
 # `Main` itself -- from the artifacts just cached, so this is quick -- and agree
-# byte for byte with what the old one built, before it replaces it. The old one
+# byte for byte with what the old one built, before it replaces it. This build
+# is the checked one: its ownership and refinement checkers are the new ones. The old one
 # is kept as `app.prev` either way.
 if ! GENG_BIN="$PWD/geng" node app.new make Main --output=app.check >/dev/null 2>&1; then
   echo "build_front_end.sh: the new app.new cannot build Main; app is unchanged" >&2

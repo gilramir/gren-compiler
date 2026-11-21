@@ -201,8 +201,24 @@ make target details sources artifacts request =
 -- Here, before the output is chosen, rather than in 'make', because a build
 -- with no @main@, a @--output=/dev/null@ one and a @beam@ library reach no
 -- backend and would be built unchecked.
+--
+-- __With @GENG_BOOTSTRAP@ nothing is cut or checked__ (geng-lang
+-- @m4-refine-wrap.md@ Dnene64): the first of @build_front_end.sh@'s
+-- two builds of the front end, which the previous @app@ drives. Its checkers
+-- read Core in the format it was built to read, and this binary may write a
+-- newer one, so it would refuse a sound build. The second build, by the new
+-- @app@ with every check, must give the same bundle byte for byte, so no
+-- bundle replaces @app@ unchecked.
 refinementCut :: Details.Details -> Build.Artifacts -> Task Bool
 refinementCut details artifacts@(Build.Artifacts pkg _ _ _) =
+  do
+    bootstrap <- Task.io (isSet "GENG_BOOTSTRAP")
+    if bootstrap then return True else refinementCutChecked details artifacts pkg
+  where
+    isSet name = maybe False (/= "") <$> Env.lookupEnv name
+
+refinementCutChecked :: Details.Details -> Build.Artifacts -> Pkg.Name -> Task Bool
+refinementCutChecked details artifacts pkg =
   do
     cores <- Task.io (programCore details artifacts)
     let own = Set.fromList [ModuleName.Canonical pkg name | name <- Map.keys (ownCore artifacts)]
