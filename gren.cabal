@@ -125,6 +125,7 @@ Library common
         Core.AST
         Core.Dump
         Core.Erase
+        Core.Lint
         Core.Extern
         Core.Lower.Expression
         Core.Lower.Literal
@@ -298,6 +299,7 @@ Test-Suite gren-tests
         Canonicalize.DeriveSpec
         Canonicalize.PrimSpec
         Canonicalize.NodeIdSpec
+        Core.LintSpec
         Core.LowerExpressionSpec
         Core.LowerTypeSpec
         Core.OrderSpec

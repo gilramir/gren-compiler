@@ -673,9 +673,11 @@ data Expr_
   | -- | n-ary (C3).
     ELam ![Binder] !Expr
   | -- | n-ary (C3). A known function of arity /n/ applied to /n/ arguments is
-    -- one 'EApp' and compiles to a direct @f\/N@ call; a partial application is
-    -- an 'ELam' closing over the supplied arguments, so it is visible in Core
-    -- rather than inferred by a backend.
+    -- one 'EApp' and compiles to a direct @f\/N@ call. An 'EApp' with fewer
+    -- arguments than its function takes is a partial application, which
+    -- lowering makes of a pipe's function (@pushFirst head <| …@) and a
+    -- backend closes over; one with more is never well-formed
+    -- ("Core.Lint", geng-lang review-2026-11-21 §8.5).
     EApp !Expr ![Expr]
   | ELet ![Bind] !Expr
   | ELetRec ![Bind] !Expr

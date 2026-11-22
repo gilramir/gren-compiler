@@ -139,6 +139,7 @@ where
 
 import Core.AST qualified as Core
 import Core.Dump qualified as Dump
+import Core.Lint qualified as Lint
 import Core.Pass.ArrayTransient qualified as ArrayTransient
 import Core.Pass.Case qualified as Case
 import Core.Pass.Float qualified as Float
@@ -183,11 +184,13 @@ run target roots cores = fst (runAccounted target roots cores)
 -- it is read.
 runAccounted :: Target.Target -> [Core.QualName] -> Map ModuleName.Canonical Core.Module -> (Map ModuleName.Canonical Core.Module, [Inline.Note])
 runAccounted target roots cores =
-  let pass name f = if name `elem` names target then f else id
+  let -- each pass's Core checked when GENG_CORE_LINT is set (geng-lang
+      -- review-2026-11-21 §8.5), and what came in before any ran
+      pass name f = if name `elem` names target then Lint.checked name . f else id
       -- the report's refinement 8 (geng-lang Dgmk34): the sets a loop the
       -- transient pass takes writes in place, found over the Core it reads
       inPlace = ArrayTransient.writtenAt (Transient.run (FoldSpec.run (Specialize.run cores)))
-      specialized = pass "specialize" Specialize.run (Quad.report inPlace cores)
+      specialized = pass "specialize" Specialize.run (Quad.report inPlace (Lint.checked "lowering" cores))
       folded = pass "foldspec" FoldSpec.run specialized
       transient = pass "transient" Transient.run folded
       arrays = pass "arraypop" (ArrayTransient.run True) (pass "arraytr" (ArrayTransient.run False) transient)
@@ -197,7 +200,8 @@ runAccounted target roots cores =
       floatedIn = pass "floatin" (\cs -> Map.map (FloatIn.run (FloatIn.program cs)) cs) floated
       grouped = pass "mutual" (Map.map Mutual.run) floatedIn
       tbl = Case.table (Map.elems grouped)
-      looped = Map.map (pass "case" (Case.run tbl) . pass "tailcall" TailCall.run) grouped
+      step name f = if name `elem` names target then f else id
+      looped = Lint.checked "case and tailcall" (Map.map (step "case" (Case.run tbl) . step "tailcall" TailCall.run) grouped)
       notes
         | "inline" `elem` names target = Inline.account Inline.Full inlined
         | "inlinematch" `elem` names target = Inline.account Inline.Matched inlined
