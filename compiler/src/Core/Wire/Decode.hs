@@ -636,7 +636,12 @@ typeSortKey strings quals types = keyOf
         TCon name args -> 2 : qualIx name : counted [[typeIx a] | a <- args]
         TFun args result -> 3 : counted [[typeIx a] | a <- args] ++ [typeIx result]
         TRecord fields row ->
-          4 : counted [[strIx f, typeIx ft] | (f, ft) <- fields] ++ maybe [0] (\r -> [1, strIx r]) row
+          4
+            : counted [[strIx f, typeIx ft] | (f, ft) <- fields]
+            ++ maybe [0] (\r -> [1, strIx r]) row
+            -- a named record's alias (TO31), after everything an unnamed one
+            -- has, so an unnamed record's key is what it was
+            ++ maybe [] (\a -> [1, qualIx a]) (recordAlias t)
         TForall vars constraints body ->
           5
             : counted [[strIx v] | v <- vars]
@@ -821,11 +826,16 @@ tfunP =
 
 trecordP :: P Type
 trecordP =
-  message "TRecord" 2 $
+  message "TRecord" 3 $
     do
       fields <- rep "fields" 1 fieldTypeP
       row <- optText "row" 2
-      pure (TRecord fields row)
+      -- the alias a closed record is written as (TO31), absent for none
+      alias <- next "alias" 3 WVarint varint >>= traverse resolveQual
+      case (alias, row) of
+        (Nothing, _) -> pure (TRecord fields row)
+        (Just a, Nothing) -> pure (namedRecord a fields)
+        (Just _, Just _) -> failP "an open record names an alias"
 
 fieldTypeP :: P (Field, Type)
 fieldTypeP =

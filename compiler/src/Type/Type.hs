@@ -521,7 +521,16 @@ leaf name =
 -- | An alias is its real type in Core, which has none (C2).
 aliasOf :: ModuleName.Canonical -> Name.Name -> [(Name.Name, Can.Type)] -> Both -> Both
 aliasOf home name canArgs real =
-  real {_bothCan = Can.TAlias home name canArgs (Can.Filled (_bothCan real))}
+  real
+    { _bothCan = Can.TAlias home name canArgs (Can.Filled (_bothCan real)),
+      -- A closed record written as an alias carries the alias (geng-lang
+      -- @m4-refine-t1.md@ TO31, Dnene67); an alias of an alias keeps the
+      -- inner one's.
+      _bothCore =
+        case _bothCore real of
+          Core.TRecord fields Nothing | Core.recordAlias (_bothCore real) == Nothing -> Core.namedRecord (Core.QualName home name) fields
+          other -> other
+    }
 
 appOf :: ModuleName.Canonical -> Name.Name -> [Both] -> Both
 appOf home name args =

@@ -37,6 +37,7 @@ import Data.NonEmptyList qualified as NE
 import Data.Set qualified as Set
 import Data.Utf8 qualified as Utf8
 import Directories qualified as Dirs
+import Core.Erase qualified as Erase
 import Generate.CoreJS qualified as CoreJS
 import Generate.Html qualified as Html
 import Generate.Mode qualified as Mode
@@ -443,11 +444,14 @@ owing cores =
     -- Each record alias's invariant (geng-lang @m4-refine-t1.md@ TO17),
     -- asked of every record of its shape built or updated, and of an update
     -- of an open record writing one of its fields: such a module is walked.
-    invariantShapes = [Core._aliasType a | m <- modules, a <- Core._moduleAliases m, holdsInvariant a]
+    -- shapes compared as records: lowering names a record written as its
+    -- alias (TO31), and Dnene22's rule here is by shape until Dnene67's
+    -- checker replaces it
+    invariantShapes = [Erase.eraseType (Core._aliasType a) | m <- modules, a <- Core._moduleAliases m, holdsInvariant a]
     invariantFields = Set.fromList [f | t <- invariantShapes, Core.TRecord fields _ <- [t], (f, _) <- fields]
     writesInvariant (t, written) =
       case t of
-        Core.TRecord _ Nothing -> t `elem` invariantShapes
+        Core.TRecord _ Nothing -> Erase.eraseType t `elem` invariantShapes
         _ -> any (`Set.member` invariantFields) written
     -- A top-level value of another package whose type names an invariant's
     -- shape: what it gives or takes crosses into a module that may see the
@@ -458,7 +462,7 @@ owing cores =
         | not (null invariantShapes),
           m <- modules,
           b <- Core._moduleDefs m,
-          any (`elem` invariantShapes) (recordsIn (Core._binderType (Core._bindBinder b)))
+          any (`elem` invariantShapes) (recordsIn (Erase.eraseType (Core._binderType (Core._bindBinder b))))
         ]
     crossesFrom m q =
       Set.member q shapedValues && ModuleName._package (Core._qnHome q) /= ModuleName._package (Core._moduleName m)
@@ -805,9 +809,12 @@ throughWire =
 -- specialized copies — had never been encoded by any gate, and C11's Geng port
 -- of the passes had nothing byte-level to be held to.
 passed :: Whole.Program -> Map.Map ModuleName.Canonical Core.Module -> IO (Map.Map ModuleName.Canonical Core.Module)
-passed whole cores =
+passed whole named =
   do
-    let roots = [Core.QualName home name | Whole.Root home name <- Whole._programRoots whole]
+    -- the alias names lowering gave records are the refinement checker's,
+    -- which has read them by now; the passes see records (TO31)
+    let cores = Map.map Erase.aliases named
+        roots = [Core.QualName home name | Whole.Root home name <- Whole._programRoots whole]
         (after, notes) = Pass.runAccounted (Whole._programTarget whole) roots cores
     case Dump.inlineReport of
       Nothing -> return ()

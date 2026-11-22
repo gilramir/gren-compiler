@@ -72,8 +72,17 @@ lowerTypeWith lower tipe =
       Core.TRecord
         [(name, lower fieldType) | (name, Can.FieldType _ fieldType) <- Map.toAscList fields]
         ext
-    Can.TAlias _ _ args aliasType ->
-      lower (Type.dealias args aliasType)
+    Can.TAlias home name args aliasType ->
+      -- A closed record written as an alias carries the alias (geng-lang
+      -- @m4-refine-t1.md@ TO31, Dnene67), for the refinement checker; an
+      -- alias of an alias is the inner one, whose body is the record.
+      case Type.dealias args aliasType of
+        Can.TRecord fields Nothing ->
+          Core.namedRecord
+            (Core.QualName home name)
+            [(field, lower fieldType) | (field, Can.FieldType _ fieldType) <- Map.toAscList fields]
+        real ->
+          lower real
   where
     -- The arguments and result of a function's result, collapsed: what
     -- lowering the result would have taken apart, an alias for a function

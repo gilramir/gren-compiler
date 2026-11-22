@@ -299,6 +299,8 @@ typeToBuilder opts = go
             <> maybe "" (\r -> name r <> " | ") row
             <> commas [name f <> " : " <> go ft | (f, ft) <- fields]
             <> " }"
+            -- the alias it was written as, for the refinement checker (TO31)
+            <> maybe "" (\a -> " as " <> qual a) (recordAlias t)
         TForall vars constraints body ->
           forallPrefix opts vars constraints <> go body
 
@@ -321,7 +323,7 @@ atomicType opts t =
   case t of
     TVar _ -> typeToBuilder opts t
     TCon _ [] -> typeToBuilder opts t
-    TRecord _ _ -> typeToBuilder opts t
+    TRecord _ _ | recordAlias t == Nothing -> typeToBuilder opts t
     _ -> "(" <> typeToBuilder opts t <> ")"
 
 -- EXPRESSIONS

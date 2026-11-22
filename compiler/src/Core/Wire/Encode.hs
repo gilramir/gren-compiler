@@ -285,7 +285,12 @@ typeSortKey strings quals table = keyOf
         TCon name args -> 2 : qualIx name : counted [[typeIx a] | a <- args]
         TFun args result -> 3 : counted [[typeIx a] | a <- args] ++ [typeIx result]
         TRecord fields row ->
-          4 : counted [[strIx f, typeIx ft] | (f, ft) <- fields] ++ maybe [0] (\r -> [1, strIx r]) row
+          4
+            : counted [[strIx f, typeIx ft] | (f, ft) <- fields]
+            ++ maybe [0] (\r -> [1, strIx r]) row
+            -- a named record's alias (TO31), after everything an unnamed one
+            -- has, so an unnamed record's key is what it was
+            ++ maybe [] (\a -> [1, qualIx a]) (recordAlias t)
         TForall vars constraints body ->
           5
             : counted [[strIx v] | v <- vars]
@@ -652,7 +657,7 @@ typeEnc t =
     TCon name args -> msg 2 (qual 1 name <> repType 2 args)
     TFun args result -> msg 3 (repType 1 args <> typ 2 result)
     TRecord fields row ->
-      msg 4 (rep 1 fieldTypeEnc fields <> optText 2 row)
+      msg 4 (rep 1 fieldTypeEnc fields <> optText 2 row <> maybe mempty (qual 3) (recordAlias t))
     TForall vars constraints body ->
       msg 5 (repText 1 vars <> rep 2 constraintEnc constraints <> typ 3 body)
 

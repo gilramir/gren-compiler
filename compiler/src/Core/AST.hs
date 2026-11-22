@@ -57,6 +57,9 @@ module Core.AST
 
     -- * Types
     Type (TVar, TCon, TFun, TRecord, TForall),
+    namedRecord,
+    recordAlias,
+    typeHasAlias,
     typeId,
     typeHeight,
     typeIsClosed,
@@ -182,6 +185,9 @@ data Type = Type
   { _typeId :: !Int,
     _typeHeight :: !Int,
     _typeClosed :: !Bool,
+    -- | Whether a record named as an alias is in it anywhere (TO31): what
+    -- 'Core.Erase' need not walk when it is not.
+    _typeNamed :: !Bool,
     _typeNode :: !TypeNode
   }
 
@@ -191,7 +197,7 @@ data TypeNode
   = TVar_ !Name
   | TCon_ !QualName ![Type]
   | TFun_ ![Type] !Type
-  | TRecord_ ![(Field, Type)] !(Maybe Name)
+  | TRecord_ ![(Field, Type)] !(Maybe Name) !(Maybe QualName)
   | TForall_ ![Name] ![Constraint] !Type
   deriving (Eq, Ord)
 
@@ -219,9 +225,25 @@ pattern TFun args result <- (_typeNode -> TFun_ args result)
 -- @{ x : Int }@ is @TRecord [("x", Int)] Nothing@ and @{ r | x : Int }@ is
 -- @TRecord [("x", Int)] (Just "r")@. Fields alphabetical.
 pattern TRecord :: [(Field, Type)] -> Maybe Name -> Type
-pattern TRecord fields row <- (_typeNode -> TRecord_ fields row)
+pattern TRecord fields row <- (_typeNode -> TRecord_ fields row _)
   where
-    TRecord fields row = intern (TRecord_ fields row)
+    TRecord fields row = intern (TRecord_ fields row Nothing)
+
+-- | A closed record written as a record alias: the alias it names
+-- (geng-lang @m4-refine-t1.md@ TO31, Dnene67). Only lowering builds one, and
+-- only the refinement checker reads the name; 'Core.Erase.aliases' takes it
+-- off before any pass, so to every pass and backend it is the record.
+-- 'TRecord' matches it, and builds a record that names nothing.
+namedRecord :: QualName -> [(Field, Type)] -> Type
+namedRecord alias fields =
+  intern (TRecord_ fields Nothing (Just alias))
+
+-- | The alias a closed record is written as, if lowering gave it one.
+recordAlias :: Type -> Maybe QualName
+recordAlias t =
+  case _typeNode t of
+    TRecord_ _ _ alias -> alias
+    _ -> Nothing
 
 -- | Quantification and its constraints, together. D11 keeps constraints
 -- single-parameter, which is what keeps resolution decidable.
@@ -245,6 +267,10 @@ typeHeight = _typeHeight
 typeIsClosed :: Type -> Bool
 typeIsClosed = _typeClosed
 
+-- | Whether a record named as an alias is in it anywhere (TO31).
+typeHasAlias :: Type -> Bool
+typeHasAlias = _typeNamed
+
 instance Eq Type where
   a == b = _typeId a == _typeId b
 
@@ -260,7 +286,8 @@ instance Show Type where
       TVar_ name -> con "TVar" [showsPrec 11 name]
       TCon_ name args -> con "TCon" [showsPrec 11 name, showsPrec 11 args]
       TFun_ args result -> con "TFun" [showsPrec 11 args, showsPrec 11 result]
-      TRecord_ fields row -> con "TRecord" [showsPrec 11 fields, showsPrec 11 row]
+      TRecord_ fields row Nothing -> con "TRecord" [showsPrec 11 fields, showsPrec 11 row]
+      TRecord_ fields row (Just alias) -> con "TRecordNamed" [showsPrec 11 alias, showsPrec 11 fields, showsPrec 11 row]
       TForall_ vars constraints body -> con "TForall" [showsPrec 11 vars, showsPrec 11 constraints, showsPrec 11 body]
     where
       con name fields =
@@ -275,7 +302,7 @@ data Key
   = KVar !Name
   | KCon ![Int] !QualName
   | KFun ![Int] !Int
-  | KRecord ![Int] ![Field] !(Maybe Name)
+  | KRecord ![Int] ![Field] !(Maybe Name) !(Maybe QualName)
   | KForall !Int ![Int] ![Name] ![QualName]
   deriving (Eq, Ord)
 
@@ -303,7 +330,7 @@ intern node =
           case Map.lookup key table of
             Just t -> (table, t)
             Nothing ->
-              let !t = Type (Map.size table + 1) height closed node
+              let !t = Type (Map.size table + 1) height closed named node
                in (Map.insert key t table, t)
   where
     key =
@@ -311,22 +338,29 @@ intern node =
         TVar_ name -> KVar name
         TCon_ name args -> KCon (map _typeId args) name
         TFun_ args result -> KFun (map _typeId args) (_typeId result)
-        TRecord_ fields row -> KRecord (map (_typeId . snd) fields) (map fst fields) row
+        TRecord_ fields row alias -> KRecord (map (_typeId . snd) fields) (map fst fields) row alias
         TForall_ vars constraints body -> KForall (_typeId body) [_typeId t | CClass _ t <- constraints] vars [c | CClass c _ <- constraints]
     height =
       1 + case node of
         TVar_ _ -> 0
         TCon_ _ args -> tallest args
         TFun_ args result -> tallest (result : args)
-        TRecord_ fields _ -> tallest (map snd fields)
+        TRecord_ fields _ _ -> tallest (map snd fields)
         TForall_ _ constraints body -> tallest (body : [t | CClass _ t <- constraints])
     tallest = foldr (max . _typeHeight) 0
+    named =
+      case node of
+        TVar_ _ -> False
+        TCon_ _ args -> any _typeNamed args
+        TFun_ args result -> any _typeNamed (result : args)
+        TRecord_ fields _ alias -> alias /= Nothing || any (_typeNamed . snd) fields
+        TForall_ _ constraints body -> _typeNamed body || or [_typeNamed t | CClass _ t <- constraints]
     closed =
       case node of
         TVar_ _ -> False
         TCon_ _ args -> all _typeClosed args
         TFun_ args result -> all _typeClosed (result : args)
-        TRecord_ fields row -> null row && all (_typeClosed . snd) fields
+        TRecord_ fields row _ -> null row && all (_typeClosed . snd) fields
         TForall_ _ _ _ -> False
 {-# NOINLINE intern #-}
 
@@ -336,7 +370,7 @@ forceKey key =
     KVar _ -> ()
     KCon ids _ -> forceAll ids
     KFun ids result -> forceAll ids `seq` result `seq` ()
-    KRecord ids _ _ -> forceAll ids
+    KRecord ids _ _ _ -> forceAll ids
     KForall body ids _ _ -> body `seq` forceAll ids
   where
     forceAll = foldr seq ()
