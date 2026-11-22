@@ -370,7 +370,7 @@ toAnnotationAvoiding avoid variable =
     renamed <- foldM (rehint avoid) (Map.difference found avoid) clashing
     let userNames = renamed
         others = Map.difference avoid userNames
-    (tipe, NameState taken _ _ constrained) <-
+    (tipe, NameState taken _ _ constrained _) <-
       State.runStateT (variableToCanType variable) ((makeNameState userNames) {_taken = Map.union (Map.map (const ()) userNames) others})
     let freeVars = Map.difference taken others
     -- A constrained variable comes back constrained (D135). `Basics` declares
@@ -407,7 +407,9 @@ toAnnotationAvoiding avoid variable =
 -- The classes come out with the types because this is the only walk that sees
 -- every variable in the module — an annotation's walk sees one definition's —
 -- and `classes.md` §0's rule has to be answerable for any of them once an
--- /open/ constraint can put a variable in front of it (§G33.2).
+-- /open/ constraint can put a variable in front of it (§G33.2). They are the
+-- flexible variables' only, by name, and none for a name two of them disagree
+-- on ('_flexible'): a rigid variable of the same name is another variable.
 toNodeTypes :: Mark -> [Variable] -> Map.Map Can.NodeId Type -> IO (Map.Map Can.NodeId Can.Type, Map.Map Can.NodeId Core.Type, Map.Map Name.Name Class.Classes)
 toNodeTypes visited annotated types =
   do
@@ -418,13 +420,13 @@ toNodeTypes visited annotated types =
         rename taken (Found _ name var makeContent) = addName 0 name var makeContent taken
     userNames <- foldM rename kept flexible
     memo <- newIORef IntMap.empty
-    (both, NameState _ _ _ constrained) <-
+    (both, NameState _ _ _ _ defaultable) <-
       State.runStateT (traverse (typeToBoth memo) types) (makeNameState userNames)
     -- 'MapLazy.map' for the `Can.Type`s: each is left a thunk until something
     -- reads it, and only the nodes 'Type.Resolve' asks about ever are. An
     -- access @x.f@ on an n-field record has a row of the other n-1 fields of
     -- its own, so building every node's would be n² again.
-    return (MapLazy.map _bothCan both, Map.map _bothCore both, constrained)
+    return (MapLazy.map _bothCan both, Map.map _bothCore both, Map.mapMaybe id defaultable)
 
 -- | Each variable's two types, once: its `Can.Type` and the Core type
 -- "Core.Lower.Type" would lower it to (geng-lang @m3-sweep.md@ §SW44, D743).
@@ -661,12 +663,14 @@ variableToCanType variable =
           Just name ->
             do
               noteClasses name super
+              noteFlexible name super
               return (Can.TVar name)
           Nothing ->
             do
               name <- getFreshSuperName super
               liftIO $ UF.modify variable (\desc -> desc {_content = FlexSuper super (Just name)})
               noteClasses name super
+              noteFlexible name super
               return (Can.TVar name)
       RigidVar name ->
         return (Can.TVar name)
@@ -864,12 +868,30 @@ data NameState = NameState
     -- Collected on the way through rather than read back off the type, because
     -- by the time there is a `Can.Type` the variable is a bare `Can.TVar` and
     -- the constraint is gone. `Can.FreeVars` wants exactly this map.
-    _constrained :: Map.Map Name.Name Class.Classes
+    _constrained :: Map.Map Name.Name Class.Classes,
+    -- | The classes of the __flexible__ variables the walk met, by name, and
+    -- 'Nothing' for a name two of them with different classes share: what
+    -- §0's defaulting may read (geng-lang review-2026-11-21 T3).
+    --
+    -- '_constrained' unites every variable of a name, and a module's
+    -- variables share names: a signature's rigid @(Num a, Eq a) => a@ lent
+    -- its @Num@ to an unannotated @cmp = (==)@'s @a@, which was then closed
+    -- at @Int@ though it is used at arrays and strings. A rigid variable is
+    -- never defaulted, so it has no say here; two flexible ones that differ
+    -- give their name no default, and each is ambiguous as it would be alone
+    -- or is closed by the solver's own defaulting.
+    _flexible :: Map.Map Name.Name (Maybe Class.Classes)
   }
 
 makeNameState :: Map.Map Name.Name Variable -> NameState
 makeNameState taken =
-  NameState (Map.map (const ()) taken) 0 0 Map.empty
+  NameState (Map.map (const ()) taken) 0 0 Map.empty Map.empty
+
+noteFlexible :: (Monad m) => Name.Name -> Class.Classes -> StateT NameState m ()
+noteFlexible name classes =
+  State.modify $ \state ->
+    let agree new old = if new == old then old else Nothing
+     in state {_flexible = Map.insertWith agree name (Just classes) (_flexible state)}
 
 noteClasses :: (Monad m) => Name.Name -> Class.Classes -> StateT NameState m ()
 noteClasses name classes =
