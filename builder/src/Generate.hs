@@ -55,6 +55,7 @@ import Reporting.Task qualified as Task
 import System.Directory qualified as Dir
 import System.Environment qualified as Env
 import System.FilePath ((<.>), (</>))
+import System.FilePath qualified as FilePath
 import System.IO qualified as IO
 import Prelude hiding (cycle, print)
 
@@ -209,13 +210,35 @@ make target details sources artifacts request =
 -- newer one, so it would refuse a sound build. The second build, by the new
 -- @app@ with every check, must give the same bundle byte for byte, so no
 -- bundle replaces @app@ unchecked.
+--
+-- It is honored only for that build: its value must be the directory the
+-- running binary is in, and the build must be run from there, the fork's
+-- checkout, as @build_front_end.sh@ runs it (review-2026-11-21 R13). Anywhere
+-- else it is ignored and the build is checked, and where it is honored a line
+-- on stderr says the build was not.
 refinementCut :: Details.Details -> Build.Artifacts -> Task Bool
 refinementCut details artifacts@(Build.Artifacts pkg _ _ _) =
   do
-    bootstrap <- Task.io (isSet "GENG_BOOTSTRAP")
-    if bootstrap then return True else refinementCutChecked details artifacts pkg
-  where
-    isSet name = maybe False (/= "") <$> Env.lookupEnv name
+    bootstrap <- Task.io bootstrapping
+    if bootstrap
+      then do
+        Task.io (IO.hPutStrLn IO.stderr "UNCHECKED BUILD: GENG_BOOTSTRAP, the front end's first build, is neither refinement- nor ownership-checked")
+        return True
+      else refinementCutChecked details artifacts pkg
+
+-- | Whether @GENG_BOOTSTRAP@ names this binary's own directory and the build
+-- is run from it: @build_front_end.sh@'s first build and no other.
+bootstrapping :: IO Bool
+bootstrapping =
+  do
+    value <- Env.lookupEnv "GENG_BOOTSTRAP"
+    case value of
+      Just dir | dir /= "" -> do
+        named <- Dir.canonicalizePath dir
+        binary <- Dir.canonicalizePath . FilePath.takeDirectory =<< Env.getExecutablePath
+        here <- Dir.canonicalizePath =<< Dir.getCurrentDirectory
+        return (named == binary && here == binary)
+      _ -> return False
 
 refinementCutChecked :: Details.Details -> Build.Artifacts -> Pkg.Name -> Task Bool
 refinementCutChecked details artifacts pkg =
@@ -420,7 +443,7 @@ owing cores =
     -- Each record alias's invariant (geng-lang @m4-refine-t1.md@ TO17),
     -- asked of every record of its shape built or updated, and of an update
     -- of an open record writing one of its fields: such a module is walked.
-    invariantShapes = [Core._aliasType a | m <- modules, a <- Core._moduleAliases m, Maybe.isJust (Core._aliasInvariant a)]
+    invariantShapes = [Core._aliasType a | m <- modules, a <- Core._moduleAliases m, holdsInvariant a]
     invariantFields = Set.fromList [f | t <- invariantShapes, Core.TRecord fields _ <- [t], (f, _) <- fields]
     writesInvariant (t, written) =
       case t of
@@ -450,6 +473,16 @@ owing cores =
                || (not (null invariantShapes) && any (any writesInvariant . Refs.recordWrites . Core._bindValue) (Core._moduleDefs m))
                || (not (Set.null shapedValues) && any (any (crossesFrom m) . Set.toList . Refs._refGlobals . Refs.refsIn . Core._bindValue) (Core._moduleDefs m))
            )
+
+-- | Whether a record alias says something of every record of its shape: an
+-- invariant (geng-lang @m4-refine-t1.md@ TO17), or an element refinement on
+-- one of its fields (@m4-refine-wrap.md@ §WR32), which the checker asks
+-- wherever such a record is built and assumes wherever one is read, as it
+-- does an invariant. Reading the first alone left a module whose only
+-- obligation is a field's elements unwalked (review-2026-11-21 R3).
+holdsInvariant :: Core.Alias -> Bool
+holdsInvariant a =
+  Maybe.isJust (Core._aliasInvariant a) || not (null (Core._aliasElements a))
 
 -- | Every closed record type in a type, itself among them.
 recordsIn :: Core.Type -> [Core.Type]
@@ -499,8 +532,14 @@ checkerReads cores =
     -- Each record alias's invariant (geng-lang @m4-refine-t1.md@ TO17), which
     -- the checker asks and knows wherever a record of its shape is: what its
     -- predicate reads is kept, and so is the module declaring it.
-    invariantPredicates = [p | m <- Map.elems cores, a <- Core._moduleAliases m, Just n <- [Core._aliasInvariant a], Just p <- [Core._namedPredicate n]]
-    declaresInvariant m = any (Maybe.isJust . Core._aliasInvariant) (Core._moduleAliases m)
+    invariantPredicates =
+      [ p
+      | m <- Map.elems cores,
+        a <- Core._moduleAliases m,
+        n <- Maybe.maybeToList (Core._aliasInvariant a) ++ map Core._feNamed (Core._aliasElements a),
+        Just p <- [Core._namedPredicate n]
+      ]
+    declaresInvariant m = any holdsInvariant (Core._moduleAliases m)
     -- The reasons the walked modules' `meant`s name (geng-lang
     -- m4-refine-t1.md TO23, TO24): a module declaring one is kept, for its
     -- words and for its type's other constructors.

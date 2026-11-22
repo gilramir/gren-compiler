@@ -35,9 +35,11 @@ fi
 # format it was built to read, which the new `geng` may have grown past: a new
 # field it refuses, a new primitive it does not know (geng-lang
 # `m4-refine-wrap.md` §WR14, Dnene64). So it builds with `GENG_BOOTSTRAP`, which
-# the binary takes as checked and stages nothing for. The second build, below,
-# is the new bundle's own, with every check, and must agree byte for byte.
-GENG_BOOTSTRAP=1 GENG_BIN="$PWD/geng" node app make Main --output=app.new
+# the binary takes as checked and stages nothing for, when its value is the
+# directory the binary is in and the build is run from there (review R13). The
+# second build, below, is the new bundle's own, with every check, and must agree
+# byte for byte.
+GENG_BOOTSTRAP="$PWD" GENG_BIN="$PWD/geng" node app make Main --output=app.new
 
 # A bootstrap is one bad bundle away from having nothing to build with: an `app`
 # that cannot find `gren.json` cannot build its own fix, and it happened once
