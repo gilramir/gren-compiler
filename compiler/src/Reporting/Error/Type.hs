@@ -20,6 +20,7 @@ where
 
 import AST.Canonical qualified as Can
 import Data.Index qualified as Index
+import Data.List qualified as List
 import Data.Map qualified as Map
 import Data.Name qualified as Name
 import Gren.ModuleName qualified as ModuleName
@@ -304,10 +305,20 @@ loneType localizer actual expected iAmSeeing furtherDetails =
           ++ furtherDetails
           ++ problemsToHint problems
 
+-- | A local's name as its author wrote it: a signature's names are typed
+-- under @$sig$@ and the name (geng-lang review-2026-11-21 R2,
+-- 'Type.Constrain.Expression.signatureName'), which no program can write.
+shownLocal :: Name.Name -> String
+shownLocal name =
+  let chars = Name.toChars name
+   in case List.stripPrefix "$sig$" chars of
+        Just written -> written
+        Nothing -> chars
+
 addCategory :: String -> Category -> String
 addCategory thisIs category =
   case category of
-    Local name -> "This `" <> Name.toChars name <> "` value is a:"
+    Local name -> "This `" <> shownLocal name <> "` value is a:"
     Foreign name -> "This `" <> Name.toChars name <> "` value is a:"
     Access field -> "The value at ." <> Name.toChars field <> " is a:"
     Accessor field -> "This ." <> Name.toChars field <> " field access function has type:"
@@ -325,7 +336,7 @@ addCategory thisIs category =
     CallResult maybeName ->
       case maybeName of
         NoName -> thisIs <> ":"
-        FuncName name -> "This `" <> Name.toChars name <> "` call produces:"
+        FuncName name -> "This `" <> shownLocal name <> "` call produces:"
         CtorName name -> "This `" <> Name.toChars name <> "` call produces:"
         OpName _ -> thisIs <> ":"
 
@@ -788,7 +799,7 @@ toExprReport source localizer exprRegion category tipe expected =
                       let thisValue =
                             case maybeFuncName of
                               NoName -> "This value"
-                              FuncName name -> "The `" <> Name.toChars name <> "` value"
+                              FuncName name -> "The `" <> shownLocal name <> "` value"
                               CtorName name -> "The `" <> Name.toChars name <> "` value"
                               OpName op -> "The (" <> Name.toChars op <> ") operator"
                        in ( D.reflow $ thisValue <> " is not a function, but it was given " <> D.args numGivenArgs <> ".",
@@ -798,7 +809,7 @@ toExprReport source localizer exprRegion category tipe expected =
                       let thisFunction =
                             case maybeFuncName of
                               NoName -> "This function"
-                              FuncName name -> "The `" <> Name.toChars name <> "` function"
+                              FuncName name -> "The `" <> shownLocal name <> "` function"
                               CtorName name -> "The `" <> Name.toChars name <> "` constructor"
                               OpName op -> "The (" <> Name.toChars op <> ") operator"
                        in ( D.reflow $ thisFunction <> " expects " <> D.args n <> ", but it got " <> show numGivenArgs <> " instead.",
@@ -810,7 +821,7 @@ toExprReport source localizer exprRegion category tipe expected =
                   thisFunction =
                     case maybeFuncName of
                       NoName -> "this function"
-                      FuncName name -> "`" <> Name.toChars name <> "`"
+                      FuncName name -> "`" <> shownLocal name <> "`"
                       CtorName name -> "`" <> Name.toChars name <> "`"
                       OpName op -> "(" <> Name.toChars op <> ")"
                in mismatch

@@ -46,7 +46,11 @@ run constraint =
         do
           -- The second of defaulting's two moments; see 'defaultAmbiguous'.
           defaultStuck (nextMark mark) (Map.elems env) (Map.elems nodes)
-          annotations <- traverse Type.toAnnotation env
+          -- The rigid names the module's signatures use, which an invented
+          -- name in an annotation must not take (review-2026-11-21 T2); a
+          -- mark past every other walk's.
+          rigids <- Type.rigidNames (nextMark (nextMark (nextMark mark))) (Map.elems env) (Map.elems nodes)
+          annotations <- traverse (Type.toAnnotationAvoiding rigids) env
           -- A mark of its own, past the one 'defaultStuck' just used, because
           -- the constant one every annotation walk shares would say every
           -- variable had already been visited.

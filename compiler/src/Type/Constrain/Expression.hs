@@ -553,7 +553,11 @@ constrainDestruct rtv region pattern expr bodyCon =
     exprCon <-
       constrain rtv expr (FromContext region Destructure patternType)
 
-    return $ CLet [] (patternVar : pvars) headers (CAnd (reverse (exprCon : revCons))) bodyCon
+    -- D157: a destructuring has no argument patterns, so it generalizes no
+    -- class-constrained variable either (review-2026-11-21 T1): `{ a, b } =
+    -- { a = 1, b = 2 }` used at `Int` and at `Float` lowered an `i32` into a
+    -- `Float` add.
+    return $ CRestrict $ CLet [] (patternVar : pvars) headers (CAnd (reverse (exprCon : revCons))) bodyCon
 
 -- CONSTRAIN DEF
 
@@ -637,12 +641,20 @@ constrainRefinements rtv refinements =
     else do
       let own = [(name, tipe) | Can.Refinement _ _ name tipe _ _ _ _ <- refinements]
           enclosing = [(Can._enc_name e, Can._enc_type e) | r <- refinements, e <- Can._ref_enclosing r]
-          types = Map.fromList [(A.toValue n, t) | (n, t) <- own ++ enclosing]
+          -- Each name is bound under one no program can write, and each
+          -- predicate renamed to read it, as a contract's is: in the solver's
+          -- scope an outer binding of the same name is found first, so
+          -- @(n : Int where Bitwise.complement n > 0)@ beside a top-level @n :
+          -- UInt8@ was typed, and its instance chosen, at @UInt8@
+          -- (review-2026-11-21 R2). Types are recorded by node.
+          names = map (A.toValue . fst) (own ++ enclosing)
+          renamed predicate = foldr (\n -> renameLocal n (signatureName n)) predicate names
+          types = Map.fromList [(signatureName (A.toValue n), t) | (n, t) <- own ++ enclosing]
       header <-
         Map.fromList
           <$> traverse
             ( \(A.At region name, tipe) ->
-                (,) name . A.At region <$> Instantiate.fromSrcType rtv tipe
+                (,) (signatureName name) . A.At region <$> Instantiate.fromSrcType rtv tipe
             )
             (own ++ enclosing)
       predicateCons <-
@@ -652,7 +664,7 @@ constrainRefinements rtv refinements =
                 Nothing ->
                   return CTrue
                 Just predicate ->
-                  constrain rtv (atInt types predicate) (FromContext (Can.exprRegion predicate) (Refinement name) Type.bool)
+                  constrain rtv (atInt types (renamed predicate)) (FromContext (Can.exprRegion predicate) (Refinement name) Type.bool)
           )
           refinements
       return $
@@ -747,6 +759,12 @@ constrainCtorElement r =
 
 -- | A predicate with one local name read as another, each node keeping its
 -- number.
+-- | A signature's name as 'constrainRefinements' binds it: one no program
+-- can write, so that no value in scope is found in its place.
+signatureName :: Name.Name -> Name.Name
+signatureName n =
+  Name.fromChars ("$sig$" ++ Name.toChars n)
+
 renameLocal :: Name.Name -> Name.Name -> Can.Expr -> Can.Expr
 renameLocal from to (Can.Expr nid region expr) =
   let go = renameLocal from to
@@ -825,17 +843,35 @@ constrainRecursiveDefs rtv defs bodyCon =
 -- pair over @x@ and @y@ was refused at @String@ (compiler#389, elm#1766), and
 -- the node types Core records disagreed with the body: a parameter left
 -- @number@ beside the @Int@ it is added to.
+--
+-- D157 holds of a group too (review-2026-11-21 T1): a member with no argument
+-- patterns, @count = \x -> ... count (x - 1) ...@, is a value however it
+-- recurses, so a group with one generalizes no class-constrained variable.
+-- Before, the group's 'CLet' generalized it, every use checked against its own
+-- copy, and 'Type.Resolve' closed the definition to the default, so Core had
+-- @count : Int -> Int@ applied to a @Float@.
 recDefsHelp :: RTV -> [Can.Def] -> Constraint -> Info -> Info -> IO Constraint
 recDefsHelp rtv defs bodyCon rigidInfo flexInfo =
+  recDefsWith (any argumentless defs) rtv defs bodyCon rigidInfo flexInfo
+  where
+    argumentless def =
+      case def of
+        Can.Def _ _ args _ -> null args
+        Can.TypedDef {} -> False
+
+recDefsWith :: Bool -> RTV -> [Can.Def] -> Constraint -> Info -> Info -> IO Constraint
+recDefsWith restricted rtv defs bodyCon rigidInfo flexInfo =
   case defs of
     [] ->
       do
         let (Info rigidVars rigidCons rigidHeaders) = rigidInfo
         let (Info flexVars flexCons flexHeaders) = flexInfo
+        let restrict = if restricted then CRestrict else id
         return $
           CLet rigidVars [] rigidHeaders CTrue $
-            CLet [] flexVars flexHeaders (CLet [] [] flexHeaders CTrue (CAnd flexCons)) $
-              CAnd [CAnd rigidCons, bodyCon]
+            restrict $
+              CLet [] flexVars flexHeaders (CLet [] [] flexHeaders CTrue (CAnd flexCons)) $
+                CAnd [CAnd rigidCons, bodyCon]
     def : otherDefs ->
       case def of
         Can.Def nid (A.At region name) args expr ->
@@ -857,7 +893,7 @@ recDefsHelp rtv defs bodyCon rigidInfo flexInfo =
                       _bodyCon = exprCon
                     }
 
-            recDefsHelp rtv otherDefs bodyCon rigidInfo $
+            recDefsWith restricted rtv otherDefs bodyCon rigidInfo $
               Info
                 { _vars = newFlexVars ++ flexVars,
                   _cons = recordDefType nid tipe defCon : flexCons,
@@ -891,7 +927,8 @@ recDefsHelp rtv defs bodyCon rigidInfo flexInfo =
                     ]
 
             let (Info rigidVars rigidCons rigidHeaders) = rigidInfo
-            recDefsHelp
+            recDefsWith
+              restricted
               rtv
               otherDefs
               bodyCon

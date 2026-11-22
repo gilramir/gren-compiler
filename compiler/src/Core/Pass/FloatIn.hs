@@ -47,6 +47,12 @@
 --     field among them, and a read through one, inlined from
 --     'Array.Builder.get', once moved past the write (puritty's
 --     @printUnicode@, geng-lang @m4-puritty.md@ §VA52).
+--   * when it moves, names no local that a later binding or the body hands
+--     to an in-place write ('writing', 'writtenIn'): "Core.Pass.Transient"
+--     runs before this pass and writes a @Dict@ or a @Set@, which is not
+--     affine, so a read of
+--     @Dict.get 0 d@ moved past @Dict.setT o 0 x d@ read the new value
+--     (review-2026-11-21 P1).
 --
 -- The last is not relaxed for a program that never logs: the passes see every
 -- module but not the roots, so they cannot tell, and a log added in one place
@@ -93,12 +99,94 @@ import System.IO.Unsafe (unsafePerformIO)
 data Program = Program
   { _logging :: !(Set Core.QualName),
     _functional :: !(Set Core.QualName),
-    _affine :: !(Set Core.QualName)
+    _affine :: !(Set Core.QualName),
+    -- | Every global that writes what it is handed in place ('writing').
+    _writing :: !(Set Core.QualName),
+    -- | The locals the definition being walked hands to an in-place write
+    -- ('writtenIn'); set by 'topLevel'.
+    _written :: !(Set Name)
   }
 
 program :: Map ModuleName.Canonical Core.Module -> Program
 program cores =
-  Program (logging (Map.elems cores)) (functional (Map.elems cores)) (affine (Map.elems cores))
+  Program (logging (Map.elems cores)) (functional (Map.elems cores)) (affine (Map.elems cores)) (writing (Map.elems cores)) Set.empty
+
+-- | Every global whose definition writes a node or an array in place
+-- (review-2026-11-21 P1): one that holds a @dict_edit@ or @dict_edit_value@,
+-- which "Core.Pass.Transient"'s twins are made of, and every global that
+-- names one of those, to a fixed point, but for one that makes an owner of
+-- its own (@dict_owner@): a loop's entry writes only the nodes its owner
+-- makes, never what it is handed, and counting it made every caller of a
+-- loop that builds a @Dict@ one that writes its arguments. A superset, as 'logging' is: a global
+-- that only passes one along is counted. "Core.Pass.ArrayTransient" writes
+-- only a transient, which is affine and held by 'holdsAffine': its
+-- @tr_from_array@ copies the array it is handed.
+writing :: [Core.Module] -> Set Core.QualName
+writing modules =
+  let defs =
+        [ (Core.QualName (Core._moduleName m) (Core._binderName b), v)
+        | m <- modules,
+          Core.Bind b v <- Core._moduleDefs m
+        ]
+      direct = Set.fromList [q | (q, v) <- defs, writesInPlace v]
+      -- a global that makes an owner of its own, a loop's entry, writes only
+      -- the nodes that owner makes, never what it is handed
+      sealed = Set.fromList [q | (q, v) <- defs, makesOwner v]
+      users =
+        Map.fromListWith
+          Set.union
+          [(g, Set.singleton q) | (q, v) <- defs, not (Set.member q sealed), g <- Set.toList (Refs._refGlobals (Refs.refsIn v))]
+      grow seen frontier =
+        case frontier of
+          [] -> seen
+          q : rest ->
+            let new = Set.toList (Set.difference (Map.findWithDefault Set.empty q users) seen)
+             in grow (foldr Set.insert seen new) (new ++ rest)
+   in grow direct (Set.toList direct)
+
+makesOwner :: Core.Expr -> Bool
+makesOwner e =
+  case Core._exprValue e of
+    Core.EPrim (Prim.DictOp Prim.DictOwner) _ -> True
+    _ -> getAny (Specialize.children_ (Any . makesOwner) e)
+
+writesInPlace :: Core.Expr -> Bool
+writesInPlace e =
+  case Core._exprValue e of
+    Core.EPrim (Prim.DictOp Prim.DictEdit) _ -> True
+    Core.EPrim (Prim.DictOp Prim.DictEditValue) _ -> True
+    _ -> getAny (Specialize.children_ (Any . writesInPlace) e)
+
+-- | The locals an expression hands to an in-place write: an argument of a
+-- call of a 'writing' global or of one of 'writesInPlace''s primitives, and,
+-- to a fixed point, a local another such local is bound to by a plain @let@
+-- (@d1 = d@), or the scrutinee of a @case@ whose pattern binds one. A superset: every argument of such a call is counted, not only
+-- the one written.
+writtenIn :: Program -> Core.Expr -> Set Name
+writtenIn p e0 =
+  let handed e =
+        case Core._exprValue e of
+          Core.EApp (Core.Expr (Core.EGlobal g) _ _) args
+            | Set.member g (_writing p) -> locals args ++ concatMap handed args
+          Core.EPrim (Prim.DictOp Prim.DictEdit) args -> locals args ++ concatMap handed args
+          Core.EPrim (Prim.DictOp Prim.DictEditValue) args -> locals args ++ concatMap handed args
+          _ -> Specialize.children_ handed e
+      locals args = [x | Core.Expr (Core.EVar x) _ _ <- args]
+      -- a local bound to another, and a pattern's binder to the local its
+      -- scrutinee is: natively the inliner opens a @Set@'s twin, and the
+      -- @Dict@ written is the binder of a @case@ on the @Set@
+      renames e =
+        case Core._exprValue e of
+          Core.ELet binds _ ->
+            [(Core._binderName b, x) | Core.Bind b (Core.Expr (Core.EVar x) _ _) <- binds] ++ Specialize.children_ renames e
+          Core.ECase (Core.Expr (Core.EVar x) _ _) alts _ ->
+            [(y, x) | Core.Alt pattern _ <- alts, y <- Set.toList (Refs.patternBinders pattern)] ++ Specialize.children_ renames e
+          _ -> Specialize.children_ renames e
+      pairs = renames e0
+      grow known =
+        let next = foldr (\(y, x) acc -> if Set.member y acc then Set.insert x acc else acc) known pairs
+         in if next == known then known else grow next
+   in grow (Set.fromList (handed e0))
 
 -- | Every global whose definition contains a @debug_log@, and every global
 -- that names one of those, to a fixed point.
@@ -207,6 +295,12 @@ refusal p al moving e
   | Just others <- moving,
     not (Set.disjoint (affineRoots p al e) (Set.unions (map (rootsOf al) (Set.toList others)))) =
       Just "affine-value"
+  -- a @Dict@ or @Set@ a later binding or the body hands to an in-place
+  -- write: a read of it moved past the write reads what was written
+  -- (review-2026-11-21 P1)
+  | Just others <- moving,
+    not (Set.disjoint (Set.intersection (Refs.freeLocals e) (_written p)) others) =
+      Just "written-in-place"
   | otherwise = Nothing
 
 -- | For each local in scope that can hold an affine value and may share one
@@ -265,8 +359,9 @@ run p m =
 type Line = [String]
 
 topLevel :: Program -> Name -> Core.Bind -> (Core.Bind, [Line])
-topLevel p home (Core.Bind b v) =
-  let (v', lines_) = walk p Map.empty v
+topLevel p0 home (Core.Bind b v) =
+  let p = p0 {_written = writtenIn p0 v}
+      (v', lines_) = walk p Map.empty v
       tag l = Name.toChars home : Name.toChars (Core._binderName b) : l
    in (Core.Bind b v', map tag lines_)
 

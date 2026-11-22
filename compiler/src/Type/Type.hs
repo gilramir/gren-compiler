@@ -32,6 +32,8 @@ module Type.Type
     classesOf,
     nameToRigid,
     toAnnotation,
+    toAnnotationAvoiding,
+    rigidNames,
     toNodeTypes,
     toErrorType,
     toErrorTypePair,
@@ -40,7 +42,7 @@ where
 
 import AST.Canonical qualified as Can
 import AST.Utils.Type qualified as Type
-import Control.Monad (foldM)
+import Control.Monad (filterM, foldM)
 import Control.Monad.State.Strict (StateT, liftIO)
 import Control.Monad.State.Strict qualified as State
 import Core.AST qualified as Core
@@ -329,11 +331,30 @@ nameToRigid name constraints =
 -- TO TYPE ANNOTATION
 
 toAnnotation :: Variable -> IO Can.Annotation
-toAnnotation variable =
+toAnnotation =
+  toAnnotationAvoiding Map.empty
+
+-- | 'toAnnotation', its names avoiding @avoid@: the rigid variables the
+-- module's @let@ signatures name (review-2026-11-21 T2). An unannotated
+-- definition's variables were named avoiding only its own type's names, and
+-- a @let@ signature inside it keeps its author's, so @outer x z = let inner
+-- : Eq a => a -> Bool …@ gave @outer@'s variable, whose name was the hint
+-- @==@'s scheme lent it, and @inner@'s rigid one the name @a@; and
+-- 'toNodeTypes', which keeps both, made them one: @inner "s"@'s @Eq String@
+-- witness answered @x == z@ on arrays. A name invented here avoids them, and
+-- so does a flexible variable's, which is only a hint; a rigid variable's
+-- name is its author's and is kept.
+toAnnotationAvoiding :: Map.Map Name.Name () -> Variable -> IO Can.Annotation
+toAnnotationAvoiding avoid variable =
   do
-    userNames <- getVarNames variable Map.empty
-    (tipe, NameState freeVars _ _ constrained) <-
-      State.runStateT (variableToCanType variable) (makeNameState userNames)
+    found <- getVarNames variable Map.empty
+    let clashing = Map.toList (Map.intersection found avoid)
+    renamed <- foldM (rehint avoid) (Map.difference found avoid) clashing
+    let userNames = renamed
+        others = Map.difference avoid userNames
+    (tipe, NameState taken _ _ constrained) <-
+      State.runStateT (variableToCanType variable) ((makeNameState userNames) {_taken = Map.union (Map.map (const ()) userNames) others})
+    let freeVars = Map.difference taken others
     -- A constrained variable comes back constrained (D135). `Basics` declares
     -- the closed classes now, so `Class.toDeclared` has a real name to point a
     -- `Can.Class` at, and an annotation the solver produced says what the
@@ -852,6 +873,53 @@ getFreshSuperHelp prefix index taken =
 getVarNames :: Variable -> Map.Map Name.Name Variable -> IO (Map.Map Name.Name Variable)
 getVarNames =
   varNames getVarNamesMark (addName 0)
+
+-- | A variable whose name is in @avoid@: kept if it is rigid, and otherwise,
+-- its name only a hint, given the first of @name1@, @name2@, … that neither
+-- @avoid@ nor @taken@ holds.
+rehint :: Map.Map Name.Name () -> Map.Map Name.Name Variable -> (Name.Name, Variable) -> IO (Map.Map Name.Name Variable)
+rehint avoid taken (name, var) =
+  do
+    (Descriptor content _ _ _) <- UF.get var
+    case content of
+      RigidVar _ -> return (Map.insert name var taken)
+      RigidSuper _ _ -> return (Map.insert name var taken)
+      FlexVar _ -> pick (FlexVar . Just)
+      FlexSuper super _ -> pick (FlexSuper super . Just)
+      _ -> return (Map.insert name var taken)
+  where
+    pick makeContent =
+      let free i =
+            let candidate = Name.fromTypeVariable name i
+             in if Map.member candidate avoid || Map.member candidate taken then free (i + 1) else candidate
+          fresh = free 1
+       in do
+            UF.modify var $ \(Descriptor _ rank mark copy) -> Descriptor (makeContent fresh) rank mark copy
+            return (Map.insert fresh var taken)
+
+-- | The names of the rigid variables the node types reach and no top-level
+-- type does: those a @let@ signature introduces, which
+-- 'toAnnotationAvoiding' keeps its invented names clear of. A top-level
+-- annotation's own variables are walked first, under the same mark, so they
+-- are passed over: an unannotated definition's names move only in a module
+-- with such a signature. @visited@ is a mark no other walk of these
+-- variables uses.
+rigidNames :: Mark -> [Variable] -> [Type] -> IO (Map.Map Name.Name ())
+rigidNames visited tops types =
+  do
+    _ <- foldrM (varNames visited (\_ _ _ acc -> return acc)) () tops
+    found <- foldrM (collectTypeVarNames visited) [] types
+    rigid <- filterM isRigid found
+    return (Map.fromList [(_foundName f, ()) | f <- rigid])
+  where
+    isRigid f =
+      do
+        (Descriptor content _ _ _) <- UF.get (_foundVar f)
+        return $
+          case content of
+            RigidVar _ -> True
+            RigidSuper _ _ -> True
+            _ -> False
 
 -- | A name 'toNodeTypes' found, and whether it is kept as it stands.
 data Found = Found
