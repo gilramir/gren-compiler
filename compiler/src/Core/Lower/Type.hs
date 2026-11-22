@@ -92,10 +92,19 @@ lowerTypeWith lower tipe =
         Can.TLambda arg result ->
           let (args, final) = arrows result
            in (lower arg : args, final)
-        Can.TAlias _ _ args aliasType ->
-          arrows (Type.dealias args aliasType)
+        Can.TAlias _ _ args aliasType
+          -- Only an alias for a function is taken apart; any other is
+          -- lowered whole, so a record alias in a result keeps its name
+          -- (geng-lang @m4-refine-t1.md@ TO32, Dnene67).
+          | isFunction (Type.dealias args aliasType) ->
+              arrows (Type.dealias args aliasType)
         _ ->
           ([], lower t)
+    isFunction t =
+      case t of
+        Can.TLambda _ _ -> True
+        Can.TAlias _ _ args aliasType -> isFunction (Type.dealias args aliasType)
+        _ -> False
 
 -- | A 'lowerType' that lowers a `Can.Type` it has seen before, the same heap
 -- value, once (D743). For one tree of witnesses: a witness for @Eq@ at a type

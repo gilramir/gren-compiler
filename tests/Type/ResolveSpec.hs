@@ -33,7 +33,7 @@ spec = do
             ModuleName.basics
             "Count"
             []
-            (Can.Filled (Can.TType ModuleName.basics "Int" []))
+            (Can.Filled False (Can.TType ModuleName.basics "Int" []))
         )
         `shouldBe` Right (Instance "$i$Sizey$Int" [])
 

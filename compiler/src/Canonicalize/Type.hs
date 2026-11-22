@@ -154,7 +154,7 @@ refuseRefined place region name (tipe, refinement) =
     -- @m4-refine-t1.md@ TO17, Dnene22): every record of its shape keeps it,
     -- asked where one is built, so it may be anywhere a type may, a `Task`'s
     -- argument among them.
-    (Just _, Can.TAlias _ _ [] (Can.Holey (Can.TRecord _ Nothing))) -> Result.ok tipe
+    (Just _, Can.TAlias _ _ [] (Can.Holey _ (Can.TRecord _ Nothing))) -> Result.ok tipe
     (Just _, _) -> Result.throw (Error.RefinedAliasMisplaced region name place)
 
 -- | A type alias's body (D867): a refined alias is D814's name and predicate as
@@ -288,8 +288,8 @@ refinedAliasAt env (A.At typeRegion tipe) =
           -- asked it where it is built and keeps it everywhere, so where it
           -- is written it is its type, with nothing asked of a caller and no
           -- name to give, and a record holding one is not refined by it.
-          Env.Alias 0 _ _ (Can.TRecord _ Nothing) (Just _) -> False
-          Env.Alias _ _ _ _ (Just _) -> True
+          Env.Alias 0 _ _ (Can.TRecord _ Nothing) (Just _) _ -> False
+          Env.Alias _ _ _ _ (Just _) _ -> True
           _ -> False
       expand name args info =
         do
@@ -851,7 +851,7 @@ elementAliasesPlain elements env =
   where
     unrefine info =
       case info of
-        Env.Specific home (Env.Alias arity h vars body (Just _)) -> Env.Specific home (Env.Alias arity h vars body Nothing)
+        Env.Specific home (Env.Alias arity h vars body (Just _) nominal) -> Env.Specific home (Env.Alias arity h vars body Nothing nominal)
         other -> other
     plain (qualifier, name) e =
       case qualifier of
@@ -1003,9 +1003,9 @@ containerOf name info =
     Env.Union 1 home
       | home == ModuleName.maybe && Name.toChars name == "Maybe" ->
           Just (\element -> Can.TType home name [element])
-    Env.Alias 1 home [var] body Nothing
+    Env.Alias 1 home [var] body Nothing nominal
       | home == ModuleName.arrayBuilder && Name.toChars name == "Builder" ->
-          Just (\element -> Can.TAlias home name [(var, element)] (Can.Holey body))
+          Just (\element -> Can.TAlias home name [(var, element)] (Can.Holey nominal body))
     _ ->
       Nothing
 
@@ -1903,9 +1903,9 @@ canonicalizeType env region name args info =
   do
     cargs <- traverse (canonicalize Error.InTypeArgument env) args
     case info of
-      Env.Alias arity home argNames aliasedType refinement ->
+      Env.Alias arity home argNames aliasedType refinement nominal ->
         checkArity arity region name args $
-          (Can.TAlias home name (zip argNames cargs) (Can.Holey aliasedType), refinement)
+          (Can.TAlias home name (zip argNames cargs) (Can.Holey nominal aliasedType), refinement)
       Env.Union arity home ->
         checkArity arity region name args $
           (Can.TType home name cargs, Nothing)

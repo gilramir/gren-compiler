@@ -7,6 +7,8 @@ module Type.Type
     exists,
     Variable,
     FlatType (..),
+    Closure (..),
+    rowEnd,
     Type (..),
     Descriptor (Descriptor),
     Content (..),
@@ -126,8 +128,24 @@ type Variable =
 data FlatType
   = App1 ModuleName.Canonical Name.Name [Variable]
   | Fun1 Variable Variable
-  | EmptyRecord1
+  | EmptyRecord1 Closure
   | Record1 (Map.Map Name.Name Variable) Variable
+
+-- | Where a closed record came from, kept at the end of its row (geng-lang
+-- @m4-refine-t1.md@ Dnene68). A record literal's is 'Born'; a record type
+-- written out, in an annotation, a signature or a library's interface, is
+-- 'Written'; a nominal alias's body, a record refined by an invariant or by
+-- its fields' elements, is 'Refined' with the alias's name, and a record
+-- whose row ends there is a value of the alias. A born record becomes the
+-- alias where it meets one, which is where it is built as one; a written
+-- one never does; and a born record copied out of a generalized definition
+-- is written in the copy, since the literal it was is not where it meets
+-- the alias.
+data Closure
+  = Born
+  | Written
+  | Refined ModuleName.Canonical Name.Name
+  deriving (Eq, Ord, Show)
 
 data Type
   = PlaceHolder Name.Name
@@ -135,7 +153,7 @@ data Type
   | VarN Variable
   | AppN ModuleName.Canonical Name.Name [Type]
   | FunN Type Type
-  | EmptyRecordN
+  | EmptyRecordN Closure
   | RecordN (Map.Map Name.Name Type) Type
 
 -- DESCRIPTORS
@@ -467,8 +485,8 @@ typeToBoth memo tipe =
       appOf home name <$> traverse (typeToBoth memo) args
     FunN a b ->
       funOf <$> typeToBoth memo a <*> typeToBoth memo b
-    EmptyRecordN ->
-      return emptyRecord
+    EmptyRecordN closure ->
+      return (emptyRecordOf closure)
     RecordN fields ext ->
       recordOf <$> traverse (typeToBoth memo) fields <*> typeToBoth memo ext
 
@@ -497,8 +515,8 @@ variableToBothOnce memo variable =
             appOf home name <$> traverse (variableToBoth memo) args
           Fun1 a b ->
             funOf <$> variableToBoth memo a <*> variableToBoth memo b
-          EmptyRecord1 ->
-            return emptyRecord
+          EmptyRecord1 closure ->
+            return (emptyRecordOf closure)
           Record1 fields ext ->
             recordOf <$> traverse (variableToBoth memo) fields <*> variableToBoth memo ext
       Alias home name args realVariable ->
@@ -522,7 +540,7 @@ leaf name =
 aliasOf :: ModuleName.Canonical -> Name.Name -> [(Name.Name, Can.Type)] -> Both -> Both
 aliasOf home name canArgs real =
   real
-    { _bothCan = Can.TAlias home name canArgs (Can.Filled (_bothCan real)),
+    { _bothCan = Can.TAlias home name canArgs (Can.Filled (Core.recordAlias (_bothCore real) == Just (Core.QualName home name)) (_bothCan real)),
       -- A closed record written as an alias carries the alias (geng-lang
       -- @m4-refine-t1.md@ TO31, Dnene67); an alias of an alias keeps the
       -- inner one's.
@@ -559,6 +577,16 @@ emptyRecord :: Both
 emptyRecord =
   Both (Can.TRecord Map.empty Nothing) (Core.TRecord [] Nothing) (Just ([], Nothing)) Nothing
 
+-- | The end of a closed record's row: a nominal alias's carries the alias,
+-- which 'recordOf' names the record by.
+emptyRecordOf :: Closure -> Both
+emptyRecordOf closure =
+  case closure of
+    Refined home name ->
+      emptyRecord {_bothCore = Core.namedRecord (Core.QualName home name) []}
+    _ ->
+      emptyRecord
+
 -- | A record and its extension, merged as 'termToCanType' merges them, with
 -- the fields alphabetical in Core (C2). A field of the extension wins, as
 -- 'Map.union' has it on the `Can` side.
@@ -571,7 +599,10 @@ recordOf fields ext =
             Can.TVar name -> Can.TRecord canFields (Just name)
             _ -> error "Used toNodeTypes on a record type that is not well-formed"
     )
-    (Core.TRecord merged row)
+    ( case (row, Core.recordAlias (_bothCore ext)) of
+        (Nothing, Just alias) -> Core.namedRecord alias merged
+        _ -> Core.TRecord merged row
+    )
     (Just (merged, row))
     Nothing
   where
@@ -605,7 +636,7 @@ collectTypeVarNames visited tipe taken =
           recurse real =<< foldrM recurse taken (map snd args)
         AppN _ _ args -> foldrM recurse taken args
         FunN a b -> recurse b =<< recurse a taken
-        EmptyRecordN -> return taken
+        EmptyRecordN _ -> return taken
         RecordN fields ext ->
           recurse ext =<< foldrM recurse taken (Map.elems fields)
 
@@ -647,7 +678,12 @@ variableToCanType variable =
         do
           canArgs <- traverse (traverse variableToCanType) args
           canType <- variableToCanType realVariable
-          return (Can.TAlias home name canArgs (Can.Filled canType))
+          nominal <- liftIO (isRefined <$> rowEnd realVariable)
+          return $
+            case canType of
+              -- the record's own row end already names it
+              Can.TAlias h n _ inner | h == home && n == name -> Can.TAlias home name canArgs inner
+              _ -> Can.TAlias home name canArgs (Can.Filled nominal canType)
       Error ->
         error "cannot handle Error types in variableToCanType"
 
@@ -660,20 +696,27 @@ termToCanType term =
       Can.TLambda
         <$> variableToCanType a
         <*> variableToCanType b
-    EmptyRecord1 ->
+    EmptyRecord1 _ ->
       return $ Can.TRecord Map.empty Nothing
     Record1 fields extension ->
       do
         canFields <- traverse fieldToCanType fields
         canExt <- Type.iteratedDealias <$> variableToCanType extension
+        end <- liftIO (rowEnd extension)
+        let record =
+              case canExt of
+                Can.TRecord subFields subExt ->
+                  Can.TRecord (Map.union subFields canFields) subExt
+                Can.TVar name ->
+                  Can.TRecord canFields (Just name)
+                _ ->
+                  error "Used toAnnotation on a type that is not well-formed"
         return $
-          case canExt of
-            Can.TRecord subFields subExt ->
-              Can.TRecord (Map.union subFields canFields) subExt
-            Can.TVar name ->
-              Can.TRecord canFields (Just name)
-            _ ->
-              error "Used toAnnotation on a type that is not well-formed"
+          -- a record whose row ends in a nominal alias is that alias's value,
+          -- and an interface says so (Dnene68)
+          case end of
+            Just (Refined home name) -> Can.TAlias home name [] (Can.Filled True record)
+            _ -> record
 
 fieldToCanType :: Variable -> StateT NameState IO Can.FieldType
 fieldToCanType variable =
@@ -788,22 +831,27 @@ termToErrorType term =
               ET.Lambda arg arg1 (arg2 : others)
             _ ->
               ET.Lambda arg result []
-    EmptyRecord1 ->
+    EmptyRecord1 _ ->
       return $ ET.Record Map.empty ET.Closed
     Record1 fields extension ->
       do
         errFields <- traverse variableToErrorType fields
         errExt <- ET.iteratedDealias <$> variableToErrorType extension
+        end <- liftIO (rowEnd extension)
+        let record =
+              case errExt of
+                ET.Record subFields subExt ->
+                  ET.Record (Map.union subFields errFields) subExt
+                ET.FlexVar ext ->
+                  ET.Record errFields (ET.FlexOpen ext)
+                ET.RigidVar ext ->
+                  ET.Record errFields (ET.RigidOpen ext)
+                _ ->
+                  error "Used toErrorType on a type that is not well-formed"
         return $
-          case errExt of
-            ET.Record subFields subExt ->
-              ET.Record (Map.union subFields errFields) subExt
-            ET.FlexVar ext ->
-              ET.Record errFields (ET.FlexOpen ext)
-            ET.RigidVar ext ->
-              ET.Record errFields (ET.RigidOpen ext)
-            _ ->
-              error "Used toErrorType on a type that is not well-formed"
+          case end of
+            Just (Refined home name) -> ET.Alias home name [] record
+            _ -> record
 
 -- MANAGE FRESH VARIABLE NAMES
 
@@ -1020,7 +1068,7 @@ varNames visited register var takenNames =
                 foldrM recurse takenNames args
               Fun1 arg body ->
                 recurse arg =<< recurse body takenNames
-              EmptyRecord1 ->
+              EmptyRecord1 _ ->
                 return takenNames
               Record1 fields extension ->
                 recurse extension
@@ -1046,3 +1094,25 @@ addName index givenName var makeContent takenNames =
             if same
               then return takenNames
               else addName (index + 1) givenName var makeContent takenNames
+
+
+-- ROW ENDS
+
+-- | Where a record's row ends, followed through the records a row is kept
+-- as after meeting an open one: 'Nothing' for an open row or anything that
+-- is not a record.
+rowEnd :: Variable -> IO (Maybe Closure)
+rowEnd var =
+  do
+    Descriptor content _ _ _ <- UF.get var
+    case content of
+      Structure (EmptyRecord1 closure) -> return (Just closure)
+      Structure (Record1 _ ext) -> rowEnd ext
+      Alias _ _ _ real -> rowEnd real
+      _ -> return Nothing
+
+isRefined :: Maybe Closure -> Bool
+isRefined end =
+  case end of
+    Just (Refined _ _) -> True
+    _ -> False

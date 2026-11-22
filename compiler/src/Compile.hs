@@ -31,6 +31,7 @@ import Nitpick.PatternMatches qualified as PatternMatches
 import Reporting.Annotation qualified as A
 import Reporting.Error qualified as E
 import Reporting.Error.Literal qualified as Literal
+import Reporting.Error.Type qualified as TypeError
 import Reporting.Render.Type.Localizer qualified as Localizer
 import Reporting.Result qualified as R
 import System.Environment qualified as Env
@@ -65,7 +66,7 @@ compile platform application pkg ifaces modul =
     -- everything downstream of it must see the same ids.
     canonical <- NodeId.number <$> canonicalize pkg ifaces modul
     () <- checkCapabilities application pkg ifaces canonical
-    Type.Solved solved nodeTypes coreNodeTypes defaults literalWidths <- typeCheck modul canonical
+    Type.Solved solved nodeTypes coreNodeTypes defaults literalWidths <- typeCheck ifaces modul canonical
     () <- checkNodeTypes canonical nodeTypes
     -- Before the annotations, because half of one may come from it: an
     -- unannotated definition's open constraints are the elaborator's answer
@@ -150,13 +151,44 @@ canonicalize pkg ifaces modul =
     Left errors ->
       Left $ E.BadNames errors
 
-typeCheck :: Src.Module -> Can.Module -> Either E.Error Type.Solved
-typeCheck modul canonical =
+typeCheck :: Map.Map ModuleName.Raw I.Interface -> Src.Module -> Can.Module -> Either E.Error Type.Solved
+typeCheck ifaces modul canonical =
   case unsafePerformIO (Type.run =<< Type.constrain canonical) of
     Right solved ->
       Right solved
     Left errors ->
-      Left (E.BadTypes (Localizer.fromModule modul) errors)
+      Left (E.BadTypes (Localizer.fromModule modul) (nominals ifaces canonical) errors)
+
+-- | The nominal aliases a type error may be about (geng-lang
+-- @m4-refine-t1.md@ Dnene68): the module's own and its imports', each with
+-- its invariant as written, and the module's own top-level definitions.
+nominals :: Map.Map ModuleName.Raw I.Interface -> Can.Module -> TypeError.Nominals
+nominals ifaces canonical =
+  TypeError.Nominals
+    { TypeError._nominalInvariants =
+        Map.fromList $
+          [ ((Can._name canonical, name), Can._ar_source <$> refinement)
+          | (name, Can.Alias _ _ refinement elements) <- Map.toList (Can._aliases canonical),
+            Maybe.isJust refinement || not (null elements)
+          ]
+            ++ [ ((ModuleName.Canonical (I._home iface) raw, name), Can._ar_source <$> refinement)
+               | (raw, iface) <- Map.toList ifaces,
+                 (name, iAlias) <- Map.toList (I._aliases iface),
+                 let Can.Alias _ _ refinement elements = case iAlias of I.PublicAlias a -> a; I.PrivateAlias a -> a,
+                 Maybe.isJust refinement || not (null elements)
+               ],
+      TypeError._nominalOwn = Map.fromList [(name, ()) | name <- declared (Can._decls canonical)]
+    }
+  where
+    declared decls =
+      case decls of
+        Can.Declare def rest -> defName def : declared rest
+        Can.DeclareRec def defs rest -> defName def : map defName defs ++ declared rest
+        Can.SaveTheEnvironment -> []
+    defName def =
+      case def of
+        Can.Def _ (A.At _ name) _ _ -> name
+        Can.TypedDef (A.At _ name) _ _ _ _ _ -> name
 
 -- | Pick an instance for every class-method call (@docs/m1b-classes.md@ §G23).
 --

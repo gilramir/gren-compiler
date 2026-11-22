@@ -47,16 +47,16 @@ spec = do
 
   describe "aliases" $ do
     it "expands a filled alias" $
-      lowerType (Can.TAlias home "Meters" [] (Can.Filled intT))
+      lowerType (Can.TAlias home "Meters" [] (Can.Filled False intT))
         `shouldBe` core intT
 
     it "expands a holey alias, substituting its arguments" $
       lowerType
-        (Can.TAlias home "Pair" [("a", intT)] (Can.Holey (Can.TLambda (Can.TVar "a") (Can.TVar "a"))))
+        (Can.TAlias home "Pair" [("a", intT)] (Can.Holey False (Can.TLambda (Can.TVar "a") (Can.TVar "a"))))
         `shouldBe` Core.TFun [core intT] (core intT)
 
     it "expands an alias nested inside another type" $
-      lowerType (Can.TType home "Array" [Can.TAlias home "Meters" [] (Can.Filled intT)])
+      lowerType (Can.TType home "Array" [Can.TAlias home "Meters" [] (Can.Filled False intT)])
         `shouldBe` Core.TCon (qual "Array") [core intT]
 
   describe "records" $ do

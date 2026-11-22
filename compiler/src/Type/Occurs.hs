@@ -40,7 +40,7 @@ occursHelp seen var foundCycle =
                 Fun1 a b ->
                   occursHelp newSeen a
                     =<< occursHelp newSeen b foundCycle
-                EmptyRecord1 ->
+                EmptyRecord1 _ ->
                   return foundCycle
                 Record1 fields ext ->
                   occursHelp newSeen ext

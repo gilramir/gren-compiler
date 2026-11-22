@@ -116,7 +116,7 @@ refineAliases module_ env0 =
           (ctype, refinement) <- Type.canonicalizeAliasBody True (Type.elementAliasesPlain elements env) name plain
           Result.ok $
             case refinement of
-              Just _ -> Env.Env home vs (Map.insert name (Env.Specific home (Env.Alias (length args) home (map A.toValue args) ctype refinement)) ts) cs bs cls ms qvs qts qcs qcls qms sigs mss
+              Just _ -> Env.Env home vs (Map.insert name (Env.Specific home (Env.Alias (length args) home (map A.toValue args) ctype refinement (Maybe.isJust refinement || not (null elements)))) ts) cs bs cls ms qvs qts qcs qcls qms sigs mss
               Nothing -> env
    in foldM refined env0 (Graph.flattenSCCs (Graph.stronglyConnComp (map toNode (fmap snd (Src._aliases module_)))))
 
@@ -305,7 +305,7 @@ addAlias env@(Env.Env home vs ts cs bs cls ms qvs qts qcs qcls qms sigs mss) scc
         args <- checkAliasFreeVars alias
         (plain, elements) <- Type.aliasFieldElements env (length args) name tipe
         (ctype, refinement) <- Type.canonicalizeAliasBody False (Type.elementAliasesPlain elements env) name plain
-        let one = Env.Specific home (Env.Alias (length args) home args ctype refinement)
+        let one = Env.Specific home (Env.Alias (length args) home args ctype refinement (Maybe.isJust refinement || not (null elements)))
         let ts1 = Map.insert name one ts
         Result.ok $ Env.Env home vs ts1 cs bs cls ms qvs qts qcs qcls qms sigs mss
     Graph.CyclicSCC [] ->

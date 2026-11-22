@@ -409,12 +409,18 @@ unifyStructure context flatType content otherContent =
             subUnify arg1 arg2
             subUnify res1 res2
             merge context otherContent
-        (EmptyRecord1, EmptyRecord1) ->
-          merge context otherContent
-        (Record1 fields ext, EmptyRecord1)
+        (EmptyRecord1 closure1, EmptyRecord1 closure2) ->
+          -- where two closed records came from (geng-lang
+          -- @m4-refine-t1.md@ Dnene68): a literal is whatever it meets, a
+          -- record written out is never a nominal alias's, and two nominal
+          -- aliases are two types
+          case meetClosures closure1 closure2 of
+            Just closure -> merge context (Structure (EmptyRecord1 closure))
+            Nothing -> mismatch
+        (Record1 fields ext, EmptyRecord1 _)
           | Map.null fields ->
               subUnify ext (_second context)
-        (EmptyRecord1, Record1 fields ext)
+        (EmptyRecord1 _, Record1 fields ext)
           | Map.null fields ->
               subUnify (_first context) ext
         (Record1 fields1 ext1, Record1 fields2 ext2) ->
@@ -522,3 +528,14 @@ gatherFields fields variable =
         gatherFields fields var
       _ ->
         return (RecordStructure fields variable)
+
+
+-- | Two closed records' ends met: 'Nothing' when they cannot be one.
+meetClosures :: Closure -> Closure -> Maybe Closure
+meetClosures a b =
+  case (a, b) of
+    (Born, other) -> Just other
+    (other, Born) -> Just other
+    (Written, Written) -> Just Written
+    (Refined h1 n1, Refined h2 n2) | h1 == h2 && n1 == n2 -> Just a
+    _ -> Nothing

@@ -519,7 +519,7 @@ sweepType mark tipe =
     VarN var -> sweepVar mark var
     AppN _ _ args -> mapM_ (sweepType mark) args
     FunN arg result -> sweepType mark arg >> sweepType mark result
-    EmptyRecordN -> return ()
+    EmptyRecordN _ -> return ()
     RecordN fields ext ->
       mapM_ (sweepType mark) (Map.elems fields) >> sweepType mark ext
 
@@ -628,8 +628,12 @@ adjustRankContent youngMark visitMark groupRank content =
               foldM (\rank arg -> max rank <$> go arg) outermostRank args
             Fun1 arg result ->
               max <$> go arg <*> go result
-            EmptyRecord1 ->
-              -- THEORY: an empty record never needs to get generalized
+            EmptyRecord1 _ ->
+              -- THEORY: an empty record never needs to get generalized. A
+              -- literal's ('Born', geng-lang @m4-refine-t1.md@ Dnene68) is
+              -- shared by every use of a generalized definition, so a
+              -- literal that becomes an alias's anywhere is the alias's
+              -- where it is written, and asked there.
               return outermostRank
             Record1 fields extension ->
               do
@@ -698,8 +702,8 @@ typeToVar closed rank pools aliasDict tipe =
             fieldVars <- traverse go fields
             extVar <- go ext
             register rank pools (Structure (Record1 fieldVars extVar))
-        EmptyRecordN ->
-          register rank pools emptyRecord1
+        EmptyRecordN closure ->
+          register rank pools (emptyRecord1 closure)
 
 -- CLOSED ALIASES
 
@@ -735,8 +739,11 @@ closedKey tipe =
     AliasN home name args _ -> KAlias home name <$> traverse (closedKey . snd) args
     AppN home name args -> KApp home name <$> traverse closedKey args
     FunN a b -> KFun <$> closedKey a <*> closedKey b
-    RecordN fields EmptyRecordN -> KRecord <$> traverse (traverse closedKey) (Map.toList fields)
-    EmptyRecordN -> Just (KRecord [])
+    -- only a record written out is shared: a literal's and a nominal
+    -- alias's row ends are their own (Dnene68)
+    RecordN fields (EmptyRecordN Written) -> KRecord <$> traverse (traverse closedKey) (Map.toList fields)
+    EmptyRecordN Written -> Just (KRecord [])
+    EmptyRecordN _ -> Nothing
     RecordN _ _ -> Nothing
     VarN _ -> Nothing
     PlaceHolder _ -> Nothing
@@ -786,7 +793,7 @@ closedType tipe =
     AppN _ _ args -> all closedType args
     FunN a b -> closedType a && closedType b
     RecordN fields ext -> all closedType fields && closedType ext
-    EmptyRecordN -> True
+    EmptyRecordN _ -> True
     PlaceHolder _ -> True
     VarN _ -> False
 
@@ -822,8 +829,8 @@ closedToVar closed aliasDict tipe =
             fieldVars <- traverse go fields
             extVar <- go ext
             shared (Structure (Record1 fieldVars extVar))
-        EmptyRecordN ->
-          shared emptyRecord1
+        EmptyRecordN closure ->
+          shared (emptyRecord1 closure)
         PlaceHolder name ->
           return (aliasDict ! name)
         VarN var ->
@@ -837,9 +844,9 @@ register rank pools content =
     MVector.modify pools (var :) rank
     return var
 
-emptyRecord1 :: Content
-emptyRecord1 =
-  Structure EmptyRecord1
+emptyRecord1 :: Closure -> Content
+emptyRecord1 closure =
+  Structure (EmptyRecord1 closure)
 
 -- SOURCE TYPE TO VARIABLE
 
@@ -887,18 +894,30 @@ srcTypeToVar rank pools flexVars srcType =
             fieldVars <- traverse (srcFieldTypeToVar rank pools flexVars) fields
             extVar <-
               case maybeExt of
-                Nothing -> register rank pools emptyRecord1
+                Nothing -> register rank pools (emptyRecord1 Written)
                 Just ext -> return (flexVars ! ext)
             register rank pools (Structure (Record1 fieldVars extVar))
         Can.TAlias home name args aliasType ->
           do
             argVars <- traverse (traverse go) args
+            let body nominal vars tipe =
+                  case tipe of
+                    -- a nominal alias's record ends its row in the alias
+                    -- (geng-lang @m4-refine-t1.md@ Dnene68)
+                    Can.TRecord fields Nothing
+                      | nominal ->
+                          do
+                            fieldVars <- traverse (srcFieldTypeToVar rank pools vars) fields
+                            extVar <- register rank pools (emptyRecord1 (Refined home name))
+                            register rank pools (Structure (Record1 fieldVars extVar))
+                    _ ->
+                      srcTypeToVar rank pools vars tipe
             aliasVar <-
               case aliasType of
-                Can.Holey tipe ->
-                  srcTypeToVar rank pools (Map.fromList argVars) tipe
-                Can.Filled tipe ->
-                  go tipe
+                Can.Holey nominal tipe ->
+                  body nominal (Map.fromList argVars) tipe
+                Can.Filled nominal tipe ->
+                  body nominal flexVars tipe
 
             register rank pools (Alias home name argVars aliasVar)
 
@@ -1001,7 +1020,7 @@ restoreContent content =
           do
             restore arg
             restore result
-        EmptyRecord1 ->
+        EmptyRecord1 _ ->
           return ()
         Record1 fields ext ->
           do
@@ -1023,7 +1042,7 @@ traverseFlatType f flatType =
       liftM (App1 home name) (traverse f args)
     Fun1 a b ->
       liftM2 Fun1 (f a) (f b)
-    EmptyRecord1 ->
-      pure EmptyRecord1
+    EmptyRecord1 closure ->
+      pure (EmptyRecord1 closure)
     Record1 fields ext ->
       liftM2 Record1 (traverse f fields) (f ext)

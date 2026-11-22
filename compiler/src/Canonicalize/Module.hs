@@ -811,8 +811,8 @@ endsInTask tipe =
   case tipe of
     Can.TLambda _ result -> endsInTask result
     Can.TType home typeName _ -> home == ModuleName.taskInternal && typeName == Name.task
-    Can.TAlias _ _ _ (Can.Holey aliased) -> endsInTask aliased
-    Can.TAlias _ _ _ (Can.Filled aliased) -> endsInTask aliased
+    Can.TAlias _ _ _ (Can.Holey _ aliased) -> endsInTask aliased
+    Can.TAlias _ _ _ (Can.Filled _ aliased) -> endsInTask aliased
     _ -> False
 
 toNodeTwo :: Name.Name -> [arg] -> Can.Def -> Expr.FreeLocals -> NodeTwo

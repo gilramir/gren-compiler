@@ -491,7 +491,7 @@ constrainRecord rtv region fields expected =
     dict <- traverse (constrainField rtv) fields
 
     let getType (_, t, _) = t
-    let recordType = RecordN (Map.mapKeys A.toValue (Map.map getType dict)) EmptyRecordN
+    let recordType = RecordN (Map.mapKeys A.toValue (Map.map getType dict)) (EmptyRecordN Born)
     let recordCon = CEqual region Record recordType expected
 
     let vars = Map.foldr (\(v, _, _) vs -> v : vs) [] dict

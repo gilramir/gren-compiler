@@ -134,6 +134,6 @@ isBasics :: Name.Name -> Can.Type -> Bool
 isBasics name tipe =
   case tipe of
     Can.TType home n [] -> home == ModuleName.basics && n == name
-    Can.TAlias _ _ _ (Can.Filled inner) -> isBasics name inner
-    Can.TAlias _ _ _ (Can.Holey inner) -> isBasics name inner
+    Can.TAlias _ _ _ (Can.Filled _ inner) -> isBasics name inner
+    Can.TAlias _ _ _ (Can.Holey _ inner) -> isBasics name inner
     _ -> False

@@ -369,9 +369,13 @@ data Type
   | TAlias ModuleName.Canonical Name [(Name, Type)] AliasType
   deriving (Eq, Show)
 
+-- | An alias's body, with whether the alias is nominal: refined, by an
+-- invariant or by its fields' elements (geng-lang @m4-refine-t1.md@
+-- Dnene68). A nominal alias of a closed record is a type of its own in the
+-- type checker: a record becomes one only where it is built as one.
 data AliasType
-  = Holey Type
-  | Filled Type
+  = Holey Bool Type
+  | Filled Bool Type
   deriving (Eq, Show)
 
 data FieldType = FieldType {-# UNPACK #-} !Word16 Type
@@ -894,15 +898,17 @@ instance Binary Type where
 instance Binary AliasType where
   put aliasType =
     case aliasType of
-      Holey tipe -> putWord8 0 >> put tipe
-      Filled tipe -> putWord8 1 >> put tipe
+      Holey nominal tipe -> putWord8 (if nominal then 2 else 0) >> put tipe
+      Filled nominal tipe -> putWord8 (if nominal then 3 else 1) >> put tipe
 
   get =
     do
       n <- getWord8
       case n of
-        0 -> liftM Holey get
-        1 -> liftM Filled get
+        0 -> liftM (Holey False) get
+        1 -> liftM (Filled False) get
+        2 -> liftM (Holey True) get
+        3 -> liftM (Filled True) get
         _ -> fail "binary encoding of AliasType was corrupted"
 
 instance Binary FieldType where

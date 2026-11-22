@@ -46,7 +46,7 @@ data Error
   = BadSyntax Syntax.Error
   | BadImports (NE.List Import.Error)
   | BadNames (OneOrMore.OneOrMore Canonicalize.Error)
-  | BadTypes L.Localizer (NE.List Type.Error)
+  | BadTypes L.Localizer Type.Nominals (NE.List Type.Error)
   | BadInstances L.Localizer (NE.List Instance.Error)
   | BadMains L.Localizer (OneOrMore.OneOrMore Main.Error)
   | BadCapabilities (NE.List Capability.Error)
@@ -65,8 +65,8 @@ toReports source err =
       fmap (Import.toReport source) errs
     BadNames errs ->
       fmap (Canonicalize.toReport source) (OneOrMore.destruct NE.List errs)
-    BadTypes localizer errs ->
-      fmap (Type.toReport source localizer) errs
+    BadTypes localizer nominals errs ->
+      fmap (Type.toReport source localizer nominals) errs
     BadInstances localizer errs ->
       fmap (Instance.toReport localizer source) errs
     BadMains localizer errs ->

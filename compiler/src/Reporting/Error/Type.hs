@@ -14,11 +14,13 @@ module Reporting.Error.Type
     typeReplace,
     ptypeReplace,
     -- make reports
+    Nominals (..),
     toReport,
   )
 where
 
 import AST.Canonical qualified as Can
+import Data.Char qualified as Char
 import Data.Index qualified as Index
 import Data.List qualified as List
 import Data.Map qualified as Map
@@ -141,11 +143,15 @@ ptypeReplace expectation tipe =
 
 -- TO REPORT
 
-toReport :: Code.Source -> L.Localizer -> Error -> Report.Report
-toReport source localizer err =
+toReport :: Code.Source -> L.Localizer -> Nominals -> Error -> Report.Report
+toReport source localizer nominals err =
   case err of
     BadExpr region category actualType expected ->
-      toExprReport source localizer region category actualType expected
+      case nominalMismatch nominals actualType (wantedType expected) of
+        Just mismatch ->
+          toNominalReport source localizer nominals region category expected mismatch
+        Nothing ->
+          toExprReport source localizer region category actualType expected
     BadPattern region category tipe expected ->
       toPatternReport source localizer region category tipe expected
     InfiniteType region name overallType ->
@@ -1852,3 +1858,193 @@ toInfiniteReport source localizer region name overallType =
               "to get unstuck!"
           ]
       )
+
+
+-- NOMINAL ALIASES
+
+-- | What the reporter knows of nominal aliases, refined record aliases
+-- (geng-lang @m4-refine-t1.md@ Dnene68): each one the module can see, by
+-- its home and name, with its invariant as written (nothing for one refined
+-- only on its fields' elements), and the module's own top-level
+-- definitions, any of which can say in its type that it answers one.
+data Nominals = Nominals
+  { _nominalInvariants :: Map.Map (ModuleName.Canonical, Name.Name) (Maybe String),
+    _nominalOwn :: Map.Map Name.Name ()
+  }
+
+-- | A nominal alias wanted where a record of its shape was given, or given
+-- where a record of its shape was wanted.
+data NominalMismatch = NominalMismatch
+  { _nmAlias :: (ModuleName.Canonical, Name.Name),
+    -- | The other side: the record, or another alias of the shape.
+    _nmOther :: T.Type,
+    -- | The alias is what was wanted.
+    _nmWanted :: Bool
+  }
+
+wantedType :: Expected T.Type -> T.Type
+wantedType expected =
+  case expected of
+    NoExpectation t -> t
+    FromContext _ _ t -> t
+    FromAnnotation _ _ _ t -> t
+
+-- | Where two types differ only in a nominal alias, the first such place,
+-- walking both at once.
+nominalMismatch :: Nominals -> T.Type -> T.Type -> Maybe NominalMismatch
+nominalMismatch nominals actual expected =
+  let nominal t =
+        case t of
+          T.Alias home name _ _ | Map.member (home, name) (_nominalInvariants nominals) -> Just (home, name)
+          T.Alias _ _ _ real -> nominal real
+          _ -> Nothing
+      plain t =
+        case t of
+          T.Alias home name _ real | not (Map.member (home, name) (_nominalInvariants nominals)) -> plain real
+          _ -> t
+      body t =
+        case t of
+          T.Alias _ _ _ real -> body real
+          _ -> t
+      a = nominal actual
+      e = nominal expected
+   in if a /= e && sameShape nominals (body actual) (body expected)
+        then case (e, a) of
+          (Just alias, _) -> Just (NominalMismatch alias actual True)
+          (Nothing, Just alias) -> Just (NominalMismatch alias expected False)
+          _ -> Nothing
+        else case (plain actual, plain expected) of
+          (T.Lambda a1 b1 cs1, T.Lambda a2 b2 cs2) ->
+            firstJust (zipWith (nominalMismatch nominals) (a1 : b1 : cs1) (a2 : b2 : cs2))
+          (T.Type h1 n1 args1, T.Type h2 n2 args2)
+            | h1 == h2 && n1 == n2 -> firstJust (zipWith (nominalMismatch nominals) args1 args2)
+          (T.Record fields1 _, T.Record fields2 _) ->
+            firstJust (Map.elems (Map.intersectionWith (nominalMismatch nominals) fields1 fields2))
+          _ ->
+            Nothing
+
+firstJust :: [Maybe a] -> Maybe a
+firstJust found =
+  case [x | Just x <- found] of
+    x : _ -> Just x
+    [] -> Nothing
+
+-- | Two types alike field for field, a nominal alias in either only alike
+-- the same alias.
+sameShape :: Nominals -> T.Type -> T.Type -> Bool
+sameShape nominals a b =
+  case (a, b) of
+    (T.Alias h1 n1 _ r1, T.Alias h2 n2 _ r2)
+      | h1 == h2 && n1 == n2 -> True
+      | isNominal h1 n1 || isNominal h2 n2 -> False
+      | otherwise -> sameShape nominals r1 r2
+    (T.Alias h n _ r, _) -> not (isNominal h n) && sameShape nominals r b
+    (_, T.Alias h n _ r) -> not (isNominal h n) && sameShape nominals a r
+    (T.Record f1 e1, T.Record f2 e2) ->
+      Map.keys f1 == Map.keys f2
+        && and (Map.elems (Map.intersectionWith (sameShape nominals) f1 f2))
+        && sameExtension e1 e2
+    (T.Type h1 n1 args1, T.Type h2 n2 args2) ->
+      h1 == h2 && n1 == n2 && length args1 == length args2 && and (zipWith (sameShape nominals) args1 args2)
+    (T.Lambda a1 b1 cs1, T.Lambda a2 b2 cs2) ->
+      length cs1 == length cs2 && and (zipWith (sameShape nominals) (a1 : b1 : cs1) (a2 : b2 : cs2))
+    (T.FlexVar x, T.FlexVar y) -> x == y
+    (T.RigidVar x, T.RigidVar y) -> x == y
+    (T.FlexSuper _ x, T.FlexSuper _ y) -> x == y
+    (T.RigidSuper _ x, T.RigidSuper _ y) -> x == y
+    _ -> False
+  where
+    isNominal h n = Map.member (h, n) (_nominalInvariants nominals)
+    sameExtension e1 e2 =
+      case (e1, e2) of
+        (T.Closed, T.Closed) -> True
+        (T.FlexOpen x, T.FlexOpen y) -> x == y
+        (T.RigidOpen x, T.RigidOpen y) -> x == y
+        _ -> False
+
+-- | @REFINED TYPE NEEDED@: what was wanted, what was given and where it came from,
+-- the alias's invariant, and how to give one.
+toNominalReport :: Code.Source -> L.Localizer -> Nominals -> A.Region -> Category -> Expected T.Type -> NominalMismatch -> Report.Report
+toNominalReport source localizer nominals exprRegion category expected (NominalMismatch (home, name) other wanted) =
+  let alias = Name.toChars name
+      quoted = "`" <> alias <> "`"
+      title =
+        if wanted
+          then "REFINED TYPE NEEDED"
+          else "RECORD NEEDED"
+      (region, highlight) =
+        case expected of
+          FromContext r _ _ -> (r, Just exprRegion)
+          _ -> (exprRegion, Nothing)
+      otherDoc = D.indent 4 (D.dullyellow (T.toDoc localizer RT.None other))
+      intro =
+        case (expected, wanted) of
+          (FromContext _ (CallArg (FuncName f) _) _, True) ->
+            "`" <> Name.toChars f <> "` needs " <> article' <> quoted <> ", but this argument is a record of the same shape:"
+          (FromAnnotation f _ _ _, True) ->
+            "The type of `" <> Name.toChars f <> "` says this is " <> article' <> quoted <> ", but it is a record of the same shape:"
+          (_, True) ->
+            "This is used as " <> article' <> quoted <> ", but it is a record of the same shape:"
+          (FromContext _ (CallArg (FuncName f) _) _, False) ->
+            "`" <> Name.toChars f <> "` needs a record, but this argument is " <> article' <> quoted <> ":"
+          (_, False) ->
+            "This is used as a record, but it is " <> article' <> quoted <> ":"
+      article' :: String
+      article' = if take 1 (map Char.toLower alias) `elem` ["a", "e", "i", "o", "u"] then "an " else "a "
+      origin =
+        case category of
+          CallResult (FuncName f) -> Just ("`" <> Name.toChars f <> "` answers")
+          Local x -> Just ("`" <> shownLocal x <> "` is")
+          Foreign x -> Just ("`" <> Name.toChars x <> "` is")
+          _ -> Nothing
+      fields =
+        case T.iteratedDealias other of
+          T.Record fs _ -> Map.keys fs
+          _ -> []
+      built var =
+        "{ " <> List.intercalate ", " [Name.toChars f <> " = " <> var <> "." <> Name.toChars f | f <- fields] <> " }"
+      keeps =
+        case Map.findWithDefault Nothing (home, name) (_nominalInvariants nominals) of
+          Just invariant ->
+            [ D.reflow (capital article' <> quoted <> " is more than its shape: every one must keep"),
+              D.indent 4 (D.dullyellow (D.fromChars invariant)),
+              D.reflow ("and a record becomes " <> article' <> quoted <> " only where it is built as one, so that this can be checked there.")
+            ]
+          Nothing ->
+            [ D.reflow (capital article' <> quoted <> " is more than its shape: what its fields' elements must be holds of every one, and a record becomes " <> article' <> quoted <> " only where it is built as one, so that this can be checked there.")
+            ]
+      hint =
+        case category of
+          CallResult (FuncName f)
+            | Map.member f (_nominalOwn nominals) ->
+                [ D.reflow ("Hint: If `" <> Name.toChars f <> "` makes " <> article' <> quoted <> ", say so in its type, so that it answers " <> article' <> quoted <> " and its record is checked where it is built, inside `" <> Name.toChars f <> "`.")
+                ]
+          Local x | not (null fields) ->
+            [ D.reflow ("Hint: Build " <> article' <> quoted <> " from it, and the check happens where you build it:"),
+              D.indent 4 (D.dullyellow (D.fromChars (built (shownLocal x))))
+            ]
+          _ | not (null fields) ->
+            [ D.reflow ("Hint: Build " <> article' <> quoted <> " from it, and the check happens where you build it:"),
+              D.indent 4 (D.dullyellow (D.fromChars (built "r"))),
+              D.reflow $
+                case category of
+                  CallResult (FuncName f) -> "where `r` is what `" <> Name.toChars f <> "` answers."
+                  _ -> "where `r` is the record."
+            ]
+          _ ->
+            []
+      details =
+        if wanted
+          then
+            maybe [] (\o -> [D.reflow (o <> ":"), otherDoc]) origin
+              ++ keeps
+              ++ hint
+          else
+            [ D.reflow (quoted <> " is a type of its own, and is not a record of its shape: take what you need from its fields, " <> built "s" <> " with `s` the " <> quoted <> ".")
+            ]
+      capital word =
+        case word of
+          c : rest -> Char.toUpper c : rest
+          [] -> []
+   in Report.Report title exprRegion [] $
+        Code.toSnippet source region highlight (D.reflow intro, D.stack details)

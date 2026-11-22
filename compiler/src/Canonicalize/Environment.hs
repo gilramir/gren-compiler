@@ -110,9 +110,12 @@ data Var
 -- TYPES
 
 data Type
-  = -- | Its arity, home, variables and body, and its name and predicate when
-    -- it is refined (geng-lang @m4-refine.md@ §RF35, D872).
-    Alias Int ModuleName.Canonical [Name.Name] Can.Type (Maybe Can.AliasRefinement)
+  = -- | Its arity, home, variables and body, its name and predicate when it
+    -- is refined (geng-lang @m4-refine.md@ §RF35, D872), and whether it is
+    -- nominal, refined by an invariant or by its fields' elements
+    -- (@m4-refine-t1.md@ Dnene68), which stays when the predicate is set
+    -- aside ('Canonicalize.Type.elementAliasesPlain').
+    Alias Int ModuleName.Canonical [Name.Name] Can.Type (Maybe Can.AliasRefinement) Bool
   | Union Int ModuleName.Canonical
 
 -- METHODS

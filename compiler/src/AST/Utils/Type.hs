@@ -28,9 +28,9 @@ delambda tipe =
 dealias :: [(Name.Name, Type)] -> AliasType -> Type
 dealias args aliasType =
   case aliasType of
-    Holey tipe ->
+    Holey _ tipe ->
       dealiasHelp (Map.fromList args) tipe
-    Filled tipe ->
+    Filled _ tipe ->
       tipe
 
 -- | Replace type variables by types.

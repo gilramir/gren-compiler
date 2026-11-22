@@ -452,8 +452,8 @@ mentionsSelf ctx tipe =
     Can.TAlias _ _ args aliased ->
       any (mentionsSelf ctx . snd) args
         || case aliased of
-          Can.Holey t -> mentionsSelf ctx t
-          Can.Filled t -> mentionsSelf ctx t
+          Can.Holey _ t -> mentionsSelf ctx t
+          Can.Filled _ t -> mentionsSelf ctx t
 
 fieldType :: Can.FieldType -> Can.Type
 fieldType (Can.FieldType _ tipe) =
