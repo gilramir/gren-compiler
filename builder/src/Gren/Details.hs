@@ -145,12 +145,23 @@ data Dependency = Dependency
 -- project has more than one entrypoint: @geng make A@ then @geng make B@ then
 -- @geng make A@ again, where B's build changed an interface that A's modules
 -- had already been compiled against. Reason (1) sees nothing there at all.
+--
+-- (3) '_interface' and '_core' are the fingerprints of the @.greni@ and
+-- @.grenc@ this build wrote, so the files on disk are believed only if they
+-- are the ones a finished build recorded (geng-lang review-2026-11-21 B1, B3).
+-- A build that wrote a module's new interface and died before @d.dat@ left
+-- that interface on disk, and the next build compared against it, found it
+-- the same, and left the module's importers compiled against the old one;
+-- and a truncated @.grenc@ can decode as a smaller module. 'Nothing' is a
+-- module no finished build recorded.
 data Local = Local
   { _path :: FilePath,
     _source :: Fingerprint,
     _deps :: [ModuleName.Raw],
     _lastChange :: BuildID,
-    _lastCompile :: BuildID
+    _lastCompile :: BuildID,
+    _interface :: Maybe Fingerprint,
+    _core :: Maybe Fingerprint
   }
 
 data Foreign
@@ -948,7 +959,7 @@ instance Binary ValidOutline where
         _ -> fail "binary encoding of ValidOutline was corrupted"
 
 instance Binary Local where
-  put (Local a b c d e) = put a >> put b >> put c >> put d >> put e
+  put (Local a b c d e f g) = put a >> put b >> put c >> put d >> put e >> put f >> put g
   get =
     do
       a <- get
@@ -956,7 +967,9 @@ instance Binary Local where
       c <- get
       d <- get
       e <- get
-      return (Local a b c d e)
+      f <- get
+      g <- get
+      return (Local a b c d e f g)
 
 instance Binary Foreign where
   get = liftM2 Foreign get get

@@ -419,22 +419,99 @@ detectCycles sccs =
           Can.Declare def <$> detectCycles otherSccs
         Graph.CyclicSCC subNodes ->
           do
-            defs <- traverse detectBadCycles (Graph.stronglyConnComp subNodes)
+            checked <- concat <$> traverse detectBadCycles (Graph.stronglyConnComp (map (throughCalls subNodes) subNodes))
+            let defs = List.sortOn (asBefore subNodes) checked
             case defs of
               [] -> detectCycles otherSccs
               d : ds -> Can.DeclareRec d ds <$> detectCycles otherSccs
 
-detectBadCycles :: Graph.SCC Can.Def -> Result i w Can.Def
+-- | Phase two's edges, within one group: what a definition reads while it
+-- runs, which is the values it names outside a lambda and the functions of
+-- the group it calls there with all their arguments, through @|>@ and @<|@
+-- as well. A value made by calling a function runs that function's body, so
+-- @a = f {}@ with @f _ = a + 1@ reads @a@ before it is made: accepted, it
+-- printed 0 (geng-lang review-2026-11-21 P3). Stock Gren stops that shape
+-- when the program loads, with a check its JavaScript generator writes and
+-- the Core backends do not; this stops it here. A function only handed on,
+-- @P.loop [] arrayStep@, is not called by the value that names it, and a
+-- parser that names itself through one is no cycle.
+throughCalls :: [NodeTwo] -> NodeTwo -> NodeTwo
+throughCalls group (def, name, direct) =
+  let arities = Map.fromList [(n, defArity d) | (d, n, _) <- group]
+      isFunction n = maybe False (> 0) (Map.lookup n arities)
+      called = [n | (n, given) <- appliedIn 0 (defBody def), Just arity <- [Map.lookup n arities], arity > 0, given >= arity]
+   in (def, name, filter (not . isFunction) direct ++ called)
+
+-- | The top-level names an expression calls outside a lambda, each with how
+-- many arguments it is given there; @k@ is how many the expression itself is
+-- applied to.
+appliedIn :: Int -> Can.Expr -> [(Name.Name, Int)]
+appliedIn k (Can.Expr _ _ expr) =
+  let at0 = appliedIn 0
+   in case expr of
+        Can.VarTopLevel _ n -> [(n, k) | k > 0]
+        Can.Call fn args -> appliedIn (k + length args) fn ++ concatMap at0 args
+        Can.Binop _ (Can.OpValue home op) _ l r
+          | home == ModuleName.basics && op == Name.fromChars "apR" -> at0 l ++ appliedIn (k + 1) r
+          | home == ModuleName.basics && op == Name.fromChars "apL" -> appliedIn (k + 1) l ++ at0 r
+          | otherwise -> (op, k + 2) : at0 l ++ at0 r
+        Can.Binop _ _ _ l r -> at0 l ++ at0 r
+        Can.Lambda ps body
+          | k >= length ps -> at0 body
+          | otherwise -> []
+        Can.Annotated e _ -> appliedIn k e
+        Can.Array es -> concatMap at0 es
+        Can.Negate e -> at0 e
+        Can.If branches final -> concatMap (\(c, b) -> at0 c ++ at0 b) branches ++ at0 final
+        Can.Let d body -> letDef d ++ appliedIn k body
+        Can.LetRec ds body -> concatMap letDef ds ++ appliedIn k body
+        Can.LetDestruct _ e body -> at0 e ++ appliedIn k body
+        Can.Case e branches -> at0 e ++ concatMap (\(Can.CaseBranch _ b) -> appliedIn k b) branches
+        Can.Access e _ -> at0 e
+        Can.Update e fields -> at0 e ++ concatMap (\(Can.FieldUpdate _ v) -> at0 v) (Map.elems fields)
+        Can.Record fields -> concatMap at0 (Map.elems fields)
+        _ -> []
+  where
+    -- a local function's body runs only when it is called
+    letDef d = if defArity d > 0 then [] else appliedIn 0 (defBody d)
+
+defArity :: Can.Def -> Int
+defArity def =
+  case def of
+    Can.Def _ _ args _ -> length args
+    Can.TypedDef _ _ args _ _ _ -> length args
+
+defBody :: Can.Def -> Can.Expr
+defBody def =
+  case def of
+    Can.Def _ _ _ body -> body
+    Can.TypedDef _ _ _ body _ _ -> body
+
+-- | Where a definition stood in its group before 'throughCalls' gave the
+-- functions edges: the values after the values they name, the functions
+-- unordered. The group keeps that order, which is the order a report naming
+-- them, @main@'s for one, lists them, and the one the goldens were made in.
+asBefore :: [NodeTwo] -> Can.Def -> Int
+asBefore group =
+  let before = Graph.flattenSCCs (Graph.stronglyConnComp [(n, n, if defArity d > 0 then [] else direct) | (d, n, direct) <- group])
+   in \d -> length (takeWhile (/= A.toValue (extractDefName d)) before)
+
+-- | A cycle through a value is refused; one of functions alone is recursion.
+detectBadCycles :: Graph.SCC Can.Def -> Result i w [Can.Def]
 detectBadCycles scc =
   case scc of
     Graph.AcyclicSCC def ->
-      Result.ok def
+      Result.ok [def]
     Graph.CyclicSCC [] ->
       error "The definition of Data.Graph.SCC should not allow empty CyclicSCC!"
-    Graph.CyclicSCC (def : defs) ->
-      let (A.At region name) = extractDefName def
-          names = map (A.toValue . extractDefName) defs
-       in Result.throw (Error.RecursiveDecl region name names)
+    Graph.CyclicSCC defs ->
+      case filter ((== 0) . defArity) defs of
+        [] ->
+          Result.ok defs
+        value : _ ->
+          let (A.At region name) = extractDefName value
+              names = [A.toValue (extractDefName d) | d <- defs, A.toValue (extractDefName d) /= name]
+           in Result.throw (Error.RecursiveDecl region name names)
 
 extractDefName :: Can.Def -> A.Located Name.Name
 extractDefName def =
@@ -821,7 +898,7 @@ toNodeTwo name args def freeLocals =
     [] ->
       (def, name, Map.foldrWithKey addDirects [] freeLocals)
     _ ->
-      (def, name, [])
+      (def, name, Map.foldrWithKey addDirects [] freeLocals)
 
 addDirects :: Name.Name -> Expr.Uses -> [Name.Name] -> [Name.Name]
 addDirects name (Expr.Uses directUses _) directDeps =

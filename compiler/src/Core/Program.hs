@@ -292,7 +292,29 @@ link backend modules roots =
             -- about for ports, stated where every other order is.
             Map.map (Set.map resolve . _refGlobals) (Map.restrictKeys (_backendEdges backend) (Map.keysSet externs))
           ]
-      items = Maybe.mapMaybe (linkedItem binds externs) (concatMap (settle strict) groups)
+      -- For 'settle': the functions each binding calls with all their
+      -- arguments outside a lambda, and what a function's body reads when it
+      -- is called.
+      arities = Map.map (arityOf . Core._bindValue) binds
+      calling v =
+        Set.fromList
+          [ g
+          | (f, given) <- calledIn 0 v,
+            let g = resolve f,
+            let arity = Map.findWithDefault 0 g arities,
+            arity > 0,
+            given >= arity
+          ]
+      calls =
+        Map.map
+          ( \b ->
+              let v = Core._bindValue b
+               in case lambdaBody v of
+                    Just body -> Called (calling v) (Set.map resolve (strictIn body)) (calling body)
+                    Nothing -> Called (calling v) Set.empty Set.empty
+          )
+          binds
+      items = Maybe.mapMaybe (linkedItem binds externs) (concatMap (settle strict calls) groups)
    in Program
         { _progRoots = roots,
           _progLinked = items,
@@ -422,11 +444,100 @@ walk defined refs seen frontier =
 -- kernel JavaScript calls back into Gren from inside its functions rather than
 -- while it loads. That is an assumption about @core@'s kernel files, and it is
 -- the same one the old pipeline's depth-first traversal made.
-settle :: Map Core.QualName (Set Core.QualName) -> [Core.QualName] -> [Core.QualName]
-settle strict group =
+--
+-- A function a definition strictly names may be called while it is made, so
+-- what that function's body names, through every function it names in the
+-- group, is read then too: @seed = helper 20@ with @helper n = n + late@ must
+-- follow @late@ (geng-lang review-2026-11-21 P3). The type checker refuses a
+-- value in a cycle through such a function ("Canonicalize.Module"'s
+-- 'detectBadCycles'), so in a group that reaches here this only orders.
+settle :: Map Core.QualName (Set Core.QualName) -> Map Core.QualName Called -> [Core.QualName] -> [Core.QualName]
+settle strict calls group =
   case group of
     [_] -> group
-    _ -> concat (Order.groups group strict)
+    _ ->
+      let members = Set.fromList group
+          entry q = Map.lookup q calls
+          -- the group's functions a call of these reaches, through the calls
+          -- their bodies make
+          through seen frontier =
+            case frontier of
+              [] -> seen
+              q : rest ->
+                let more = Set.difference (Set.intersection members (maybe Set.empty _calledByBody (entry q))) seen
+                 in through (Set.union seen more) (Set.toAscList more ++ rest)
+          readBy q =
+            let direct = Map.findWithDefault Set.empty q strict
+                first = Set.intersection members (maybe Set.empty _calledNow (entry q))
+                reached = through first (Set.toAscList first)
+             in Set.unions (direct : [maybe Set.empty _bodyReads (entry f) | f <- Set.toAscList reached])
+       in concat (Order.groups group (Map.fromList [(q, readBy q) | q <- group]))
+
+-- | What 'settle' knows of one binding: the functions it calls with all
+-- their arguments when it is made, and, for a function, what its body reads
+-- and calls when it is called.
+data Called = Called
+  { _calledNow :: Set Core.QualName,
+    _bodyReads :: Set Core.QualName,
+    _calledByBody :: Set Core.QualName
+  }
+
+-- | A function's parameters, under its type and witness lambdas.
+arityOf :: Core.Expr -> Int
+arityOf e =
+  case Core._exprValue e of
+    Core.ETyLam _ inner -> arityOf inner
+    Core.EWitLam _ inner -> arityOf inner
+    Core.ELam ps _ -> length ps
+    _ -> 0
+
+lambdaBody :: Core.Expr -> Maybe Core.Expr
+lambdaBody e =
+  case Core._exprValue e of
+    Core.ETyLam _ inner -> lambdaBody inner
+    Core.EWitLam _ inner -> lambdaBody inner
+    Core.ELam _ body -> Just body
+    _ -> Nothing
+
+-- | The globals an expression calls outside a lambda, each with how many
+-- arguments it is given there; @k@ is how many the expression itself is
+-- applied to. Type and witness application are looked through.
+calledIn :: Int -> Core.Expr -> [(Core.QualName, Int)]
+calledIn k e =
+  let at0 = calledIn 0
+   in case Core._exprValue e of
+        Core.EGlobal q -> [(q, k) | k > 0]
+        Core.EApp (Core.Expr (Core.EGlobal q) _ _) [x, y]
+          | isPipe "apR" q -> at0 x ++ calledIn (k + 1) y
+          | isPipe "apL" q -> calledIn (k + 1) x ++ at0 y
+        Core.EApp fn args -> calledIn (k + length args) fn ++ concatMap at0 args
+        Core.ELam ps body
+          | k >= length ps -> at0 body
+          | otherwise -> []
+        Core.ETyLam _ inner -> calledIn k inner
+        Core.ETyApp inner _ -> calledIn k inner
+        Core.EWitLam _ inner -> calledIn k inner
+        Core.EWitApp inner args -> calledIn k inner ++ concatMap at0 args
+        Core.ELet binds body -> concatMap made binds ++ calledIn k body
+        Core.ELetRec binds body -> concatMap made binds ++ calledIn k body
+        -- a join's body is this code's own, entered by its jumps
+        Core.EJoin binds body -> concatMap (maybe [] at0 . lambdaBody . Core._bindValue) binds ++ calledIn k body
+        Core.EJump _ args -> concatMap at0 args
+        Core.ECase scrut alts fallback ->
+          at0 scrut ++ concatMap (\(Core.Alt _ b) -> calledIn k b) alts ++ maybe [] (calledIn k) fallback
+        Core.ECtor _ _ args -> concatMap at0 args
+        Core.ERecord fields -> concatMap (at0 . snd) fields
+        Core.EUpdate base fields _ -> at0 base ++ concatMap (at0 . snd) fields
+        Core.EAccess base _ -> at0 base
+        Core.EArray items -> concatMap at0 items
+        Core.EPrim _ args -> concatMap at0 args
+        Core.ECrash (Core.Todo _ message) -> at0 message
+        _ -> []
+  where
+    -- a local function's body runs only when it is called
+    made b = if arityOf (Core._bindValue b) > 0 then [] else calledIn 0 (Core._bindValue b)
+    isPipe name (Core.QualName (ModuleName.Canonical pkg raw) n) =
+      pkg == Pkg.core && raw == Name.basics && n == Name.fromChars name
 
 -- | Reachable bindings as groups, in link order.
 --

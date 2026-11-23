@@ -44,7 +44,6 @@ import Core.Whole qualified as Whole
 import Core.Wire.Protobuf
 import Data.Bits (shiftL, testBit, (.&.), (.|.))
 import Data.ByteString qualified as BS
-import Data.ByteString.Unsafe qualified as BS
 import Data.Coerce qualified as Coerce
 import Data.Int (Int32, Int64)
 import Data.IntMap.Strict qualified as IntMap
@@ -167,12 +166,22 @@ takeByte =
     )
 
 takeBytes :: Int -> P BS.ByteString
-takeBytes n =
+takeBytes n = takeLength (fromIntegral n)
+
+-- | A length as the message gave it, compared as a 'Word64' before it is
+-- narrowed: a length of 2^63 or more narrowed to a negative 'Int' first,
+-- passed the check, and 'BS.unsafeTake' read past the buffer
+-- (geng-lang review-2026-11-21 B2).
+takeLength :: Word64 -> P BS.ByteString
+takeLength n =
   P
     ( \env i ->
-        if BS.length (_buf i) < n
-          then Left (Error (_base i) (_path env) ("wanted " ++ show n ++ " bytes and the message has " ++ show (BS.length (_buf i))))
-          else Right (BS.unsafeTake n (_buf i), Input (BS.unsafeDrop n (_buf i)) (_base i + n))
+        let have = BS.length (_buf i)
+         in if fromIntegral have < n
+              then Left (Error (_base i) (_path env) ("wanted " ++ show n ++ " bytes and the message has " ++ show have))
+              else
+                let k = fromIntegral n
+                 in Right (BS.take k (_buf i), Input (BS.drop k (_buf i)) (_base i + k))
     )
 
 isEnd :: P Bool
@@ -258,7 +267,7 @@ submessage :: P a -> P a
 submessage body =
   do
     n <- varint
-    slice <- takeBytes (fromIntegral n)
+    slice <- takeLength n
     P
       ( \env i ->
           case unP body env (Input slice (_base i - fromIntegral n)) of
@@ -344,7 +353,7 @@ utf8 =
   do
     here <- offset
     n <- varint
-    raw <- takeBytes (fromIntegral n)
+    raw <- takeLength n
     if validUtf8 raw
       then pure (Utf8.fromByteString raw)
       else failAt here "string is not valid UTF-8"

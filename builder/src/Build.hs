@@ -27,9 +27,12 @@ import Compile qualified
 import Control.Concurrent (forkIO)
 import Control.Concurrent.MVar
 import Control.Monad (filterM)
+import Control.Monad qualified as Monad
 import Core.AST qualified as Core
 import Core.Wire qualified as Wire
+import Data.Binary qualified as Binary
 import Data.ByteString qualified as B
+import Data.ByteString.Lazy qualified as BL
 import Data.ByteString.Internal (ByteString)
 import Data.Char qualified as Char
 import Data.Graph qualified as Graph
@@ -382,7 +385,17 @@ crawlKnown env mvar sources docsNeed name source@(Source _ bytes) =
   case Map.lookup name (_locals env) of
     Just local
       | Details._source local == FP.ofBytes bytes && not (needsDocs docsNeed) ->
-          crawlDeps env mvar sources (Details._deps local) (SCached local)
+          do
+            -- the interface on disk must be the one the last finished build
+            -- recorded: a build that died after writing a new one left it
+            -- there (review-2026-11-21 B1)
+            onDisk <- File.readBytes (Dirs.greni (_root env) name)
+            case (onDisk, Details._interface local) of
+              (Just written, Just recorded)
+                | FP.ofBytes written == recorded ->
+                    crawlDeps env mvar sources (Details._deps local) (SCached local)
+              _ ->
+                crawlFile env mvar sources docsNeed name source
     _ ->
       crawlFile env mvar sources docsNeed name source
 
@@ -403,8 +416,9 @@ crawlFile env@(Env _ _ projectType _ _ buildID locals _) mvar sources docsNeed e
                   -- stays where it was and 'compile' moves it if the interface
                   -- comes out different. A module the cache has never seen
                   -- starts at this build.
-                  lastChange = maybe buildID Details._lastChange (Map.lookup expectedName locals)
-                  local = Details.Local path (FP.ofBytes source) deps lastChange buildID
+                  previous = Map.lookup expectedName locals
+                  lastChange = maybe buildID Details._lastChange previous
+                  local = Details.Local path (FP.ofBytes source) deps lastChange buildID (previous >>= Details._interface) (previous >>= Details._core)
                in crawlDeps env mvar sources deps (SChanged local source modul docsNeed)
             else return $ SBadSyntax path source (Syntax.ModuleNameMismatch expectedName name)
 
@@ -436,7 +450,7 @@ data CachedInterface
 checkModule :: Env -> Dependencies -> MVar ResultDict -> ModuleName.Raw -> Status -> IO Result
 checkModule env@(Env _ root projectType _ _ _ _ _) foreigns resultsMVar name status =
   case status of
-    SCached local@(Details.Local path _ deps _ lastCompile) ->
+    SCached local@(Details.Local path _ deps _ lastCompile _ _) ->
       do
         results <- readMVar resultsMVar
         depsStatus <- checkDeps root results deps lastCompile
@@ -464,7 +478,7 @@ checkModule env@(Env _ root projectType _ _ _ _ _) foreigns resultsMVar name sta
               -- is why @same@ and @cached@ are bound rather than discarded.
               -- 'DepsSame' means no import changed, not that this module has
               -- none.
-              maybeCore <- readCore root name
+              maybeCore <- readCore root name (Details._core local)
               case maybeCore of
                 Just core ->
                   do
@@ -497,7 +511,7 @@ checkModule env@(Env _ root projectType _ _ _ _ _) foreigns resultsMVar name sta
                         Error.BadImports (toImportErrors env results imports problems)
                       Left err ->
                         Error.BadSyntax err
-    SChanged local@(Details.Local path _ deps _ lastCompile) source modul@(Src.Module _ _ _ imports _ _ _ _ _ _ _ _ _ _ _ _ _) docsNeed ->
+    SChanged local@(Details.Local path _ deps _ lastCompile _ _) source modul@(Src.Module _ _ _ imports _ _ _ _ _ _ _ _ _ _ _ _ _) docsNeed ->
       do
         results <- readMVar resultsMVar
         depsStatus <- checkDeps root results deps lastCompile
@@ -747,7 +761,7 @@ checkInside name p1 status =
 -- COMPILE MODULE
 
 compile :: Env -> DocsNeed -> Details.Local -> B.ByteString -> Map.Map ModuleName.Raw I.Interface -> Src.Module -> IO Result
-compile (Env key root projectType platform _ buildID _ _) docsNeed (Details.Local path fingerprint deps lastChange _) source ifaces modul =
+compile (Env key root projectType platform _ buildID _ _) docsNeed (Details.Local path fingerprint deps lastChange _ recorded _) source ifaces modul =
   let pkg = projectTypeToPkg projectType
    in case Compile.compile platform (isApplication projectType) pkg ifaces modul of
         Right (Compile.Artifacts canonical annotations _nodeTypes core) ->
@@ -761,22 +775,26 @@ compile (Env key root projectType platform _ buildID _ _) docsNeed (Details.Loca
                 let name = Src.getName modul
                 let iface = I.fromModule pkg ifaces canonical annotations
                 let greni = Dirs.greni root name
-                writeCore root name core
-                maybeOldi <- File.readBinary greni
-                case maybeOldi of
-                  Just oldi | oldi == iface ->
-                    do
-                      -- iface should be fully forced by equality check
-                      Reporting.report key Reporting.BDone
-                      let local = Details.Local path fingerprint deps lastChange buildID
-                      return (RSame local iface core docs)
-                  _ ->
-                    do
-                      -- iface may be lazy still
-                      File.writeBinary greni iface
-                      Reporting.report key Reporting.BDone
-                      let local = Details.Local path fingerprint deps buildID buildID
-                      return (RNew local iface core docs)
+                coreFingerprint <- writeCore root name core
+                -- The interface is the same only if it is the one the last
+                -- finished build recorded, not whatever `.greni` is on disk:
+                -- a build that died after writing a new one left it there, and
+                -- comparing against it left this module's importers compiled
+                -- against the old one (review-2026-11-21 B1).
+                let encoded = BL.toStrict (Binary.encode iface)
+                let ifaceFingerprint = FP.ofBytes encoded
+                onDisk <- File.readBytes greni
+                if recorded == Just ifaceFingerprint
+                  then do
+                    Monad.unless (onDisk == Just encoded) (File.writeBytesAtomic greni encoded)
+                    Reporting.report key Reporting.BDone
+                    let local = Details.Local path fingerprint deps lastChange buildID (Just ifaceFingerprint) coreFingerprint
+                    return (RSame local iface core docs)
+                  else do
+                    File.writeBytesAtomic greni encoded
+                    Reporting.report key Reporting.BDone
+                    let local = Details.Local path fingerprint deps buildID buildID (Just ifaceFingerprint) coreFingerprint
+                    return (RNew local iface core docs)
         Left err ->
           return $
             RProblem $
@@ -802,22 +820,36 @@ compile (Env key root projectType platform _ buildID _ _) docsNeed (Details.Loca
 -- time, the same policy 'Gren.Details.writeArtifacts' applies to the
 -- dependencies. The cache is allowed to be slower and never allowed to refuse
 -- a program that would otherwise have compiled.
-writeCore :: FilePath -> ModuleName.Raw -> Core.Module -> IO ()
+--
+-- Written to a temporary file and renamed into place, and its fingerprint
+-- kept in @d.dat@, which 'readCore' checks: a truncated @.grenc@ can decode
+-- as a valid, smaller module, which built with @Success!@ and failed when it
+-- ran (review-2026-11-21 B3).
+writeCore :: FilePath -> ModuleName.Raw -> Core.Module -> IO (Maybe FP.Fingerprint)
 writeCore root name core =
   case Wire.encode core of
-    Left _ -> File.remove (Dirs.grenc root name)
-    Right encoded -> File.writeBytes (Dirs.grenc root name) encoded
+    Left _ ->
+      do
+        File.remove (Dirs.grenc root name)
+        return Nothing
+    Right encoded ->
+      do
+        File.writeBytesAtomic (Dirs.grenc root name) encoded
+        return (Just (FP.ofBytes encoded))
 
-readCore :: FilePath -> ModuleName.Raw -> IO (Maybe Core.Module)
-readCore root name =
+-- | The module's Core, if it is there, is the file the last finished build
+-- recorded, and decodes.
+readCore :: FilePath -> ModuleName.Raw -> Maybe FP.Fingerprint -> IO (Maybe Core.Module)
+readCore root name recorded =
   do
     maybeEncoded <- File.readBytes (Dirs.grenc root name)
     case maybeEncoded of
-      Nothing -> return Nothing
-      Just encoded ->
-        case Wire.decode encoded of
-          Right core -> return (Just core)
-          Left _ -> return Nothing
+      Just encoded
+        | recorded == Just (FP.ofBytes encoded) ->
+            case Wire.decode encoded of
+              Right core -> return (Just core)
+              Left _ -> return Nothing
+      _ -> return Nothing
 
 -- | Whether a project's own modules are an application's, which may mint a
 -- capability that any package declares (D258).
@@ -842,7 +874,7 @@ projectTypeToPkg projectType =
 -- nothing will trust rather than a claim it did not finish making good on.
 writeDetails :: FilePath -> Details.Details -> Map.Map ModuleName.Raw Result -> IO ()
 writeDetails root details results =
-  File.writeBinary (Dirs.details root) $
+  File.writeBinaryAtomic (Dirs.details root) $
     Details.toHeader details {Details._locals = Map.foldrWithKey addNewLocal (Details._locals details) results}
 
 addNewLocal :: ModuleName.Raw -> Result -> Map.Map ModuleName.Raw Details.Local -> Map.Map ModuleName.Raw Details.Local

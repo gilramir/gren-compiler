@@ -1010,23 +1010,34 @@ lifted join params body =
           (Core.typeOf e)
           (Core.spanOf e)
       typed e = [(v, Map.findWithDefault (Core.typeOf e) v (varTypes e)) | v <- captures e]
-      -- A lambda applied on the spot runs this time round and is kept by
-      -- nothing, so it stays where it is; what its body makes is looked at.
-      inPlace k lam =
+      -- A lambda applied on the spot to all its parameters runs this time
+      -- round and is kept by nothing, so it stays where it is; what its body
+      -- makes is looked at. Given fewer, what it answers is a closure, and
+      -- one that names a loop variable is made by a maker as any other is
+      -- (review-2026-11-21 P2): @(\a b -> a + b + n) 1000@ in the loop kept
+      -- the one @n@. A witness lambda is a lambda here too.
+      arity lam =
         case Core._exprValue lam of
-          Core.ELam ps b -> let (b', k', m) = go k b in (lam {Core._exprValue = Core.ELam ps b'}, k', m)
+          Core.ELam ps _ -> Just (length ps)
+          Core.EWitLam bs _ -> Just (length bs)
+          _ -> Nothing
+      inPlace n k lam =
+        case Core._exprValue lam of
+          Core.ELam ps b | length ps <= n -> let (b', k', m) = go k b in (lam {Core._exprValue = Core.ELam ps b'}, k', m)
+          Core.EWitLam bs b | length bs <= n -> let (b', k', m) = go k b in (lam {Core._exprValue = Core.EWitLam bs b'}, k', m)
           _ -> go k lam
       goAll k es = foldl (\(done, kk, ms) x -> let (x', kk', m) = go kk x in (done ++ [x'], kk', ms ++ m)) ([], k, []) es
       go k e =
         case Core._exprValue e of
-          Core.EApp fn@(Core.Expr (Core.ELam _ _) _ _) args ->
-            let (fn', k1, m1) = inPlace k fn
-                (args', k2, m2) = goAll k1 args
-             in (e {Core._exprValue = Core.EApp fn' args'}, k2, m1 ++ m2)
+          Core.EApp fn args
+            | Just _ <- arity fn ->
+                let (fn', k1, m1) = inPlace (length args) k fn
+                    (args', k2, m2) = goAll k1 args
+                 in (e {Core._exprValue = Core.EApp fn' args'}, k2, m1 ++ m2)
           Core.EApp g@(Core.Expr (Core.EGlobal q) _ _) [x, y]
             | Just pipe <- pipeOf q ->
-                let (x', k1, m1) = if pipe == "apL" then inPlace k x else go k x
-                    (y', k2, m2) = if pipe == "apR" then inPlace k1 y else go k1 y
+                let (x', k1, m1) = if pipe == "apL" then inPlace 1 k x else go k x
+                    (y', k2, m2) = if pipe == "apR" then inPlace 1 k1 y else go k1 y
                  in (e {Core._exprValue = Core.EApp g [x', y']}, k2, m1 ++ m2)
           -- A join's lambda is the join's code, entered by jumps in this
           -- same function, never a closure kept: it stays where it is, and
@@ -1036,19 +1047,20 @@ lifted join params body =
             let (binds', k1, m1) =
                   foldl
                     ( \(done, kk, ms) (Core.Bind b v) ->
-                        let (v', kk', m) = inPlace kk v
+                        let (v', kk', m) = inPlace (maybe 0 id (arity v)) kk v
                          in (done ++ [Core.Bind b v'], kk', ms ++ m)
                     )
                     ([], k, [])
                     binds
                 (inner', k2, m2) = go k1 inner
              in (e {Core._exprValue = Core.EJoin binds' inner'}, k2, m1 ++ m2)
-          Core.ELam _ _
-            | needs e ->
+          _
+            | Just _ <- arity e
+            , needs e ->
                 let mk = fresh k
                     fvs = typed e
                  in (call_ mk fvs e, k + 1, [(mk, (map fst fvs, MadeLam e))])
-            | otherwise -> (e, k, [])
+            | Just _ <- arity e -> (e, k, [])
           Core.ELetRec binds inner
             | needs e {Core._exprValue = Core.ELetRec binds (Core.Expr (Core.ERecord []) (Core.typeOf inner) (Core.spanOf inner))} ->
                 let group = Core.Expr (Core.ELetRec binds (Core.Expr (Core.ERecord []) (Core.typeOf inner) (Core.spanOf inner))) (Core.typeOf e) (Core.spanOf e)
