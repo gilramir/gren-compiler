@@ -1597,6 +1597,12 @@ data ExportProblem
     ExportConstrained N.Name [N.Name]
   | -- | A @Task@, @Source@ or @Process.Id@, by the name a reader writes.
     ExportRuntimeType String
+  | -- | A refined argument, or a callback's refined answer, which the host
+    -- gives and nothing checks (geng-lang review-2026-11-21 N3): whether it
+    -- is a callback's answer, its name and its predicate as written.
+    ExportRefined Bool N.Name String
+  | -- | A record the host gives whose alias is refined, by the alias's name.
+    ExportRefinedRecord N.Name
   deriving (Eq, Ord)
 
 exportProblemChars :: ExportProblem -> String
@@ -1605,6 +1611,9 @@ exportProblemChars problem =
     ExportVariable name -> "the type variable " ++ N.toChars name
     ExportConstrained name classes -> "the type variable " ++ N.toChars name ++ ", constrained by " ++ List.intercalate ", " (map N.toChars classes)
     ExportRuntimeType name -> "a " ++ name
+    ExportRefined answer name predicate ->
+      (if answer then "a callback's refined answer " else "the refined argument ") ++ N.toChars name ++ ", " ++ predicate
+    ExportRefinedRecord alias -> "the refined record " ++ N.toChars alias
 
 toGenerateReport :: Generate -> Help.Report
 toGenerateReport problem =
@@ -1703,7 +1712,9 @@ toGenerateReport problem =
             \ and no constraint: expose a wrapper at one type instead, such as\
             \ `sumInts : Array Int -> Int` for `sumAll : Num a => Array a -> a`. And a library\
             \ runs no scheduler, so no Task, Source or Process.Id crosses: the host acts, and\
-            \ Geng computes (m3-embed.md D619, D620)."
+            \ Geng computes (m3-embed.md D619, D620). Nor is anything the host gives refined,\
+            \ since nothing checks its value against the predicate: take the plain type, test\
+            \ it, and answer a Maybe or a Result."
         ]
     GenerateCannotOptimizeDebugValues m ms ->
       Help.report

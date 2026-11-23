@@ -1119,20 +1119,63 @@ checkRoots whole cores =
         [] -> return ()
         problems -> Task.throw (Exit.GenerateConstrainedRoots problems)
   where
-    rootType home name =
+    rootBinder home name =
       do
         modul <- Map.lookup home cores
-        binder <-
-          List.find ((== name) . Core._binderName) $
-            map Core._bindBinder (Core._moduleDefs modul)
-              ++ map Core._externBinder (Core._moduleExterns modul)
-        return (Core._binderType binder)
+        List.find ((== name) . Core._binderName) $
+          map Core._bindBinder (Core._moduleDefs modul)
+            ++ map Core._externBinder (Core._moduleExterns modul)
+    rootType home name =
+      Core._binderType <$> rootBinder home name
     crossesToC home name =
       do
-        tipe <- rootType home name
-        case exportProblems tipe of
+        binder <- rootBinder home name
+        case exportProblems (Core._binderType binder) ++ refinedArguments home binder ++ refinedRecords (Core._binderType binder) of
           [] -> Nothing
           problems -> Just (ModuleName._module home, name, problems)
+    -- A predicate on a value the host gives, which nothing checks at the
+    -- boundary (geng-lang review-2026-11-21 N3): an argument's, or a
+    -- callback's answer, each arrow it is under turning who gives it. D869
+    -- refuses one on an extern's signature, the boundary the other way.
+    refinedArguments home binder =
+      case Map.lookup home cores of
+        Nothing -> []
+        Just modul ->
+          [ Exit.ExportRefined (lastIsResult (Core._namedPath named)) (Core._binderName (Core._namedBinder named)) (Utf8.toChars (Core._namedSource named))
+          | sig <- Core._moduleSignatures modul,
+            Core._sigBinder sig == binder,
+            named <- Core._sigNamed sig,
+            Maybe.isJust (Core._namedPredicate named),
+            odd (length [() | Core.StepArg _ <- Core._namedPath named])
+          ]
+    -- A record the host gives whose alias is refined (TO17): the host holds
+    -- a handle to such a record only from an export, and one answering the
+    -- same record unrefined is a handle of the same type.
+    refinedRecords tipe =
+      List.nub [Exit.ExportRefinedRecord (Core._qnName alias) | alias <- givenRecords False tipe, Set.member alias refinedAliases]
+    givenRecords hostGives t =
+      case t of
+        Core.TFun args result -> concatMap (givenRecords (not hostGives)) args ++ givenRecords hostGives result
+        Core.TRecord fields _ -> [alias | hostGives, Just alias <- [Core.recordAlias t]] ++ concatMap (givenRecords hostGives . snd) fields
+        Core.TCon _ args -> concatMap (givenRecords hostGives) args
+        Core.TForall _ _ body -> givenRecords hostGives body
+        _ -> []
+    refinedAliases =
+      Set.fromList
+        [ Core._aliasName alias
+        | modul <- Map.elems cores,
+          alias <- Core._moduleAliases modul,
+          Maybe.isJust (Core._aliasInvariant alias) || not (null (Core._aliasElements alias))
+        ]
+    lastIsResult path =
+      case reverse [step | step <- path, isPositional step] of
+        Core.StepResult : _ -> True
+        _ -> False
+    isPositional step =
+      case step of
+        Core.StepArg _ -> True
+        Core.StepResult -> True
+        _ -> False
     constrained home name =
       do
         tipe <- rootType home name
