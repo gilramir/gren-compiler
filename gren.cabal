@@ -102,6 +102,7 @@ Library common
 
         -- from compiler/
         AST.Canonical
+        AST.Predicate
         AST.Source
         AST.SourceComments
         AST.Utils.Binop

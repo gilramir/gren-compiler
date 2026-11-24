@@ -19,6 +19,7 @@ module Canonicalize.Type
 where
 
 import AST.Canonical qualified as Can
+import AST.Predicate qualified as Predicate
 import AST.Source qualified as Src
 import AST.SourceComments qualified as SC
 import AST.Utils.Type qualified as Type
@@ -1440,7 +1441,7 @@ canonicalizePredicate env scope (A.At region expression) =
       | Just (Env.Specific home (Env.Method className param annotation)) <- Map.lookup name =<< Map.lookup prefix (Env._q_methods env),
         home == ModuleName.bitwise,
         Name.toChars name `elem` bitOperations,
-        length args == (if Name.toChars name `elem` ["complement", "popCount"] then 1 else 2) ->
+        lookup (Name.toChars name) Predicate.bitsMethods == Just (length args) ->
           -- A method of `Bits` (geng-lang @m4-refine-wrap.md@ §WR12,
           -- Dgmk12), its instance chosen by the type at this use as a
           -- remainder's is. The checker reads one by a constant as a sum of
@@ -1474,7 +1475,7 @@ canonicalizePredicate env scope (A.At region expression) =
     Src.Call (A.At funcRegion (Src.VarQual Src.LowVar prefix name)) args
       | Just (Env.Specific home (Can.Forall freeVars tipe)) <- Map.lookup name =<< Map.lookup prefix (Env._q_vars env),
         home `elem` [ModuleName.array, ModuleName.set, ModuleName.dict],
-        Name.toChars name == "member" ->
+        Name.toChars name == Predicate.containerMember ->
           -- A value one of a container's (geng-lang @m4-refine-wrap.md@
           -- §WR47, Dgmk36): @Array.member x items@, @Set.member x s@ or
           -- @Dict.member k d@, a name and the container's name. The checker
@@ -1741,32 +1742,20 @@ literalValue (Can.Expr _ _ expr) =
     _ -> Nothing
 
 -- | @Bitwise@'s methods a predicate may call, by a constant (geng-lang
--- @m4-refine-wrap.md@ §WR12, Dgmk12).
+-- @m4-refine-wrap.md@ §WR12, Dgmk12), and the @BigInt@ module's functions
+-- and tests (§WR43): "AST.Predicate", where the grammar's tables are written
+-- once.
 bitOperations :: [String]
 bitOperations =
-  ["and", "or", "xor", "complement", "popCount", "shiftLeftBy", "shiftRightBy", "shiftRightZfBy"]
+  map fst Predicate.bitsMethods
 
--- | The @BigInt@ module's functions a predicate may call, with their operand
--- counts (geng-lang @m4-refine-wrap.md@ §WR43): those the checker reads
--- exactly, as @bigIntOperation@ does in code; @abs@, @min@ and @max@ a
--- choice the checker splits the comparison on (§WR52). The divisions answer
--- a @Maybe@, and the counts are not a predicate's arithmetic.
 bigIntFunctions :: [(String, Int)]
 bigIntFunctions =
-  [ ("add", 2), ("mul", 2), ("subBy", 2), ("negate", 1),
-    ("abs", 1), ("min", 2), ("max", 2),
-    ("fromInt", 1), ("fromInt64", 1),
-    ("isZero", 1), ("isNegative", 1), ("isEven", 1), ("isOdd", 1),
-    ("fitsSigned", 2), ("fitsUnsigned", 2),
-    ("and", 2), ("or", 2), ("xor", 2), ("complement", 1),
-    ("shiftLeftBy", 2), ("shiftRightBy", 2), ("maskTo", 2), ("toSigned", 2)
-  ]
+  Predicate.bigIntFunctions
 
--- | The 'bigIntFunctions' that answer a condition, which @==@ may compare
--- with another, @Maybe.isJust r == BigInt.fitsSigned 32 value@.
 bigIntTests :: [String]
 bigIntTests =
-  ["isZero", "isNegative", "isEven", "isOdd", "fitsSigned", "fitsUnsigned"]
+  Predicate.bigIntTests
 
 -- | The type of one of 'bigIntFunctions', for the @BigInt@ module's own
 -- predicates, which name them before their annotations are solved.
@@ -1789,10 +1778,10 @@ bigIntAnnotation name =
           | otherwise -> Nothing
 
 -- | The remainders a predicate may call, each of two sums, divisor first
--- (geng-lang @m4-refine-wrap.md@ §WR5, Dgmk6).
+-- (geng-lang @m4-refine-wrap.md@ §WR5, Dgmk6), as "AST.Predicate" has them.
 remainders :: [String]
 remainders =
-  ["modBy", "divFloor", "remainderBy"]
+  Predicate.remainders
 
 -- | What §RF13.4's layers said that a chain does not: a @*@ multiplies at
 -- most two values, @size * stride@ but not @a * b * c@, which the checker

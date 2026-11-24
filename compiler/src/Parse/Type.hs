@@ -9,6 +9,7 @@ module Parse.Type
   )
 where
 
+import AST.Predicate qualified as Predicate
 import AST.Source qualified as Src
 import AST.SourceComments qualified as SC
 import Data.Name qualified as Name
@@ -256,15 +257,17 @@ chainOperator start ops current currentEnd commentsBefore =
         [] -> lastExpr
         _ -> A.at s end (Src.Binops (reverse revOps) lastExpr)
 
+-- | The operators of the chain ("AST.Predicate", where the grammar's tables
+-- are written once).
 predicateOperators :: [Name.Name]
 predicateOperators =
-  map Name.fromChars ["+", "-", "*", "//", "^", "<", "<=", ">", ">=", "==", "/=", "&&", "||"]
+  map Name.fromChars Predicate.operators
 
 -- | The remainders a predicate may call with two operands (geng-lang
 -- @m4-refine-wrap.md@ §WR5).
 remainders :: [Name.Name]
 remainders =
-  map Name.fromChars ["modBy", "divFloor", "remainderBy"]
+  map Name.fromChars Predicate.remainders
 
 -- | The qualified functions a predicate may call with operands that are not
 -- paths: @Bitwise@'s methods (geng-lang @m4-refine-wrap.md@ §WR12, §WR27),
@@ -273,17 +276,11 @@ remainders =
 -- Those of one operand are 'oneOperand'; the rest take two.
 bitOperations :: [Name.Name]
 bitOperations =
-  oneOperand
-    ++ map
-      Name.fromChars
-      [ "and", "or", "xor", "shiftLeftBy", "shiftRightBy", "shiftRightZfBy",
-        "add", "mul", "subBy", "maskTo", "toSigned", "fitsSigned", "fitsUnsigned",
-        "member", "min", "max"
-      ]
+  map (Name.fromChars . fst) Predicate.qualifiedArities
 
 oneOperand :: [Name.Name]
 oneOperand =
-  map Name.fromChars ["complement", "popCount", "negate", "abs", "fromInt", "fromInt64", "isZero", "isNegative", "isEven", "isOdd"]
+  [Name.fromChars name | (name, 1) <- Predicate.qualifiedArities]
 
 operand :: Parser E.TParenthesis (Src.Expr, A.Position)
 operand =
