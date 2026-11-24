@@ -312,8 +312,19 @@ cutStaged sub depsPrint own cores stage ownReport =
               Task.io (if ownReport then ownStage depsPrint own cores target else return ())
               held <- Task.io (isSet "GENG_REFINE_HOLD")
               if held then Task.io awaitVerdict else return False
+      -- The switch is said on stderr wherever it lets a build through
+      -- (review-2026-11-21 §8.6): after the CLI's check, a goal it did not
+      -- prove has not stopped it; with no check, nothing was asked.
       _
-        | afterCheck || unchecked -> return True
+        | afterCheck && unchecked ->
+            do
+              Task.io (IO.hPutStrLn IO.stderr "UNCHECKED REFINEMENTS: GENG_UNCHECKED_REFINEMENTS is set, so a refinement the checker did not prove has not stopped this build")
+              return True
+        | afterCheck -> return True
+        | unchecked ->
+            do
+              Task.io (IO.hPutStrLn IO.stderr "UNCHECKED BUILD: GENG_UNCHECKED_REFINEMENTS is set and no checker ran, so this build's refinements are not checked")
+              return True
         | otherwise -> Task.throw Exit.GenerateRefinementsUnchecked
   where
     isSet name = maybe False (/= "") <$> Env.lookupEnv name

@@ -2116,7 +2116,7 @@ startBackend context compilerPath environment =
         { useColor = context.useColor
         , compilerPath = compilerPath
         , pathToString = context.pathToString
-        , environment = environment
+        , environment = Array.foldl scrubHandOff environment handOffVariables
         }
         |> Task.mapError
             (\err ->
@@ -2125,6 +2125,35 @@ startBackend context compilerPath environment =
                     Nothing
                     (PP.words ("I could not start " ++ err.program ++ ": " ++ err.errorCode))
             )
+
+
+{-| The variables this program sets to tell the binary which run of a check it
+is in, and where the other run's answer is. One left in the environment this
+program inherited would be read as that answer: a leftover
+`GENG_REFINE_CHECKED` builds a program whose refinements nothing checked, and
+a leftover `GENG_REFINE_VERDICTS` has `geng package diff` read verdicts it
+never asked for (review-2026-11-21 §8.6). So each one the caller does not set
+is handed to the binary empty, which it reads as unset.
+-}
+handOffVariables : Array String
+handOffVariables =
+    [ "GENG_REFINE_STAGE"
+    , "GENG_REFINE_HOLD"
+    , "GENG_REFINE_CHECKED"
+    , "GENG_REFINE_VERDICTS"
+    , "GENG_OWN_STAGE"
+    , "GENG_OWN_FACTS"
+    , "GENG_OWN_CHECKER"
+    ]
+
+
+scrubHandOff : String -> Dict String String -> Dict String String
+scrubHandOff name environment =
+    if Dict.member name environment then
+        environment
+
+    else
+        Dict.set name "" environment
 
 
 {-| Hand the backend its command, and answer its exit status once it has exited

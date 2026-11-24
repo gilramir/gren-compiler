@@ -291,7 +291,6 @@ fixFacts prog defs start =
       | Map.member q (_fns prog) = _defResult (definition prog facts True q v)
       | otherwise = False
     go facts walked rounds
-      | Just stop <- stopAfter, rounds >= stop = (facts, Map.map fst walked)
       | rounds >= 100 = let f = nothingExclusive facts in (f, Map.map fst (walkAll f))
       | next == facts = (facts, Map.map fst walked)
       | otherwise =
@@ -953,13 +952,6 @@ replaceChildren e cs =
 reportPath :: Maybe FilePath
 reportPath = unsafePerformIO (Env.lookupEnv "GENG_INPLACE_REPORT")
 {-# NOINLINE reportPath #-}
-
--- | @GENG_INPLACE_ROUNDS=<n>@: the program's facts after @n@ rounds rather
--- than at their fixed point, which is unsound and is for reading the report:
--- the first round's copies are what the rest follow from.
-stopAfter :: Maybe Int
-stopAfter = unsafePerformIO (fmap read <$> Env.lookupEnv "GENG_INPLACE_ROUNDS")
-{-# NOINLINE stopAfter #-}
 
 -- | Whether a report is asked for.
 reporting :: Bool
