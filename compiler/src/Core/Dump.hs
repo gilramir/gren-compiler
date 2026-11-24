@@ -30,6 +30,7 @@ module Core.Dump
     programDir,
     linkFile,
     primsFile,
+    primJsFile,
     wireRoundTrip,
     wireDir,
     passedDir,
@@ -130,6 +131,15 @@ primsFile :: Maybe FilePath
 primsFile =
   unsafePerformIO (Env.lookupEnv "GENG_DUMP_PRIMS")
 {-# NOINLINE primsFile #-}
+
+-- | @GENG_DUMP_PRIM_JS@: a file the JavaScript backend writes each numeric
+-- primitive's JavaScript to, with the helpers it calls
+-- ('Generate.CoreJS.Prim.dumpTable'), for geng-lang's
+-- @harness/beam-prim-diff/gen.js@ to evaluate.
+primJsFile :: Maybe FilePath
+primJsFile =
+  unsafePerformIO (Env.lookupEnv "GENG_DUMP_PRIM_JS")
+{-# NOINLINE primJsFile #-}
 
 -- | @GENG_LINK_ROOTS=exports@: link from every module's exports rather than from
 -- the program's @main@.

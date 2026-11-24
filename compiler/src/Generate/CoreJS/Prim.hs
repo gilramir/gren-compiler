@@ -43,6 +43,7 @@ module Generate.CoreJS.Prim
     exportHelpers,
     recordHelpers,
     crashHelpers,
+    dumpTable,
   )
 where
 
@@ -50,6 +51,7 @@ import Core.Prim (ArrPrim (..), BigPrim (..), BytesPrim (..), ConvPrim (..), Dic
 import Core.Prim qualified as Prim
 import Data.ByteString.Builder qualified as B
 import Data.Name qualified as Name
+import Data.Text qualified as Text
 import Generate.JavaScript.Builder qualified as JS
 import Generate.JavaScript.Name qualified as JsName
 import Text.RawString.QQ (r)
@@ -97,6 +99,35 @@ prim op args =
         "Generate.CoreJS.Prim: no JavaScript for "
           ++ Name.toChars (Prim.primVarName op)
           ++ " yet (docs/m1b-int.md §I8)"
+
+-- | For @GENG_DUMP_PRIM_JS@: each of the numeric primitives among @ops@ — the
+-- integer, float, conversion and @BigInt@ groups — as the JavaScript 'prim'
+-- writes for it, its arguments named @a0@, @a1@ and on, one line each as
+-- @name \<TAB\> arity \<TAB\> expression@; then a line @== helpers@ and
+-- 'bitsHelpers', the only helpers those groups call. geng-lang's
+-- @harness/beam-prim-diff/gen.js@ evaluates these rather than a transcription
+-- of this module, so a change here is what the BEAM's primitives are held to
+-- (geng-lang review-2026-11-21 §8.4).
+dumpTable :: [PrimOp] -> B.Builder
+dumpTable ops =
+  mconcat [line op | op <- ops, numeric op] <> "== helpers\n" <> bitsHelpers
+  where
+    numeric op =
+      case op of
+        IntOp _ _ -> True
+        FloatOp _ _ -> True
+        ConvOp _ -> True
+        BigOp _ -> True
+        _ -> False
+    line op =
+      let n = Prim.primArity op
+          args = [JS.Ref (JsName.fromLocalHumanReadable (Name.fromChars ("a" ++ show k))) | k <- [0 .. n - 1]]
+       in B.stringUtf8 (Text.unpack (Prim.primName op))
+            <> "\t"
+            <> B.intDec n
+            <> "\t"
+            <> JS._code (JS.exprToBuilder (prim op args) (JS.emptyBuilder 0))
+            <> "\n"
 
 -- INTEGERS
 

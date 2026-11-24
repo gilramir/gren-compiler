@@ -18,6 +18,7 @@ import Core.Dump qualified as Dump
 import Core.Pass qualified as Pass
 import Core.Pass.Inline qualified as Inline
 import Core.Pretty qualified as Pretty
+import Core.Prim qualified as Prim
 import Core.Program qualified as Program
 import Core.Stage qualified as Stage
 import Core.Target qualified as Target
@@ -34,7 +35,9 @@ import Data.NonEmptyList qualified as NE
 import Data.Set qualified as Set
 import Data.Utf8 qualified as Utf8
 import Core.Erase qualified as Erase
+import Canonicalize.Prim qualified as PrimType
 import Generate.CoreJS qualified as CoreJS
+import Generate.CoreJS.Prim qualified as JsPrim
 import Generate.Html qualified as Html
 import Generate.Mode qualified as Mode
 import Generate.Node qualified as Node
@@ -447,6 +450,7 @@ javaScript =
       let target = Whole._programTarget whole
       kernels <- kernelChunks details
       dumpLink whole kernels cores
+      dumpPrimJs
       program <- linkCore whole kernels (_coresPassed cores)
       exts <- externFiles target sources program
       let jsMode =
@@ -980,6 +984,17 @@ dumpProgramCore modules =
         mapM_
           (\(home, core) -> Dump.writeModule dir home (Pretty.moduleToBuilder (Dump.options home) core))
           (Map.toAscList modules)
+
+-- | @GENG_DUMP_PRIM_JS@: every live numeric primitive's JavaScript, and the
+-- helpers it calls ('JsPrim.dumpTable'), whatever the program reaches, for
+-- geng-lang's @harness/beam-prim-diff/gen.js@ (review-2026-11-21 §8.4).
+dumpPrimJs :: Task ()
+dumpPrimJs =
+  case Dump.primJsFile of
+    Nothing -> return ()
+    Just file ->
+      Task.io $
+        B.writeFile file (JsPrim.dumpTable [op | op <- Prim.allPrims, Maybe.isJust (PrimType.primType op)])
 
 -- | @GENG_DUMP_LINK@ and @GENG_DUMP_PRIMS@: 'Core.Program.link''s summary —
 -- what the roots reach, in what order, and what they refer to that Core cannot
