@@ -140,7 +140,7 @@ module Core.Pass.InPlace
 where
 
 import Core.AST qualified as Core
-import Core.Pass.FloatIn qualified as FloatIn
+import Core.Affine qualified as Affine
 import Core.Prim qualified as Prim
 import Core.Refs qualified as Refs
 import Data.IntMap.Lazy qualified as IntMap
@@ -161,7 +161,7 @@ import System.IO.Unsafe (unsafePerformIO)
 -- THE PROGRAM
 
 data Prog = Prog
-  { -- | The data types declared @\@affine@ or holding one (FloatIn's).
+  { -- | The data types declared @\@affine@ or holding one ('Affine.declared').
     _affine :: Set Core.QualName,
     -- | The data types whose values can hold an affine record.
     _holders :: Set Core.QualName,
@@ -334,7 +334,7 @@ nothingExclusive facts =
 
 program :: [Core.QualName] -> [Core.Module] -> Prog
 program roots modules =
-  let affineSet = FloatIn.affine modules
+  let affineSet = Affine.declared modules
       decls = concatMap Core._moduleData modules
       holdsIn known decl = any (any (declHolds affineSet known) . Core._ctorFields) (Core._dataCtors decl)
       fixed known =
@@ -411,7 +411,7 @@ holdsRec :: Prog -> Core.Type -> Bool
 holdsRec p = fst . holdsRecAffine p
 
 -- | 'holdsRec', and whether the type holds an affine value
--- ('FloatIn.fieldHoldsAffine'), in one walk of the type: asking the second at
+-- ('Affine.holds'), in one walk of the type: asking the second at
 -- each record of a type records nest in deeply would walk it again at each.
 holdsRecAffine :: Prog -> Core.Type -> (Bool, Bool)
 holdsRecAffine p t =
@@ -703,7 +703,7 @@ affineRec p t =
 affineRecordOf :: Set Core.QualName -> Core.Type -> Bool
 affineRecordOf affineSet t =
   case t of
-    Core.TRecord fields Nothing -> any (FloatIn.fieldHoldsAffine affineSet . snd) fields
+    Core.TRecord fields Nothing -> any (Affine.holds affineSet . snd) fields
     _ -> False
 
 lambdaOf :: Core.Expr -> Maybe ([Core.Binder], Core.Expr)

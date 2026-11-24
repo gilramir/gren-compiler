@@ -69,12 +69,11 @@ module Core.Pass.FloatIn
   ( Program,
     program,
     run,
-    affine,
-    fieldHoldsAffine,
   )
 where
 
 import Core.AST qualified as Core
+import Core.Affine qualified as Affine
 import Core.Pass.Specialize qualified as Specialize
 import Core.Prim qualified as Prim
 import Core.Refs qualified as Refs
@@ -109,7 +108,7 @@ data Program = Program
 
 program :: Map ModuleName.Canonical Core.Module -> Program
 program cores =
-  Program (logging (Map.elems cores)) (functional (Map.elems cores)) (affine (Map.elems cores)) (writing (Map.elems cores)) Set.empty
+  Program (logging (Map.elems cores)) (functional (Map.elems cores)) (Affine.declared (Map.elems cores)) (writing (Map.elems cores)) Set.empty
 
 -- | Every global whose definition writes a node or an array in place
 -- (review-2026-11-21 P1): one that holds a @dict_edit@ or @dict_edit_value@,
@@ -225,28 +224,6 @@ functional modules =
          in if next == known then known else fixed next
    in fixed Set.empty
 
--- | The data types declared @\@affine@, and those one of whose constructors
--- has a field that holds one apart from the type's own parameters.
-affine :: [Core.Module] -> Set Core.QualName
-affine modules =
-  let decls = concatMap Core._moduleData modules
-      holds known decl =
-        Core._dataAffine decl
-          || any (any (fieldHoldsAffine known) . Core._ctorFields) (Core._dataCtors decl)
-      fixed known =
-        let next = Set.fromList [Core._dataName d | d <- decls, holds known d]
-         in if next == known then known else fixed next
-   in fixed Set.empty
-
-fieldHoldsAffine :: Set Core.QualName -> Core.Type -> Bool
-fieldHoldsAffine known t =
-  case t of
-    Core.TVar _ -> False
-    Core.TFun _ _ -> False
-    Core.TCon q args -> Set.member q known || any (fieldHoldsAffine known) args
-    Core.TRecord fields _ -> any (fieldHoldsAffine known . snd) fields
-    Core.TForall _ _ body -> fieldHoldsAffine known body
-
 fieldHolds :: Set Core.QualName -> Set Name -> Core.Type -> Bool
 fieldHolds known params t =
   case t of
@@ -267,16 +244,10 @@ holdsFunction p t =
     Core.TRecord fields row -> row /= Nothing || any (holdsFunction p . snd) fields
     Core.TForall _ _ body -> holdsFunction p body
 
--- | Whether a value of a type can hold an affine one. A type variable or a
--- function is 'holdsFunction''s already.
+-- | Whether a value of a type can hold an affine one ('Affine.mayHold'). A
+-- type variable or a function is 'holdsFunction''s already.
 holdsAffine :: Program -> Core.Type -> Bool
-holdsAffine p t =
-  case t of
-    Core.TVar _ -> True
-    Core.TFun _ _ -> True
-    Core.TCon q args -> Set.member q (_affine p) || any (holdsAffine p) args
-    Core.TRecord fields row -> row /= Nothing || any (holdsAffine p . snd) fields
-    Core.TForall _ _ body -> holdsAffine p body
+holdsAffine p = Affine.mayHold (_affine p)
 
 hasLog :: Core.Expr -> Bool
 hasLog e =
