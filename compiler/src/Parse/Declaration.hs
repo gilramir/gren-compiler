@@ -46,8 +46,9 @@ data Decl
     Inline (Maybe Src.DocComment) (A.Located Src.Value)
   | -- | A value declaration under @\@measure@ (geng-lang @m4-refine-t1.md@
     -- TO14, Dnene17): an ordinary value, and a name "Parse.Module" collects;
-    -- canonicalization holds it to a measure's rules.
-    Measure (Maybe Src.DocComment) (A.Located Src.Value)
+    -- canonicalization holds it to a measure's rules. With its declaration's
+    -- text, which the documentation keeps (review-2026-11-21 R17).
+    Measure (Maybe Src.DocComment) (A.Located Src.Value) String
   | -- | A value declaration under @\@candidate@ (geng-lang
     -- @m4-refine-wrap.md@ §WR11, Dgmk11): an ordinary value, and a name
     -- "Parse.Module" collects; canonicalization holds it to a candidate's
@@ -121,9 +122,9 @@ declaration =
         oneOf
           E.DeclStart
           [ do
-              ((decl, comments), end) <- valueDecl maybeDocs start
+              ((decl, comments), end, source) <- Type.withSource (valueDecl maybeDocs start)
               case decl of
-                Value docs value@(A.At _ (Src.Value _ _ _ (Just _) _)) -> return ((Measure docs value, comments), end)
+                Value docs value@(A.At _ (Src.Value _ _ _ (Just _) _)) -> return ((Measure docs value source, comments), end)
                 _ -> measureNotOnValue start,
             measureNotOnValue start
           ]

@@ -6,6 +6,7 @@ module Parse.Type
     context,
     expression,
     variant,
+    withSource,
   )
 where
 
@@ -189,6 +190,18 @@ withText (P.Parser parser) =
      in parser state (finish cok) (finish eok) cerr eerr
   where
     regionEnd (A.At (A.Region _ end) _) = end
+
+-- | What a parser reads and its source text, from where it started to the
+-- end it answers: a @\@measure@'s declaration, whose text the documentation
+-- keeps so that @geng package diff@ sees its body change (geng-lang
+-- review-2026-11-21 R17).
+withSource :: Parser x (a, A.Position) -> Parser x (a, A.Position, String)
+withSource (P.Parser parser) =
+  P.Parser $ \state@(P.State _ start _ _ row col) cok eok cerr eerr ->
+    let finish ok (a, end) s@(P.State _ stop _ _ _ _) =
+          let !bytes = Utf8.fromPtr start stop :: Utf8.Utf8 ()
+           in ok (a, end, upTo (A.Position row col) end (Utf8.toChars bytes)) s
+     in parser state (finish cok) (finish eok) cerr eerr
 
 -- | The characters from one position up to another, counting a column a
 -- character and a row a newline, as the parser counts them.

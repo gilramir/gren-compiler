@@ -98,6 +98,22 @@ ownershipVerdict (Docs.Value _ oldType _ oldFacts) (Docs.Value _ newType _ newFa
         Just rest -> "It can no longer " ++ rest ++ ", which asks less of a caller."
         Nothing -> "It no longer " ++ said ++ ", which asks less of a caller."
 
+-- | What a value's being a @\@measure@ says of a change to it (geng-lang
+-- @m4-refine-t1.md@ TO14): a refinement that names a measure is compared by
+-- its text, so a measure whose declaration is written otherwise changes what
+-- every such refinement means, and is MAJOR, as one that is no longer a
+-- measure is; one that has become a measure may be named where it could not
+-- be, MINOR (review-2026-11-21 R17). Its text as written is what is held, so
+-- a measure only reformatted is MAJOR too.
+measureVerdict :: Maybe String -> Maybe String -> Verdict
+measureVerdict old new =
+  case (old, new) of
+    (Just o, Just n)
+      | o /= n -> Verdict M.MAJOR ["It is a measure whose declaration changed, so each refinement that names it means something else."]
+    (Just _, Nothing) -> Verdict M.MAJOR ["It is no longer a measure, so a refinement may not name it."]
+    (Nothing, Just _) -> Verdict M.MINOR ["It is now a measure, which a refinement may name."]
+    _ -> Verdict M.PATCH []
+
 -- | The verdicts, by module and value.
 type Verdicts =
   Map.Map (ModuleName.Raw, Name.Name) Verdict
@@ -108,7 +124,7 @@ type Verdicts =
 refinementCandidates :: Docs.Documentation -> Docs.Documentation -> [(ModuleName.Raw, Name.Name)]
 refinementCandidates oldDocs newDocs =
   [ (home, name)
-  | (home, (Docs.Module _ _ _ _ oldValues _, Docs.Module _ _ _ _ newValues _)) <- Map.toList (Map.intersectionWith (,) oldDocs newDocs),
+  | (home, (Docs.Module _ _ _ _ oldValues _ _, Docs.Module _ _ _ _ newValues _ _)) <- Map.toList (Map.intersectionWith (,) oldDocs newDocs),
     (name, (old, new)) <- Map.toList (Map.intersectionWith (,) oldValues newValues),
     isEquivalentValue old new,
     not (sameNamed old new)
@@ -153,7 +169,7 @@ diff verdicts oldDocs newDocs =
         (Map.keys removed)
 
 diffModule :: Verdicts -> ModuleName.Raw -> (Docs.Module, Docs.Module) -> ModuleChanges
-diffModule verdicts home (Docs.Module _ _ u1 a1 v1 b1, Docs.Module _ _ u2 a2 v2 b2) =
+diffModule verdicts home (Docs.Module _ _ u1 a1 v1 b1 m1, Docs.Module _ _ u2 a2 v2 b2 m2) =
   let verdictOf name old new
         | not (isEquivalentValue old new) = Nothing
         | otherwise =
@@ -164,7 +180,7 @@ diffModule verdicts home (Docs.Module _ _ u1 a1 v1 b1, Docs.Module _ _ u2 a2 v2 
                         (Verdict M.MAJOR ["The refinement checker did not compare this signature's refinements."])
                         (home, name)
                         verdicts
-             in Just (refined <> ownershipVerdict old new)
+             in Just (refined <> ownershipVerdict old new <> measureVerdict (Map.lookup name m1) (Map.lookup name m2))
 
       equivalent name old new =
         case verdictOf name old new of
@@ -192,12 +208,22 @@ getChangesWithKey isEquivalent old new =
 -- EQUIVALENCE
 
 isEquivalentUnion :: Docs.Union -> Docs.Union -> Bool
-isEquivalentUnion old@(Docs.Union _ _ _ oldAffine) new@(Docs.Union _ _ _ newAffine) =
-  oldAffine == newAffine && isEquivalentShape old new
+isEquivalentUnion old@(Docs.Union _ _ _ oldAffine _) new@(Docs.Union _ _ _ newAffine _) =
+  oldAffine == newAffine && isEquivalentShape old new && sameContracts old new
+
+-- | Two unions whose constructors' contracts are written the same, each by
+-- its path, name and predicate, as a refined alias's are (D872): a caller's
+-- construction and the checker's proofs about a match both read them, so a
+-- change either way is MAJOR (review-2026-11-21 R17).
+sameContracts :: Docs.Union -> Docs.Union -> Bool
+sameContracts (Docs.Union _ _ _ _ old) (Docs.Union _ _ _ _ new) =
+  map (fmap (map key)) old == map (fmap (map key)) new
+  where
+    key (Docs.Named path name source _) = (path, name, source)
 
 -- | Two unions the same but for @\@affine@.
 isEquivalentShape :: Docs.Union -> Docs.Union -> Bool
-isEquivalentShape (Docs.Union oldComment oldVars oldCtors _) (Docs.Union newComment newVars newCtors _) =
+isEquivalentShape (Docs.Union oldComment oldVars oldCtors _ _) (Docs.Union newComment newVars newCtors _ _) =
   length oldCtors == length newCtors
     && and (zipWith (==) (map fst oldCtors) (map fst newCtors))
     && and (Map.elems (Map.intersectionWith equiv (Map.fromList oldCtors) (Map.fromList newCtors)))
@@ -394,13 +420,15 @@ unionChangeMagnitude (Changes added changed removed)
 
 -- | A type that was opaque and shows its constructors is MINOR, as one that
 -- loses @\@affine@ is; one that gains it is MAJOR, since a value of it may no
--- longer be used twice (geng-lang @m4-own.md@ §OW33, D974).
+-- longer be used twice (geng-lang @m4-own.md@ §OW33, D974), and so is one
+-- whose constructors' contracts changed ('sameContracts').
 unionChangesMagnitude :: Map.Map Name.Name (Docs.Union, Docs.Union) -> M.Magnitude
 unionChangesMagnitude unionChanges =
   maximum (M.PATCH : map one (Map.elems unionChanges))
   where
-    one (old@(Docs.Union _ _ oldConstructors oldAffine), new@(Docs.Union _ _ newConstructors newAffine))
+    one (old@(Docs.Union _ _ oldConstructors oldAffine _), new@(Docs.Union _ _ newConstructors newAffine _))
       | newAffine && not oldAffine = M.MAJOR
+      | not (sameContracts old new) = M.MAJOR
       | isEquivalentShape old new = M.MINOR
       | List.null oldConstructors && not (List.null newConstructors) = M.MINOR
       | otherwise = M.MAJOR

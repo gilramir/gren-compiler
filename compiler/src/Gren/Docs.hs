@@ -69,7 +69,13 @@ data Module = Module
     _unions :: Map.Map Name.Name Union,
     _aliases :: Map.Map Name.Name Alias,
     _values :: Map.Map Name.Name Value,
-    _binops :: Map.Map Name.Name Binop
+    _binops :: Map.Map Name.Name Binop,
+    -- | Each exposed @\@measure@'s declaration as written (geng-lang
+    -- @m4-refine-t1.md@ TO14): a refinement that names one is compared by
+    -- its text, so @geng package diff@ holds the measure's own text to the
+    -- old version's, a change to which changes what the refinement means
+    -- (review-2026-11-21 R17).
+    _measures :: Map.Map Name.Name String
   }
 
 type Comment = Json.String
@@ -81,9 +87,14 @@ type Comment = Json.String
 -- (geng-lang @m4-refine-wrap.md@ §WR32).
 data Alias = Alias Comment [Name.Name] Type.Type [Named] [(Name.Name, Named)]
 
--- | A custom type: its comment, variables and constructors, and whether it is
--- declared @\@affine@ (geng-lang @m4-own.md@ D921).
-data Union = Union Comment [Name.Name] [(Name.Name, [Type.Type])] Bool
+-- | A custom type: its comment, variables and constructors, whether it is
+-- declared @\@affine@ (geng-lang @m4-own.md@ D921), and each constructor's
+-- contract, by the constructor (geng-lang @m4-refine-t1.md@ TO13,
+-- @m4-refine-wrap.md@ §WR62): the refined alias or the refined fields its
+-- argument is, and the elements its record's fields name, each a 'Named' at
+-- its path. Only an open type's; a constructor with none is not listed
+-- (review-2026-11-21 R17).
+data Union = Union Comment [Name.Name] [(Name.Name, [Type.Type])] Bool [(Name.Name, [Named])]
 
 -- | An exposed value: its comment, its type with every refinement erased, and
 -- the names its signature gives, each with its predicate as written, empty when
@@ -229,7 +240,7 @@ encode docs =
    in E.object $ Map.foldrWithKey moduleFolder [] docs
 
 encodeModule :: Module -> E.Value
-encodeModule (Module name comment unions aliases values binops) =
+encodeModule (Module name comment unions aliases values binops measures) =
   E.object $
     [ "name" ==> ModuleName.encode name,
       "comment" ==> E.string comment,
@@ -238,6 +249,10 @@ encodeModule (Module name comment unions aliases values binops) =
       "values" ==> E.list encodeValue (Map.toList values),
       "binops" ==> E.list encodeBinop (Map.toList binops)
     ]
+      ++ ["measures" ==> E.list encodeMeasure (Map.toList measures) | not (Map.null measures)]
+  where
+    encodeMeasure (measure, source) =
+      E.object ["name" ==> E.name measure, "source" ==> E.chars source]
 
 data Error
   = BadAssociativity
@@ -263,6 +278,10 @@ moduleDecoder =
     <*> D.field "aliases" (dictDecoder alias)
     <*> D.field "values" (dictDecoder value)
     <*> D.field "binops" (dictDecoder binop)
+    <*> D.oneOf [D.field "measures" (Map.fromList <$> D.list measureDecoder), pure Map.empty]
+  where
+    measureDecoder =
+      (,) <$> D.field "name" nameDecoder <*> D.field "source" (Json.toChars <$> D.string)
 
 dictDecoder :: D.Decoder Error a -> D.Decoder Error (Map.Map Name.Name a)
 dictDecoder entryDecoder =
@@ -289,7 +308,7 @@ typeDecoder =
 -- UNION JSON
 
 encodeUnion :: (Name.Name, Union) -> E.Value
-encodeUnion (name, Union comment args cases affine) =
+encodeUnion (name, Union comment args cases affine contracts) =
   E.object $
     [ "name" ==> E.name name,
       "comment" ==> E.string comment,
@@ -297,6 +316,10 @@ encodeUnion (name, Union comment args cases affine) =
       "cases" ==> E.list encodeCase cases
     ]
       ++ ["affine" ==> E.bool True | affine]
+      ++ ["contracts" ==> E.list encodeContract contracts | not (null contracts)]
+  where
+    encodeContract (ctor, names) =
+      E.object ["ctor" ==> E.name ctor, "named" ==> E.list encodeNamed names]
 
 union :: D.Decoder Error Union
 union =
@@ -305,6 +328,10 @@ union =
     <*> D.field "args" (D.list nameDecoder)
     <*> D.field "cases" (D.list caseDecoder)
     <*> D.oneOf [D.field "affine" D.bool, pure False]
+    <*> D.oneOf [D.field "contracts" (D.list contract), pure []]
+  where
+    contract =
+      (,) <$> D.field "ctor" nameDecoder <*> D.field "named" (D.list namedDecoder)
 
 encodeCase :: (Name.Name, [Type.Type]) -> E.Value
 encodeCase (tag, args) =
@@ -624,16 +651,18 @@ onlyInExports name (A.At region _) =
 -- CHECK DEFS
 
 checkDefs :: Map.Map Name.Name (A.Located Can.Export) -> Src.DocComment -> Map.Map Name.Name Src.DocComment -> Can.Module -> Either E.Error Module
-checkDefs exportDict overview comments (Can.Module name _ _ decls unions aliases _ _ infixes _ _ _ affines _ _ _ _ _ _) =
+checkDefs exportDict overview comments (Can.Module name _ _ decls unions aliases _ _ infixes _ _ _ affines ctorRefinements measures _ _ _ ctorElements) =
   let types = gatherTypes decls Map.empty
-      info = Info comments types unions aliases infixes affines
+      info = Info comments types unions aliases infixes affines ctorRefinements ctorElements
    in case Result.run (Map.traverseWithKey (checkExport info) exportDict) of
         (_, Left problems) -> Left $ E.DefProblems (OneOrMore.destruct NE.List problems)
-        (_, Right inserters) -> Right $ foldr ($) (emptyModule name overview) inserters
+        (_, Right inserters) ->
+          let m = foldr ($) (emptyModule name overview) inserters
+           in Right m {_measures = Map.intersection measures (_values m)}
 
 emptyModule :: ModuleName.Canonical -> Src.DocComment -> Module
 emptyModule (ModuleName.Canonical _ name) (Src.DocComment overview) =
-  Module name (Json.fromComment overview) Map.empty Map.empty Map.empty Map.empty
+  Module name (Json.fromComment overview) Map.empty Map.empty Map.empty Map.empty Map.empty
 
 data Info = Info
   { _iComments :: Map.Map Name.Name Src.DocComment,
@@ -641,7 +670,9 @@ data Info = Info
     _iUnions :: Map.Map Name.Name Can.Union,
     _iAliases :: Map.Map Name.Name Can.Alias,
     _iBinops :: Map.Map Name.Name Can.Binop,
-    _iAffines :: Set.Set Name.Name
+    _iAffines :: Set.Set Name.Name,
+    _iCtorRefinements :: Map.Map Name.Name Can.AliasRefinement,
+    _iCtorElements :: Map.Map Name.Name [Can.Refinement]
   }
 
 checkExport :: Info -> Name.Name -> A.Located Can.Export -> Result.Result i w E.DefProblem (Module -> Module)
@@ -675,13 +706,26 @@ checkExport info name (A.At region export) =
         let (Can.Union tvars ctors _ _) = _iUnions info ! name
         comment <- getComment region name info
         Result.ok $ \m ->
-          m {_unions = Map.insert name (Union comment tvars (map dector ctors) (Set.member name (_iAffines info))) (_unions m)}
+          m {_unions = Map.insert name (Union comment tvars (map dector ctors) (Set.member name (_iAffines info)) (contractsOf info ctors)) (_unions m)}
     Can.ExportUnionClosed ->
       do
         let (Can.Union tvars _ _ _) = _iUnions info ! name
         comment <- getComment region name info
         Result.ok $ \m ->
-          m {_unions = Map.insert name (Union comment tvars [] (Set.member name (_iAffines info))) (_unions m)}
+          m {_unions = Map.insert name (Union comment tvars [] (Set.member name (_iAffines info)) []) (_unions m)}
+
+-- | Each of an open type's constructors' contracts, in the constructors'
+-- order: its argument's refinement, at @[Arg 0]@, and the elements its
+-- record's fields name, at their own paths.
+contractsOf :: Info -> [Can.Ctor] -> [(Name.Name, [Named])]
+contractsOf info ctors =
+  [ (ctor, names)
+  | Can.Ctor ctor _ _ _ <- ctors,
+    let refinement = [Named [Can.Arg 0] (Can._ar_name r) (Can._ar_source r) False | Just r <- [Map.lookup ctor (_iCtorRefinements info)]]
+        elements = map toNamed (Map.findWithDefault [] ctor (_iCtorElements info))
+        names = refinement ++ elements,
+    not (null names)
+  ]
 
 getComment :: A.Region -> Name.Name -> Info -> Result.Result i w E.DefProblem Comment
 getComment region name info =
@@ -698,9 +742,11 @@ getType name info =
       Result.throw (E.NoAnnotation name region)
     Right (tipe, refinements) ->
       Result.ok (Extract.fromType tipe, map toNamed refinements)
-  where
-    toNamed ref =
-      Named (Can._ref_path ref) (A.toValue (Can._ref_name ref)) (Can._ref_source ref) (Can._ref_taken ref)
+
+-- | A refinement as the documentation names it.
+toNamed :: Can.Refinement -> Named
+toNamed ref =
+  Named (Can._ref_path ref) (A.toValue (Can._ref_name ref)) (Can._ref_source ref) (Can._ref_taken ref)
 
 dector :: Can.Ctor -> (Name.Name, [Type.Type])
 dector (Can.Ctor name _ _ args) =

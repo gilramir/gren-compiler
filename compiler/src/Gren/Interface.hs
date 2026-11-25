@@ -115,7 +115,7 @@ fromModule home imports (Can.Module _ exports _ _ unions aliases classes instanc
           (Map.map Can._in_head instances)
           (Map.unions (map _instances (Map.elems imports))),
       _capabilities = Map.keysSet (restrict exports (Map.fromSet id capabilities)),
-      _measures = Map.keysSet (restrict exports (Map.fromSet id measures))
+      _measures = Map.keysSet (restrict exports measures)
     }
 
 restrict :: Can.Exports -> Map.Map Name.Name a -> Map.Map Name.Name a

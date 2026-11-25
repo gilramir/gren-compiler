@@ -273,8 +273,9 @@ data Module = Module
     -- D921): a value of one is used at most once.
     _affines :: [A.Located Name],
     -- | The values declared under @\@measure@ (geng-lang @m4-refine-t1.md@
-    -- TO14): functions a refinement's predicate may call.
-    _measures :: [A.Located Name],
+    -- TO14): functions a refinement's predicate may call, each with its
+    -- declaration's text (review-2026-11-21 R17).
+    _measures :: [(A.Located Name, String)],
     -- | The values declared under @\@candidate@ (geng-lang
     -- @m4-refine-wrap.md@ §WR11): refinements asked, not required.
     _candidates :: [A.Located Name]

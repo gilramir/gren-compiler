@@ -213,13 +213,17 @@ changesToDoc categoryName unions aliases values binops =
           D.fromChars categoryName <> ":" : unions ++ aliases ++ binops ++ values
 
 unionToDoc :: L.Localizer -> Name.Name -> Docs.Union -> D.Doc
-unionToDoc localizer name (Docs.Union _ tvars ctors affine) =
+unionToDoc localizer name (Docs.Union _ tvars ctors affine contracts) =
   let setup =
         (if affine then "@affine type" else "type") <+> D.fromName name <+> D.hsep (map D.fromName tvars)
 
       ctorDoc (ctor, tipes) =
         typeDoc localizer (Type.Type ctor tipes)
-   in D.hang 4 (D.sep (setup : zipWith (<+>) ("=" : repeat "|") (map ctorDoc ctors)))
+
+      -- each constructor's contract after the type (review-2026-11-21 R17)
+      contractDoc (ctor, named) =
+        D.vcat [D.indent 4 ("--" <+> D.fromName ctor <+> D.fromName n <+> "where" <+> D.fromChars source) | Docs.Named _ n source _ <- named]
+   in D.vcat (D.hang 4 (D.sep (setup : zipWith (<+>) ("=" : repeat "|") (map ctorDoc ctors))) : map contractDoc contracts)
 
 aliasToDoc :: L.Localizer -> Name.Name -> Docs.Alias -> D.Doc
 aliasToDoc localizer name (Docs.Alias _ tvars tipe named elements) =

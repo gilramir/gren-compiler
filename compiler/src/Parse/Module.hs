@@ -122,7 +122,7 @@ categorizeDecls values classes instances unions aliases topLevelComments index d
         Decl.Value _ value -> categorizeDecls ((index, value) : values) classes instances unions aliases topLevelComments (index + 1) otherDecls
         Decl.Capability _ value -> categorizeDecls ((index, value) : values) classes instances unions aliases topLevelComments (index + 1) otherDecls
         Decl.Inline _ value -> categorizeDecls ((index, value) : values) classes instances unions aliases topLevelComments (index + 1) otherDecls
-        Decl.Measure _ value -> categorizeDecls ((index, value) : values) classes instances unions aliases topLevelComments (index + 1) otherDecls
+        Decl.Measure _ value _ -> categorizeDecls ((index, value) : values) classes instances unions aliases topLevelComments (index + 1) otherDecls
         Decl.Candidate _ value -> categorizeDecls ((index, value) : values) classes instances unions aliases topLevelComments (index + 1) otherDecls
         Decl.Class _ class_ -> categorizeDecls values ((index, class_) : classes) instances unions aliases topLevelComments (index + 1) otherDecls
         Decl.Instance _ instance_ -> categorizeDecls values classes ((index, instance_) : instances) unions aliases topLevelComments (index + 1) otherDecls
@@ -147,10 +147,11 @@ candidates :: [Decl.Decl] -> [A.Located Name.Name]
 candidates decls =
   [name | Decl.Candidate _ (A.At _ (Src.Value name _ _ _ _)) <- decls]
 
--- | The values declared under @\@measure@ (geng-lang @m4-refine-t1.md@ TO14).
-measures :: [Decl.Decl] -> [A.Located Name.Name]
+-- | The values declared under @\@measure@ (geng-lang @m4-refine-t1.md@ TO14),
+-- each with its declaration's text (review-2026-11-21 R17).
+measures :: [Decl.Decl] -> [(A.Located Name.Name, String)]
 measures decls =
-  [name | Decl.Measure _ (A.At _ (Src.Value name _ _ _ _)) <- decls]
+  [(name, source) | Decl.Measure _ (A.At _ (Src.Value name _ _ _ _)) source <- decls]
 
 -- | The custom types declared under @\@affine@ (geng-lang @m4-own.md@ D921).
 affines :: [Decl.Decl] -> [A.Located Name.Name]
@@ -177,7 +178,7 @@ getDocComments decls comments =
         Decl.Value c (A.At _ (Src.Value n _ _ _ _)) -> getDocComments otherDecls (addComment c n comments)
         Decl.Capability c (A.At _ (Src.Value n _ _ _ _)) -> getDocComments otherDecls (addComment c n comments)
         Decl.Inline c (A.At _ (Src.Value n _ _ _ _)) -> getDocComments otherDecls (addComment c n comments)
-        Decl.Measure c (A.At _ (Src.Value n _ _ _ _)) -> getDocComments otherDecls (addComment c n comments)
+        Decl.Measure c (A.At _ (Src.Value n _ _ _ _)) _ -> getDocComments otherDecls (addComment c n comments)
         Decl.Candidate c (A.At _ (Src.Value n _ _ _ _)) -> getDocComments otherDecls (addComment c n comments)
         Decl.Class c (A.At _ (Src.Class n _ _ _)) -> getDocComments otherDecls (addComment c n comments)
         Decl.Instance _ _ -> getDocComments otherDecls comments
