@@ -102,7 +102,11 @@
 -- the rest, which write the nodes the loop made. It reads the fold pass's
 -- copies and names the twins by the specializer's, and it runs where
 -- something is written in place: natively and on JavaScript, not on the BEAM
--- (D518).
+-- (D518). What it writes looks pure to the passes after it; "Core.Writes"
+-- says where the writes are, and "Core.Lint" holds every later pass to
+-- reading nothing after it was written (geng-lang @m3-floatin.md@ §FI16,
+-- Dnene71). Run after them instead, it would find natively no loop: @mono@
+-- renames and @inline@ opens the calls it rewrites.
 --
 -- __The @Array@ transient follows that__ (D697, geng-lang @m3-pushlast.md@
 -- §PL16): a loop that only appends to an @Array@, or to a record's @Array@

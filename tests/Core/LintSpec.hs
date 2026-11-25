@@ -7,6 +7,7 @@ module Core.LintSpec where
 
 import Core.AST qualified as Core
 import Core.Lint qualified as Lint
+import Core.Prim qualified as Prim
 import Data.Map qualified as Map
 import Data.Name (Name)
 import Gren.ModuleName qualified as ModuleName
@@ -55,6 +56,62 @@ spec = do
 
     it "a jump to no join" $
       lint [bind "f" (lam ["n"] (node (Core.EJump "nowhere" [])))] `shouldSatisfy` mentions "no join"
+
+  -- review-2026-11-21 §8.3 and P1, geng-lang m3-floatin.md §FI16: @edit@
+  -- writes its second argument through dict_edit's node, @wrap@ writes its
+  -- second by handing it to @edit@, @entry@ makes an owner and so writes
+  -- nothing it is handed, and @get@ only reads
+  describe "a read after a write in place" $ do
+    it "lets a read come before the write" $
+      lint (writers [bind "f" (lam ["o", "d"] (node (Core.ELet [bind "old" (get "d"), bind "d2" (wrap "o" "d")] (var "old"))))])
+        `shouldBe` []
+
+    it "finds a read moved past the write, P1's" $
+      lint (writers [bind "f" (lam ["o", "d"] (node (Core.ELet [bind "d2" (wrap "o" "d"), bind "old" (get "d")] (var "old"))))])
+        `shouldSatisfy` mentions "the local d is read after it was handed to a write in place"
+
+    it "finds a read of another name the written value is bound to" $
+      lint (writers [bind "f" (lam ["o", "d"] (node (Core.ELet [bind "e" (var "d"), bind "d2" (wrap "o" "e")] (get "d"))))])
+        `shouldSatisfy` mentions "the local d is read after"
+
+    it "lets one branch write and another read" $
+      lint (writers [bind "f" (lam ["o", "d", "c"] (cases (var "c") [wrap "o" "d", get "d"]))])
+        `shouldBe` []
+
+    it "finds a read after a case one of whose branches wrote" $
+      lint (writers [bind "f" (lam ["o", "d", "c"] (node (Core.ELet [bind "d2" (cases (var "c") [wrap "o" "d", var "d"])] (get "d"))))])
+        `shouldSatisfy` mentions "the local d is read after"
+
+    it "lets a join read what only the branch that does not write jumps with" $
+      lint
+        (writers [bind "f" (lam ["o", "d", "c"] (node (Core.EJoin [bind "j" (get "d")] (cases (var "c") [wrap "o" "d", node (Core.EJump "j" [])]))))])
+        `shouldBe` []
+
+    it "finds a join's read when a branch that wrote jumps to it" $
+      lint
+        (writers [bind "f" (lam ["o", "d", "c"] (node (Core.EJoin [bind "j" (get "d")] (cases (var "c") [node (Core.ELet [bind "d2" (wrap "o" "d")] (node (Core.EJump "j" []))), one]))))])
+        `shouldSatisfy` mentions "the local d is read after"
+
+    it "lets a loop's join rebind the name it wrote each time round" $
+      lint
+        ( writers
+            [ bind "f" $
+                lam ["o0", "d0"] $
+                  node $
+                    Core.EJoin
+                      [bind "t" (lam ["o", "d"] (node (Core.ELet [bind "d2" (wrap "o" "d"), bind "n" (get "d2")] (node (Core.EJump "t" [var "o", var "d2"])))))]
+                      (node (Core.EJump "t" [var "o0", var "d0"]))
+            ]
+        )
+        `shouldBe` []
+
+    it "lets a value handed to a loop's entry be read after" $
+      lint (writers [bind "f" (lam ["d"] (node (Core.ELet [bind "r" (call (globalE "entry") [var "d"])] (get "d"))))])
+        `shouldBe` []
+
+    it "lets a value handed to a loop's entry the inliner opened be read after" $
+      lint (writers [bind "f" (lam ["d"] (node (Core.ELet [bind "r" (call (globalE "wrap") [node (Core.EPrim (Prim.DictOp Prim.DictOwner) [one]), var "d"])] (get "d"))))])
+        `shouldBe` []
 
 lint :: [Core.Bind] -> [String]
 lint defs = Lint.check (Map.singleton home (modul defs))
@@ -119,3 +176,25 @@ modul defs =
       Core._moduleMeant = [],
       Core._moduleCandidates = []
     }
+
+-- | The writers and the reader of "a read after a write in place", before
+-- the definitions under test.
+writers :: [Core.Bind] -> [Core.Bind]
+writers defs =
+  [ bind "edit" (lam ["o", "n"] (node (Core.EPrim (Prim.DictOp Prim.DictEdit) [var "o", var "n", one, one, one]))),
+    bind "wrap" (lam ["o", "d"] (call (globalE "edit") [var "o", var "d"])),
+    bind "entry" (lam ["d"] (call (globalE "wrap") [node (Core.EPrim (Prim.DictOp Prim.DictOwner) [one]), var "d"])),
+    bind "get" (lam ["d"] (var "d"))
+  ]
+    ++ defs
+
+wrap :: Name -> Name -> Core.Expr
+wrap o d = call (globalE "wrap") [var o, var d]
+
+get :: Name -> Core.Expr
+get d = call (globalE "get") [var d]
+
+-- | A case on @c@ with the first alternative at 1 and the second the rest.
+cases :: Core.Expr -> [Core.Expr] -> Core.Expr
+cases scrut alts =
+  node (Core.ECase scrut (zipWith Core.Alt (Core.PLit (Core.LInt 1) : repeat Core.PWild) alts) Nothing)

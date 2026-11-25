@@ -18,7 +18,12 @@
 --     (C3 collapses an arrow maximally, so a call can never need to go on
 --     past them). A call short of them is a partial application, which
 --     lowering makes of a pipe's function (@pushFirst head <| …@) and every
---     backend takes.
+--     backend takes;
+--   * no local is read after it was handed to a write in place, a
+--     parameter "Core.Writes" finds written or a @dict_edit@'s node: what
+--     "Core.Pass.Transient" makes looks pure, and a pass that moves a read
+--     past the write makes the read answer what was written (review P1,
+--     geng-lang @m3-floatin.md@ §FI16).
 --
 -- Types beyond a call's count are not compared: the passes keep types that
 -- differ in a type variable's name and agree in every other way, and that is
@@ -31,6 +36,7 @@ where
 
 import Core.AST qualified as Core
 import Core.Prim qualified as Prim
+import Core.Writes qualified as Writes
 import Data.List qualified as List
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -46,7 +52,7 @@ import System.IO.Unsafe (unsafePerformIO)
 -- definition it is in.
 check :: Map ModuleName.Canonical Core.Module -> [String]
 check modules =
-  let program = Program (globalsOf modules) (ctorsOf modules)
+  let program = Program (globalsOf modules) (ctorsOf modules) (Writes.writtenParams (Map.elems modules))
    in concatMap (lintModule program) (Map.elems modules)
 
 -- | The Core a pass made, checked when @GENG_CORE_LINT@ is set: unchanged,
@@ -73,7 +79,9 @@ linting =
 
 data Program = Program
   { _globals :: Set Core.QualName,
-    _ctors :: Map Core.QualName Int
+    _ctors :: Map Core.QualName Int,
+    -- | Each global's parameters it writes in place ('Writes.writtenParams').
+    _writes :: Map Core.QualName (Set Int)
   }
 
 globalsOf :: Map ModuleName.Canonical Core.Module -> Set Core.QualName
@@ -107,9 +115,17 @@ lintModule program m =
       where_ def = show home ++ "." ++ Name.toChars def
    in [show home ++ ": the top-level name " ++ Name.toChars n ++ " is bound twice" | n <- twice]
         ++ concat
-          [ map ((where_ (Core._binderName (Core._bindBinder b)) ++ ": ") ++) (expr program (Scope Set.empty Set.empty) (Core._bindValue b))
+          [ map ((where_ (Core._binderName (Core._bindBinder b)) ++ ": ") ++) (expr program (Scope Set.empty Set.empty) (Core._bindValue b) ++ written (Core._bindValue b))
           | b <- Core._moduleDefs m
           ]
+  where
+    -- core's twins and their helpers read a node they have handed to an
+    -- edit where the edit wrote nothing, which @Dict.geng@ argues (an
+    -- update's help that answers the empty dictionary); everywhere else
+    -- a read after a write is a pass's move (geng-lang @m3-floatin.md@ §FI16)
+    written v
+      | Core._moduleName m `elem` [ModuleName.dict, ModuleName.set] = []
+      | otherwise = Writes.readsAfterWrite (_writes program) v
 
 expr :: Program -> Scope -> Core.Expr -> [String]
 expr program scope (Core.Expr value tipe _) =
