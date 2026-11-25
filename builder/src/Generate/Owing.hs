@@ -6,6 +6,7 @@
 -- one home (review-2026-11-21 §8.2).
 module Generate.Owing
   ( owesCheck,
+    coreProved,
     owing,
     checkerReads,
     ownStage,
@@ -31,7 +32,7 @@ import Gren.ModuleName qualified as ModuleName
 import Gren.Package qualified as Pkg
 import System.Directory qualified as Dir
 import System.Environment qualified as Env
-import System.FilePath ((<.>), (</>))
+import System.FilePath (takeDirectory, (<.>), (</>))
 
 -- | Whether a module outside @core@ has a signature or calls a refined function,
 -- which is what the checker checks (geng-lang @m4-refine.md@ §RF27, D845).
@@ -39,18 +40,43 @@ import System.FilePath ((<.>), (</>))
 -- whose predicates are all facts given to its caller, as @Array.pushLast@'s
 -- result is, owes a calling module nothing.
 --
--- @core@'s own goals are not checked in a build. @core@ is the compiler's, at
--- the version beside it that no manifest may ask for (D307), so its goals are
--- the same in every program, and @harness/refine.py@ holds every one of them.
--- Checking them here would cut every build, since every program has @core@.
-owesCheck :: Map.Map ModuleName.Canonical Core.Module -> Bool
-owesCheck cores =
-  not (Map.null (owing cores))
+-- @core@'s own goals are not checked in a build when it is the @core@ the
+-- gate proved ('coreProved'). @core@ is the compiler's, at the version beside
+-- it that no manifest may ask for (D307), so its goals are the same in every
+-- program, and @harness/refine.py@ holds every one of them. Checking them
+-- here would cut every build, since every program has @core@. A @core@ that
+-- is not the one proved owes as any other package does (@withCore@), which is
+-- what makes an edit to it, or a copy of it, checked (review-2026-11-21 R16).
+owesCheck :: Bool -> Map.Map ModuleName.Canonical Core.Module -> Bool
+owesCheck withCore cores =
+  not (Map.null (owing withCore cores))
+
+-- | Whether a build's @core@ is the one @harness/refine.py@'s @core@ case
+-- last proved (review-2026-11-21 R16, geng-lang @m4-refine-wrap.md@ §WR94):
+-- its fingerprint ('Gren.Details.packageFingerprints', every byte of every
+-- source) is a line of @core-proved@ beside the running binary, which the
+-- case writes when it passes and which is shipped with the binary. No record,
+-- or one naming another @core@, is not proved. A build with no @core@ among
+-- its dependencies, @core@ itself, has none to prove.
+coreProved :: Maybe FP.Fingerprint -> IO Bool
+coreProved maybePrint =
+  case maybePrint of
+    Nothing -> return True
+    Just printed ->
+      do
+        exe <- Env.getExecutablePath
+        let record = takeDirectory exe </> "core-proved"
+        exists <- Dir.doesFileExist record
+        if not exists
+          then return False
+          else do
+            text <- BS.readFile record
+            return (FP.toHex printed `elem` map (filter (/= '\r')) (lines (BS_UTF8.toString text)))
 
 -- | The modules 'owesCheck' finds owing, which are the modules the checker
 -- walks (@Geng.Refine.Check.checkWith@ without @GENG_REFINE_EVERY_MODULE@).
-owing :: Map.Map ModuleName.Canonical Core.Module -> Map.Map ModuleName.Canonical Core.Module
-owing cores =
+owing :: Bool -> Map.Map ModuleName.Canonical Core.Module -> Map.Map ModuleName.Canonical Core.Module
+owing withCore cores =
   Map.filter owes cores
   where
     modules = Map.elems cores
@@ -101,7 +127,7 @@ owing cores =
     crossesFrom m q =
       Set.member q shapedValues && ModuleName._package (Core._qnHome q) /= ModuleName._package (Core._moduleName m)
     owes m =
-      ModuleName._package (Core._moduleName m) /= Pkg.core
+      (withCore || ModuleName._package (Core._moduleName m) /= Pkg.core)
         && ( any refines (Core._moduleSignatures m)
                -- a `meant` is held to being a fallback's value (geng-lang
                -- m4-refine-t1.md TO23, Dnene55), so its module is walked
@@ -149,7 +175,7 @@ checkerReads :: Map.Map ModuleName.Canonical Core.Module -> Map.Map ModuleName.C
 checkerReads cores =
   Map.union walked (Map.mapMaybe cut others)
   where
-    walked = owing cores
+    walked = owing False cores
     others = Map.difference cores walked
     refsOf = Refs._refGlobals . Refs.refsIn
     predicateRefs sig =

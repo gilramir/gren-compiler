@@ -41,7 +41,7 @@ import Generate.CoreJS.Prim qualified as JsPrim
 import Generate.Html qualified as Html
 import Generate.Mode qualified as Mode
 import Generate.Node qualified as Node
-import Generate.Owing (checkerReads, owesCheck, ownStage)
+import Generate.Owing (checkerReads, coreProved, owesCheck, ownStage)
 import Generate.SourceMap qualified as SourceMap
 import Gren.Details qualified as Details
 import Gren.Fingerprint qualified as FP
@@ -251,7 +251,7 @@ refinementCutChecked details artifacts pkg =
     -- answer wrong. The CLI names its checker on every build it holds.
     held <- Task.io (or <$> mapM isSet ["GENG_OWN_CHECKER", "GENG_OWN_REPORT"])
     if held then return () else Task.throw Exit.GenerateOwnershipUnchecked
-    cutAt "" (Details._fingerprint details) own cores
+    cutAt "" (Details._fingerprint details) (Details._coreFingerprint details) own cores
   where
     isSet name = maybe False (/= "") <$> Env.lookupEnv name
 
@@ -266,7 +266,7 @@ packageCut sub details own =
   do
     let ownCores = Map.fromList [(Core._moduleName m, m) | m <- own]
     cores <- Task.io (throughWire (Map.union ownCores (Details.loadCores details)))
-    cutAt sub (Details._fingerprint details) (Map.keysSet ownCores) cores
+    cutAt sub (Details._fingerprint details) (Details._coreFingerprint details) (Map.keysSet ownCores) cores
 
 -- | A package built from its exposed modules, staged for the ownership
 -- checker under @dir@ as a build's is ('ownStage'), with every dependency's
@@ -279,9 +279,21 @@ packageOwnStage details own dir =
     let ownCores = Map.fromList [(Core._moduleName m, m) | m <- own]
     ownStage (Details._fingerprint details) (Map.keysSet ownCores) (Map.union ownCores (Details.loadCores details)) dir
 
-cutAt :: FilePath -> FP.Fingerprint -> Set.Set ModuleName.Canonical -> Map.Map ModuleName.Canonical Core.Module -> Task Bool
-cutAt sub depsPrint own cores =
+-- | __A @core@ the gate did not prove owes a check__ (review-2026-11-21 R16,
+-- geng-lang @m4-refine-wrap.md@ §WR94): when its fingerprint is not in the
+-- record beside the binary ('coreProved'), its modules owe as another
+-- package's do, every module is staged, as @GENG_REFINE_CORE@ stages them, and
+-- @core-unproved@ in the stage tells the CLI to check @core@'s goals too.
+-- @GENG_CORE_FINGERPRINT@ names a file the fingerprint is written to, which is
+-- how @harness/refine.py@'s @core@ case learns what it proved.
+cutAt :: FilePath -> FP.Fingerprint -> Maybe FP.Fingerprint -> Set.Set ModuleName.Canonical -> Map.Map ModuleName.Canonical Core.Module -> Task Bool
+cutAt sub depsPrint corePrint own cores =
   do
+    printTo <- Task.io (Env.lookupEnv "GENG_CORE_FINGERPRINT")
+    case (printTo, corePrint) of
+      (Just path, Just printed) | path /= "" -> Task.io (writeFile path (FP.toHex printed ++ "\n"))
+      _ -> return ()
+    proved <- Task.io (coreProved corePrint)
     stage <- Task.io (Env.lookupEnv "GENG_REFINE_STAGE")
     -- The ownership checker (geng-lang @m4-own.md@ §OW27, D963) checks every
     -- build: with @GENG_OWN_CHECKER@, which the CLI sets on every build it
@@ -290,14 +302,14 @@ cutAt sub depsPrint own cores =
     -- would read it.
     ownReport <- Task.io (or <$> mapM isSet ["GENG_OWN_CHECKER", "GENG_OWN_REPORT"])
     let staging = maybe False (/= "") stage
-    if not (owesCheck cores || (ownReport && staging))
+    if not (owesCheck (not proved) cores || (ownReport && staging))
       then return True
-      else cutStaged sub depsPrint own cores stage ownReport
+      else cutStaged sub depsPrint own cores stage ownReport (not proved)
   where
     isSet name = maybe False (/= "") <$> Env.lookupEnv name
 
-cutStaged :: FilePath -> FP.Fingerprint -> Set.Set ModuleName.Canonical -> Map.Map ModuleName.Canonical Core.Module -> Maybe FilePath -> Bool -> Task Bool
-cutStaged sub depsPrint own cores stage ownReport =
+cutStaged :: FilePath -> FP.Fingerprint -> Set.Set ModuleName.Canonical -> Map.Map ModuleName.Canonical Core.Module -> Maybe FilePath -> Bool -> Bool -> Task Bool
+cutStaged sub depsPrint own cores stage ownReport unprovedCore =
   do
     afterCheck <- Task.io (isSet "GENG_REFINE_CHECKED")
     unchecked <- Task.io (isSet "GENG_UNCHECKED_REFINEMENTS")
@@ -306,9 +318,10 @@ cutStaged sub depsPrint own cores stage ownReport =
         | dir /= "" ->
             do
               everything <- Task.io (or <$> mapM isSet ["GENG_REFINE_CORE", "GENG_REFINE_EVERY_MODULE"])
-              let staged = if everything then cores else checkerReads cores
+              let staged = if everything || unprovedCore then cores else checkerReads cores
               let target = if null sub then dir else dir </> sub
               _ <- Task.io (roundTrip (Just target) staged)
+              Task.io (if unprovedCore then Dir.createDirectoryIfMissing True target >> writeFile (target </> "core-unproved") "" else return ())
               Task.io (if ownReport then ownStage depsPrint own cores target else return ())
               held <- Task.io (isSet "GENG_REFINE_HOLD")
               if held then Task.io awaitVerdict else return False
@@ -425,7 +438,7 @@ wholeProgram target details artifacts request cores =
     }
 
 runtimeOf :: Details.Details -> Whole.Runtime
-runtimeOf (Details.Details _ validOutline _ _ _ _) =
+runtimeOf (Details.Details _ validOutline _ _ _ _ _) =
   case platform of
     Platform.Common -> Whole.Common
     Platform.Browser -> Whole.Browser

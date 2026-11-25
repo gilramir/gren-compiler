@@ -83,7 +83,7 @@ data Env = Env
   }
 
 makeEnv :: Reporting.BKey -> FilePath -> Details.Details -> IO Env
-makeEnv key root (Details.Details _ validOutline buildID locals foreigns _) =
+makeEnv key root (Details.Details _ validOutline buildID locals foreigns _ _) =
   case validOutline of
     Details.ValidApp platform givenSrcDirs ->
       do
@@ -153,7 +153,7 @@ fromExposed style root details sources docsGoal exposed@(NE.List e es) =
 -- is when it is built as a dependency ("Gren.Details", D321), once its modules
 -- have compiled.
 checkDeclaredTarget :: Details.Details -> Map.Map ModuleName.Raw Result -> docs -> Either Exit.BuildProblem docs
-checkDeclaredTarget (Details.Details _ validOutline _ _ _ _) results docs =
+checkDeclaredTarget (Details.Details _ validOutline _ _ _ _ _) results docs =
   case validOutline of
     Details.ValidPkg _ pkg _ declared ->
       case Details.targetDrift pkg declared (Map.mapMaybe resultCore results) of

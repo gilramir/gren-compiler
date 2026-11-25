@@ -123,7 +123,7 @@ getStyle report =
   if report then return Reporting.json else Reporting.terminal
 
 getExposed :: Details.Details -> Task (NE.List ModuleName.Raw)
-getExposed (Details.Details _ validOutline _ _ _ _) =
+getExposed (Details.Details _ validOutline _ _ _ _ _) =
   case validOutline of
     Details.ValidApp _ _ ->
       Task.throw Exit.DocsApplication

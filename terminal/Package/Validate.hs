@@ -87,7 +87,7 @@ buildProject root pkgOutline sources solution =
 buildWith :: FilePath -> Outline.PkgOutline -> Build.Sources -> Map Pkg.Name Details.Dependency -> Task.Task Exit.Validate (Details.Details, (Docs.Documentation, [Core.Module]))
 buildWith root pkgOutline@(Outline.PkgOutline _ _ _ _ _ _ _ _ _) sources solution =
   do
-    details@(Details.Details _ outline _ _ _ _) <-
+    details@(Details.Details _ outline _ _ _ _ _) <-
       Task.eio Exit.ValidateBadDetails $
         Details.load root (Outline.Pkg pkgOutline) solution
 

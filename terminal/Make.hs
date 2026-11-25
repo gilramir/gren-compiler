@@ -256,7 +256,7 @@ getMode optimize =
   return (if optimize then Generate.Prod else Generate.Dev)
 
 getExposed :: Details.Details -> Task (NE.List ModuleName.Raw)
-getExposed (Details.Details _ validOutline _ _ _ _) =
+getExposed (Details.Details _ validOutline _ _ _ _ _) =
   case validOutline of
     Details.ValidApp _ _ ->
       Task.throw Exit.MakeAppNeedsFileNames
@@ -266,7 +266,7 @@ getExposed (Details.Details _ validOutline _ _ _ _) =
         m : ms -> return (NE.List m ms)
 
 getPlatform :: Details.Details -> Platform.Platform
-getPlatform (Details.Details _ validOutline _ _ _ _) = do
+getPlatform (Details.Details _ validOutline _ _ _ _ _) = do
   case validOutline of
     Details.ValidApp platform _ ->
       platform

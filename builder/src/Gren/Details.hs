@@ -87,7 +87,11 @@ data Details = Details
     _buildID :: BuildID,
     _locals :: Map.Map ModuleName.Raw Local,
     _foreigns :: Map.Map ModuleName.Raw Foreign,
-    _artifacts :: Artifacts
+    _artifacts :: Artifacts,
+    -- | @core@'s own fingerprint ('packageFingerprints'), when @core@ is a
+    -- dependency, which is how a build knows whether it is the @core@ the
+    -- refinement gate proved (review-2026-11-21 R16; @Generate.Owing.coreProved@).
+    _coreFingerprint :: Maybe Fingerprint
   }
 
 -- | What @d.dat@ holds: what the last build of this project learned that this
@@ -108,7 +112,7 @@ data Header = Header
   }
 
 toHeader :: Details -> Header
-toHeader (Details fingerprint outline buildID locals _ _) =
+toHeader (Details fingerprint outline buildID locals _ _ _) =
   Header fingerprint outline buildID locals
 
 type BuildID = Word64
@@ -216,15 +220,15 @@ type Kernels =
 -- read; 'verifyDependencies' does that reading now.
 
 loadInterfaces :: Details -> Interfaces
-loadInterfaces (Details _ _ _ _ _ (Artifacts i _ _)) = i
+loadInterfaces (Details _ _ _ _ _ (Artifacts i _ _) _) = i
 
 -- | The dependency modules' Core, on its way to the backend.
 loadCores :: Details -> Cores
-loadCores (Details _ _ _ _ _ (Artifacts _ c _)) = c
+loadCores (Details _ _ _ _ _ (Artifacts _ c _) _) = c
 
 -- | The kernel modules' JavaScript.
 loadKernels :: Details -> Kernels
-loadKernels (Details _ _ _ _ _ (Artifacts _ _ k)) = k
+loadKernels (Details _ _ _ _ _ (Artifacts _ _ k) _) = k
 
 -- LOAD -- used by Make, Docs, Repl
 
@@ -462,7 +466,7 @@ verifyDependencies header fingerprint prints outline solution directDeps =
                 case header of
                   Just (Header _ _ lastID lastLocals) -> (lastID + 1, lastLocals)
                   Nothing -> (0, Map.empty)
-           in return $ Right $ Details fingerprint outline buildID locals foreigns (Artifacts ifaces cores kernels)
+           in return $ Right $ Details fingerprint outline buildID locals foreigns (Artifacts ifaces cores kernels) (Map.lookup Pkg.core prints)
 
 addCores :: Pkg.Name -> DepArtifacts -> Cores -> Cores
 addCores pkg (DepArtifacts _ cores _) acc =

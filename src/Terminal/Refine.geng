@@ -60,7 +60,10 @@ back ([serve](#serve)).
 `core`'s modules are read for their signatures and not checked (§RF27,
 D845): `core` is the compiler's, its goals the same in every program, and
 `harness/refine.py` holds them. `GENG_REFINE_CORE` checks them too, which is
-how the gate does, and `GENG_REFINE_EVERY_MODULE` implies it.
+how the gate does, and `GENG_REFINE_EVERY_MODULE` implies it. So does a
+`core` that is not the one the gate proved: the binary stages `core-unproved`
+when `core`'s fingerprint is not in the `core-proved` record beside it
+(review-2026-11-21 R16, geng-lang `m4-refine-wrap.md` §WR94).
 
 `geng package diff`, `bump` and `validate` are run the same way, by
 [compareVersions](#compareVersions) (§RF29, D855): the binary compares the
@@ -535,6 +538,11 @@ refuseWith config violations refusing =
 {-| The goals not proved of every module outside `core` (D845) staged in
 `dir`, with the report and the questions written where they are asked for.
 No modules is nothing to check, and nothing written.
+
+`core`'s goals are checked too when the binary staged `core-unproved`: the
+`core` this build has is not the one `harness/refine.py` last proved, by its
+fingerprint and the record beside the binary (review-2026-11-21 R16,
+geng-lang `m4-refine-wrap.md` §WR94).
 -}
 goalErrors : Config -> Path -> Task Report (Array Goal.Goal)
 goalErrors config dir =
@@ -542,16 +550,22 @@ goalErrors config dir =
         asked name =
             Dict.member name config.envVars
     in
-    checkStage config
-        { everyModule = asked "GENG_REFINE_EVERY_MODULE"
-        , fallbacks = False
-        , explain = asked "GENG_REFINE_EXPLAIN"
-        , queries = asked "GENG_REFINE_QUERIES"
-        , profile = asked "GENG_REFINE_PROFILE"
-        , core = asked "GENG_REFINE_CORE" || asked "GENG_REFINE_EVERY_MODULE"
-        , skip = []
-        }
-        dir
+    FileSystem.checkAccess config.fs [] (Path.append (Path.fromPosixString "core-unproved") dir)
+        |> Task.map (\_ -> True)
+        |> Task.onError (\_ -> Task.succeed False)
+        |> Task.andThen
+            (\unproved ->
+                checkStage config
+                    { everyModule = asked "GENG_REFINE_EVERY_MODULE"
+                    , fallbacks = False
+                    , explain = asked "GENG_REFINE_EXPLAIN"
+                    , queries = asked "GENG_REFINE_QUERIES"
+                    , profile = asked "GENG_REFINE_PROFILE"
+                    , core = unproved || asked "GENG_REFINE_CORE" || asked "GENG_REFINE_EVERY_MODULE"
+                    , skip = []
+                    }
+                    dir
+            )
         |> Task.andThen
             (\checked ->
                 if checked.modules == 0 then
