@@ -302,6 +302,7 @@ Test-Suite gren-tests
 
         -- tests
         Canonicalize.DeriveSpec
+        Canonicalize.InstanceSpec
         Canonicalize.PrimSpec
         Canonicalize.NodeIdSpec
         Core.LintSpec

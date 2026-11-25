@@ -96,6 +96,8 @@ data Error
   | InstanceHeadNotApplied A.Region
   | InstanceHeadNotType A.Region Name.Name
   | InstanceHeadIsAlias A.Region Name.Name Name.Name
+  | InstanceHeadArgumentNotVariable A.Region Name.Name Name.Name
+  | InstanceHeadRepeatsVariable A.Region Name.Name Name.Name Name.Name
   | InstanceDuplicate A.Region Name.Name Name.Name
   | InstanceForClosedClass A.Region Name.Name
   | ClosedClassMissingInstance A.Region Name.Name Name.Name
@@ -1003,6 +1005,45 @@ toReport source err =
               "An instance is for a type — `Int`, `Array a`, a custom type of your own —\
               \ because that is what a call site has in its hand when it looks one up. A\
               \ type variable, a record or a function has nothing to look up."
+          )
+    InstanceHeadArgumentNotVariable region className typeName ->
+      Report.Report "BAD INSTANCE HEAD" region [] $
+        Code.toSnippet
+          source
+          region
+          Nothing
+          ( D.reflow $
+              "This `"
+                ++ Name.toChars className
+                ++ "` instance is for `"
+                ++ Name.toChars typeName
+                ++ "` applied to something other than a type variable:",
+            D.reflow $
+              "An instance is chosen by its type alone, so it is for every `"
+                ++ Name.toChars typeName
+                ++ "`, whatever it holds. Write each argument as a variable, as in\
+                   \ `instance Eq a => Eq (Array a)`, and put what the instance needs of it\
+                   \ in the context."
+          )
+    InstanceHeadRepeatsVariable region className typeName var ->
+      Report.Report "BAD INSTANCE HEAD" region [] $
+        Code.toSnippet
+          source
+          region
+          Nothing
+          ( D.reflow $
+              "This `"
+                ++ Name.toChars className
+                ++ "` instance names `"
+                ++ Name.toChars var
+                ++ "` twice among the arguments of `"
+                ++ Name.toChars typeName
+                ++ "`:",
+            D.reflow $
+              "An instance is chosen by its type alone, so it is for every `"
+                ++ Name.toChars typeName
+                ++ "`, including one whose arguments differ. Give each argument a variable\
+                   \ of its own."
           )
     InstanceHeadIsAlias region className aliasName ->
       Report.Report "BAD INSTANCE HEAD" region [] $

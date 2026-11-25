@@ -31,6 +31,7 @@ module Canonicalize.Instance
     specialize,
     witnessNameOf,
     witnessesOf,
+    headVariables,
   )
 where
 
@@ -124,23 +125,25 @@ addInstance pkg imported env (sofar, taken) (A.At region (Src.Instance maybeCont
     head_ <-
       case canArgType of
         Can.TType home name args ->
-          Result.ok $
-            let withoutMethods =
-                  Can.InstanceHead
-                    { Can._ih_home = Env._home env,
-                      Can._ih_class = cls,
-                      Can._ih_con = home,
-                      Can._ih_conName = name,
-                      Can._ih_args = args,
-                      Can._ih_witness = witnessNameOf taken className name,
-                      Can._ih_context = context,
-                      Can._ih_methods = Map.empty
-                    }
-             in -- 'specialize' reads the context and the head type, both of
-                -- which are already set, so filling the field in afterwards
-                -- computes the same types the method definitions below are
-                -- checked against rather than a second opinion about them.
-                withoutMethods {Can._ih_methods = methodTypes withoutMethods decl}
+          do
+            _ <- headVariables (A.toRegion srcArg) className name args
+            Result.ok $
+              let withoutMethods =
+                    Can.InstanceHead
+                      { Can._ih_home = Env._home env,
+                        Can._ih_class = cls,
+                        Can._ih_con = home,
+                        Can._ih_conName = name,
+                        Can._ih_args = args,
+                        Can._ih_witness = witnessNameOf taken className name,
+                        Can._ih_context = context,
+                        Can._ih_methods = Map.empty
+                      }
+               in -- 'specialize' reads the context and the head type, both of
+                  -- which are already set, so filling the field in afterwards
+                  -- computes the same types the method definitions below are
+                  -- checked against rather than a second opinion about them.
+                  withoutMethods {Can._ih_methods = methodTypes withoutMethods decl}
         Can.TAlias _ name _ _ ->
           Result.throw (Error.InstanceHeadIsAlias (A.toRegion srcArg) className name)
         _ ->
@@ -152,6 +155,27 @@ addInstance pkg imported env (sofar, taken) (A.At region (Src.Instance maybeCont
       else do
         canMethods <- canonicalizeMethods env region className decl head_ methods
         Result.ok (Map.insert key (Can.Instance head_ Can.Written canMethods) sofar, Set.insert (Can._ih_witness head_) taken)
+
+-- | The head's arguments, which must be distinct type variables (review-2026-11-21
+-- T5, geng-lang @m1b-classes.md@ §G56): resolution picks an instance by the
+-- head's constructor alone (@Type.Resolve@), so @instance Eq (Box Int)@ would
+-- be chosen for a @Box String@, and @instance Eq (Pair a a)@ for a
+-- @Pair Int String@.
+--
+-- That is also what bounds an instance's context: a context constrains only
+-- variables, and @Type.toAnnotation@ refuses one the head does not mention
+-- (CONSTRAINT ON NOTHING), so each constraint an instance leaves to resolve
+-- is on a part of the type being resolved, and resolution ends.
+headVariables :: A.Region -> Name.Name -> Name.Name -> [Can.Type] -> Result i w [Name.Name]
+headVariables region className typeName args =
+  foldM one [] args
+  where
+    one seen arg =
+      case arg of
+        Can.TVar var
+          | var `elem` seen -> Result.throw (Error.InstanceHeadRepeatsVariable region className typeName var)
+          | otherwise -> Result.ok (seen ++ [var])
+        _ -> Result.throw (Error.InstanceHeadArgumentNotVariable region className typeName)
 
 -- | The class's methods at this head, which is what a witness for the instance
 -- has to hold (§G26).
