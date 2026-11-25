@@ -597,19 +597,24 @@ makeBackendIn context compilerPath resolution backendCommand =
 {-| `geng package diff`, `bump` and `validate`'s run of the binary, the
 refinements compared by the checker (D855); `validate`'s own goals checked
 too, with its sources (D858), and its ownership violations refused (geng-lang
-m4-own.md §OW36). -}
+m4-own.md §OW36).
+
+`GENG_UNCHECKED_REFINEMENTS` is not honored here, by this program or the
+binary (geng-lang review-2026-11-21 R15): these commands speak for a version
+to be published, and one with a goal not proved is refused whatever the
+switch says, as an ownership violation always is (D977). -}
 versionsBackendIn : Context -> Path -> Bool -> Terminal.Refine.Sources -> Compiler.Backend.Command -> Task Report Int
 versionsBackendIn context compilerPath refuseOwnership sources backendCommand =
     Terminal.Refine.compareVersions { refuseOwnership = refuseOwnership }
         { fs = context.fsPermission
-        , envVars = context.envVars
+        , envVars = Dict.remove "GENG_UNCHECKED_REFINEMENTS" context.envVars
         , sources = sources
         , toString = context.pathToString
         , fromString = context.pathFromString
         , script = context.script
         , run =
             \extra ->
-                startBackend context compilerPath extra
+                startBackend context compilerPath (Dict.set "GENG_UNCHECKED_REFINEMENTS" "" extra)
                     |> Task.andThen
                         (talkWith context
                             { headless = False
