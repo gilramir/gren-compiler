@@ -846,7 +846,13 @@ basicsCall env pos q name args =
     [leftE, rightE] ->
       case name of
         "apL" -> jsExpr env (apply leftE rightE)
-        "apR" -> jsExpr env (apply rightE leftE)
+        -- @x |> f a@ runs @x@ before @f@ and @a@, and the call @f(a, x)@
+        -- runs it last (geng-lang review-2026-11-21 P4): flattened only
+        -- when that cannot be seen, and otherwise `Basics.apR` called,
+        -- which takes its arguments in their order.
+        "apR"
+          | pipeFlat rightE leftE -> jsExpr env (apply rightE leftE)
+          | otherwise -> globalCall env pos q [jsExpr env leftE, jsExpr env rightE]
         _ ->
           let left = jsExpr env leftE
               right = jsExpr env rightE
@@ -867,6 +873,27 @@ basicsCall env pos q name args =
                 "xor" -> JS.Infix JS.OpNe left right
                 _ -> globalCall env pos q [left, right]
     _ -> globalCall env pos q (map (jsExpr env) args)
+
+-- | Whether @x |> fn@ may be written as the call 'apply' makes of it, which
+-- runs @fn@'s head and arguments before @x@: when @x@ is a value, or all of
+-- them are (as "Core.Pass.FoldSpec"'s @flatten@ asks).
+pipeFlat :: Core.Expr -> Core.Expr -> Bool
+pipeFlat fn x =
+  isValue x
+    || case Core._exprValue fn of
+      Core.EApp h as -> all isValue (h : as)
+      _ -> isValue fn
+
+-- | An expression whose evaluation does nothing, so that when it runs cannot
+-- be seen.
+isValue :: Core.Expr -> Bool
+isValue a =
+  case Core._exprValue a of
+    Core.EVar _ -> True
+    Core.ELit _ -> True
+    Core.EGlobal _ -> True
+    Core.ELam _ _ -> True
+    _ -> False
 
 -- | @a |> f@ and @f <| a@ are the application they spell, built in Core rather
 -- than in JavaScript so that the arity and operator tables see through them.

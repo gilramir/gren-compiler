@@ -44,6 +44,7 @@ module Core.Program
     Missing (..),
     MissingKind (..),
     link,
+    holes,
     chooseExterns,
     unspecialized,
     polymorphic,
@@ -579,6 +580,13 @@ missing defined ctorOwner datas roots reachedRefs =
    in [ Missing target (classify target) user
       | (target, user) <- Map.toAscList wanted
       ]
+
+-- | The names a program reaches that no Core module binds and no backend
+-- supplies: a lowering fault, which the builder refuses rather than emit a
+-- program with a hole in it (geng-lang review-2026-11-21 B4). A kernel
+-- function and a @Debug@ value are supplied by the JavaScript backend.
+holes :: Program -> [Missing]
+holes p = [m | m <- _progMissing p, _missingKind m == MissingValue]
 
 classify :: Core.QualName -> MissingKind
 classify (Core.QualName home@(ModuleName.Canonical pkg _) _)

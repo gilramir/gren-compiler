@@ -113,6 +113,11 @@ spec = do
       let p = link [modul home [bind "main" (globalE (qIn other "manager"))]] [q "main"]
        in map _missingKind (_progMissing p) `shouldBe` [MissingValue]
 
+    it "counts a value as a hole the build refuses, and a kernel's not" $
+      let kernelName = Core.QualName (ModuleName.Canonical Pkg.kernel "Utils") "compare"
+          p = link [modul home [bind "main" (globalE (qIn other "manager")), bind "k" (globalE kernelName)]] [q "main", q "k"]
+       in map _missingName (Program.holes p) `shouldBe` [qIn other "manager"]
+
     it "reports a root that has no binding" $
       -- Otherwise the program quietly has no entry point.
       let p = link [modul home [bind "other" one]] [q "main"]

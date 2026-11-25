@@ -673,7 +673,24 @@ linkCore whole kernels passedCores =
       let cores = Program.chooseExterns language Dump.externBodies passedCores
       let program = Program.link (kernelBackend kernels cores) cores (wholeRoots whole)
       reported program
+      complete program
       return (checked program)
+
+-- | A link that reaches a value no Core module binds is a lowering fault, and
+-- is refused naming the value and what wanted it, not emitted with a hole in
+-- it (geng-lang review-2026-11-21 B4). A kernel function or a @Debug@ value is
+-- one the JavaScript backend supplies.
+complete :: Program.Program -> IO ()
+complete program =
+  case Program.holes program of
+    [] -> return ()
+    missing ->
+      error
+        ( unlines
+            ( "Generate.linkCore: the program reaches a value no module binds, which is a fault in the compiler:"
+                : ["  " ++ Program.qualToChars (Program._missingName m) ++ ", wanted by " ++ Program.qualToChars (Program._missingUsedBy m) | m <- missing]
+            )
+        )
 
 -- | @GENG_SPECIALIZE_REPORT@: the same question 'checked' asks, written down
 -- instead of refused.
