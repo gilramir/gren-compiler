@@ -296,6 +296,7 @@ Test-Suite gren-tests
         Spec.hs
 
     other-modules:
+        Helpers.Core
         Helpers.Instances
         Helpers.Parse
 
@@ -307,10 +308,18 @@ Test-Suite gren-tests
         Core.LowerExpressionSpec
         Core.LowerTypeSpec
         Core.OrderSpec
+        Core.PassArrayTransientSpec
         Core.PassCaseSpec
+        Core.PassFloatSpec
+        Core.PassFoldSpecSpec
+        Core.PassFloatInSpec
+        Core.PassInPlaceSpec
+        Core.PassInlineSpec
+        Core.PassMonoSpec
         Core.PassMutualSpec
         Core.PassSpecializeSpec
         Core.PassTailCallSpec
+        Core.PassTransientSpec
         Core.PrimSpec
         Core.WireSpec
         Core.ProgramSpec

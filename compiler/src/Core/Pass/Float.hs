@@ -20,12 +20,14 @@
 --   * Core's @let@ is strict and sequential (a later binding sees an earlier
 --     one), so @e@ is evaluated before @c@, and @c@ before @d@, as they were;
 --     and a scrutinee is evaluated before any branch.
---   * A binder is floated only if it is bound __once__ in its whole top-level
---     definition. Then no other scope refers to that name, so widening its
---     scope to the rest of the outer @let@ captures nothing, and no floated
---     binding can shadow another. The inliner's @$nK@ names are unique per
---     definition by construction; a name the source repeats in sibling scopes
---     stays where it is.
+--   * A binder is floated only if it is bound __once__ on every path from
+--     its top-level definition's root ('bound'). Then no binder around it
+--     has its name, so no read in the scope it widens to, the rest of the
+--     outer @let@, names another binding of it, and floating captures
+--     nothing. A name bound again in a sibling scope may float too: Core's
+--     @let@ is sequential, so the later of two floated bindings of one name
+--     shadows the earlier only past where the earlier one's reads were. The
+--     inliner's @$nK@ names are unique per definition by construction.
 --   * A recursive group floats as a group, under the same rule.
 --
 -- It runs after "Core.Pass.Inline", which makes the shape, and before
@@ -110,11 +112,19 @@ rebuild outer segments body =
     wrap v = Core.Expr v (Core.typeOf outer) (Core.spanOf outer)
     isPlain s = case s of Plain _ -> True; Group _ -> False
 
--- | How many times each local name is bound in a definition.
+-- | How many times each local name is bound on one path from the
+-- definition's root: the binders here and the most any child binds. A name
+-- bound in two sibling scopes counts once, since floating either widens its
+-- scope over no read of the other: Core's @let@ is sequential, so the one
+-- floated later shadows the earlier from where it is bound. A name bound
+-- again under a binder of its own counts twice, and stays. 'Map''s own
+-- monoid, which this once used, keeps the first child's count and hid a
+-- lambda's @x@ behind an earlier sibling's, so that a @let x@ under the
+-- lambda floated over the lambda's read of its own (review-2026-11-21 §8.7).
 bound :: Core.Expr -> Map Name Int
 bound e =
   let here = Map.fromListWith (+) [(Core._binderName b, 1) | b <- binders (Core._exprValue e)]
-   in Map.unionWith (+) here (Specialize.children_ bound e)
+   in Map.unionWith (+) here (Map.unionsWith max (Specialize.children_ (\c -> [bound c]) e))
 
 binders :: Core.Expr_ -> [Core.Binder]
 binders v =
