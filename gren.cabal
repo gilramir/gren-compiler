@@ -347,6 +347,7 @@ Test-Suite gren-tests
         Type.ClassSpec
         Type.UnionFindSpec
         Type.ResolveSpec
+        Type.SolveSpec
 
     Build-Depends:
         gren:common,

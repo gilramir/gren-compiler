@@ -65,6 +65,20 @@ spec = do
       witness (arrayOf (Can.TType ModuleName.string "String" []))
         `shouldBe` Left NoInstance
 
+    it "takes a witness for each of a two-argument head's variables, by name" $
+      -- @instance (Sizey k, Sizey v) => Sizey (Dict k v)@ at
+      -- @Dict Int (Array Int)@: the context's witnesses come in its order,
+      -- each for what its variable stands for (review-2026-11-21 T10).
+      witness (Can.TType dictHome "Dict" [intT, arrayOf intT])
+        `shouldBe` Right (Instance "$i$Sizey$Dict" [Instance "$i$Sizey$Int" [], Instance "$i$Sizey$Array" [Instance "$i$Sizey$Int" []]])
+
+    it "matches an argument to its variable by name, not by where the context lists it" $
+      -- @instance (Sizey a, Sizey b) => Sizey (Flip b a)@ at
+      -- @Flip Int (Array Int)@: @a@ is the second argument, and its witness
+      -- is the context's first.
+      witness (Can.TType dictHome "Flip" [intT, arrayOf intT])
+        `shouldBe` Right (Instance "$i$Sizey$Flip" [Instance "$i$Sizey$Array" [Instance "$i$Sizey$Int" []], Instance "$i$Sizey$Int" []])
+
   describe "A constrained variable" $ do
     it "takes the witness the enclosing definition was handed" $
       witnessWith (Map.singleton (sizey, "a") "$w0") (Can.TVar "a")
@@ -86,6 +100,28 @@ sizey = Can.Class ModuleName.basics "Sizey"
 
 arrayHome :: ModuleName.Canonical
 arrayHome = ModuleName.Canonical (ModuleName._package ModuleName.basics) "Array"
+
+dictHome :: ModuleName.Canonical
+dictHome = ModuleName.Canonical (ModuleName._package ModuleName.basics) "Dict"
+
+intT :: Can.Type
+intT = Can.TType ModuleName.basics "Int" []
+
+-- | @instance (Sizey k, Sizey v) => Sizey (Dict k v)@.
+twoArgs :: Can.InstanceHead
+twoArgs =
+  (plain dictHome "Dict" "$i$Sizey$Dict")
+    { Can._ih_args = [Can.TVar "k", Can.TVar "v"],
+      Can._ih_context = Map.fromList [("k", [sizey]), ("v", [sizey])]
+    }
+
+-- | @instance (Sizey a, Sizey b) => Sizey (Flip b a)@.
+flipped :: Can.InstanceHead
+flipped =
+  (plain dictHome "Flip" "$i$Sizey$Flip")
+    { Can._ih_args = [Can.TVar "b", Can.TVar "a"],
+      Can._ih_context = Map.fromList [("a", [sizey]), ("b", [sizey])]
+    }
 
 unitT :: Can.Type
 unitT = Can.TRecord Map.empty Nothing
@@ -118,7 +154,7 @@ recursive =
 environment :: Resolve.Env
 environment =
   Resolve.Env
-    (Map.fromList [(Can.instanceKey h, h) | h <- [plain ModuleName.basics "Int" "$i$Sizey$Int", recursive]])
+    (Map.fromList [(Can.instanceKey h, h) | h <- [plain ModuleName.basics "Int" "$i$Sizey$Int", recursive, twoArgs, flipped]])
     Map.empty
     Map.empty
     Map.empty
