@@ -171,12 +171,16 @@ shapeName :: Shape -> Name
 shapeName s = Name.fromChars ('$' : code s)
 
 -- | A shape's letters in a copy's name. Each is self-delimiting, so a key's
--- codes run together: @map$kPP@, @foldl$kI4P@. A row is @R@ and eight hex
--- digits of its layout, which is the one shape too long to spell.
+-- codes run together: @map$kPP@, @foldl$kI4P@. A row is @R@ and the sixteen
+-- hex digits of its layout's fingerprint, which is the one shape too long to
+-- spell. Eight were a collision no check saw: two layouts with one name were
+-- one copy, and 'Specialize.reorder' kept either (review-2026-11-21 P7). It
+-- now refuses two bindings with one name, so a collision of all sixteen is an
+-- internal error, not a wrong program.
 code :: Shape -> String
 code s =
   case s of
-    Row fields -> 'R' : take 8 (FP.toHex (foldl field FP.empty fields))
+    Row fields -> 'R' : FP.toHex (foldl field FP.empty fields)
     _ -> show s
   where
     field fp (name, x) = FP.chars (code x) (FP.chars (Name.toChars name) fp)

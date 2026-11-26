@@ -36,6 +36,12 @@ spec = do
     it "none for a definition nothing uses" $
       copiesOf "id" (mono []) `shouldBe` []
 
+  describe "a row's copy" $ do
+    it "is named by all sixteen hex digits of its layout (review-2026-11-21 P7)" $
+      -- Eight were a collision nothing checked: two layouts, one copy.
+      let out = mono [rowIdentity, userOf "rid" "f" (Core.TRecord [("age", intT), ("name", stringT)] Nothing)]
+       in map (length . drop (length ("rid$kR" :: String)) . Name.toChars) (copiesOf "rid" out) `shouldBe` [16]
+
   describe "what it holds" $ do
     it "no type variable in any copy" $
       let out = mono [user "f" intT, user "g" stringT]
@@ -84,11 +90,24 @@ identity =
   let t = Core.TFun [aT] aT
    in Core.Bind (Core.Binder "id" t span0) (Core.Expr (Core.ELam [Core.Binder "k" aT span0] (Core.Expr (Core.EVar "k") aT span0)) t span0)
 
+-- | @rid : { r | name : String } -> { r | name : String }@, the identity at a
+-- record with a row variable, which 'Core.Pass.Mono' keys by the layout.
+rowIdentity :: Core.Bind
+rowIdentity =
+  let rowT = Core.TRecord [("name", stringT)] (Just "r")
+      t = Core.TFun [rowT] rowT
+   in Core.Bind (Core.Binder "rid" t span0) (Core.Expr (Core.ELam [Core.Binder "k" rowT span0] (Core.Expr (Core.EVar "k") rowT span0)) t span0)
+
 -- | @name x = id x@ at one type.
 user :: Name -> Core.Type -> Core.Bind
-user name t =
+user =
+  userOf "id"
+
+-- | @name x = callee x@ at one type.
+userOf :: Name -> Name -> Core.Type -> Core.Bind
+userOf callee name t =
   let fnT = Core.TFun [t] t
-      useId = Core.Expr (Core.EGlobal (Core.QualName home "id")) fnT span0
+      useId = Core.Expr (Core.EGlobal (Core.QualName home callee)) fnT span0
    in Core.Bind (Core.Binder name fnT span0) (Core.Expr (Core.ELam [Core.Binder "x" t span0] (Core.Expr (Core.EApp useId [Core.Expr (Core.EVar "x") t span0]) t span0)) fnT span0)
 
 stringT :: Core.Type

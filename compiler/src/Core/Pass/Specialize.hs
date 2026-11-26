@@ -1134,9 +1134,14 @@ onExprs f modul =
 -- "Core.Order" is the only implementation of that sentence and this is a third
 -- caller of it rather than a second rule. Only a module that gained a copy is
 -- reordered; one that did not is already in the order it was lowered in.
+--
+-- Two bindings with one name are an internal error: a copy's name is a
+-- fingerprint, and two copies that collide would otherwise be one, the other
+-- program's calls going to it (review-2026-11-21 P7).
 reorder :: ModuleName.Canonical -> [Core.Bind] -> [[Core.Bind]]
 reorder home defs =
   let byName = Map.fromList [(Core._binderName (Core._bindBinder b), b) | b <- defs]
+      twice = Map.keys (Map.filter (> (1 :: Int)) (Map.fromListWith (+) [(Core._binderName (Core._bindBinder b), 1) | b <- defs]))
       deps =
         Map.fromList
           [ ( Core._binderName (Core._bindBinder b),
@@ -1148,9 +1153,13 @@ reorder home defs =
             )
           | b <- defs
           ]
-   in [ [byName Map.! n | n <- group]
-      | group <- Order.groups (Map.keys byName) deps
-      ]
+   in case twice of
+        name : _ ->
+          error ("Core.Pass.Specialize.reorder: two bindings named " ++ Name.toChars name ++ " in " ++ Name.toChars (ModuleName._module home))
+        [] ->
+          [ [byName Map.! n | n <- group]
+          | group <- Order.groups (Map.keys byName) deps
+          ]
 
 -- | Every expression a module holds, for the two walks that have to agree about
 -- the set: 'demand' reads it and 'module_' rewrites it.

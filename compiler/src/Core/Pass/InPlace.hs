@@ -2175,7 +2175,12 @@ update env live keep e base fields w0 =
         Just _ ->
           any (\r -> canHold r && any (\q -> (not (under q) && any (`overlaps` q) anchors) || any ((`overlaps` q) . snd) below) (holdsClosed env r)) fieldRs
         Nothing -> any (\r -> canHold r && any (\q -> any (`overlaps` q) (holdsClosed env baseR)) (holdsClosed env r)) fieldRs
-      coRead = any (\o -> hitsIn shallowHits o live) (drop 1 anchors)
+      -- A place that may share the record is read after the update when
+      -- anything at or under it is ('deepHits'): it may hold the record at
+      -- a depth its own reads do not show, and 'shallowHits' sees only a
+      -- read of the record itself (review-2026-11-21 P8). Every shallow hit
+      -- is a deep one, so this copies more, never less.
+      coRead = any (\o -> hitsIn deepHits o live) (drop 1 anchors)
       why = case basePlace of
         Just (ref, p)
           | not (_refTracked ref) -> Just "the base is not tracked"

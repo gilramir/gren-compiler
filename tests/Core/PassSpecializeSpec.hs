@@ -5,6 +5,7 @@
 -- @docs/m1b-classes.md@ §G27).
 module Core.PassSpecializeSpec where
 
+import Control.Exception (evaluate)
 import Core.AST qualified as Core
 import Core.Pass.Specialize qualified as Specialize
 import Data.List qualified as List
@@ -96,6 +97,12 @@ spec = do
     it "keeps quantifying whatever the instantiation did not fix" $
       let out = pass [generic2, useOf "generic2" "callInt" (witnessOf "eqInt")]
        in typeOf out (theCopy "generic2" out) `shouldBe` Core.TForall ["b"] [] (Core.TFun [intT] (Core.TVar "b"))
+
+  describe "reordering a module that gained copies" $ do
+    it "refuses two bindings with one name (review-2026-11-21 P7)" $
+      -- A copy's name is a fingerprint; two that collide were kept as one.
+      evaluate (length (Specialize.reorder home [def "copy$s0" (globalE "one"), def "copy$s0" (globalE "two")]))
+        `shouldThrow` errorCall "Core.Pass.Specialize.reorder: two bindings named copy$s0 in Main"
 
   describe "the names" $ do
     it "names a generic's copies by their keys, not the traversal" $
