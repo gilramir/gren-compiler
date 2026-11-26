@@ -201,9 +201,12 @@ jsExpr :: Env -> Core.Expr -> JS.Expr
 jsExpr env = codeToExpr . generate env
 
 generate :: Env -> Core.Expr -> Code
-generate env (Core.Expr value tipe sp) =
+generate env whole@(Core.Expr value tipe sp) =
   let pos = start sp
    in case value of
+        _
+          | Just (a, b) <- stringAppend env whole ->
+              JsExpr (appendChain env a b)
         Core.EVar name ->
           JsExpr (JS.TrackedRef (_home env) pos (JsName.fromLocalHumanReadable name) (JsName.fromLocal name))
         Core.EGlobal q
@@ -482,14 +485,13 @@ enumValue env c =
     Mode.Dev -> JS.Object [(JsName.dollar, JS.String (Name.toBuilder (_ctorShort c)))]
     Mode.Prod _ -> JS.Int (tagToInt c)
 
--- | `Dict`'s two constructors are numbered from the other end, which is
--- `Generate.JavaScript.Expression.ctorToInt`'s rule and has to stay: the kernel
--- JavaScript compares against those integers.
+-- | A constructor's tag under @--optimize@: its number. Stock Gren numbered
+-- `Dict`'s two from the other end, for kernel JavaScript's @Debug.toString@,
+-- which Geng does not have (D16); the rule, whose precedence also caught any
+-- constructor named @RBEmpty_gren_builtin@, is gone (review-2026-11-21 P10).
 tagToInt :: Ctor -> Int
-tagToInt c =
-  if _ctorHome c == ModuleName.dict && _ctorShort c == "RBNode_gren_builtin" || _ctorShort c == "RBEmpty_gren_builtin"
-    then negate (_ctorTag c + 1)
-    else _ctorTag c
+tagToInt =
+  _ctorTag
 
 -- | The @var@ a constructor needs.
 --
@@ -699,6 +701,40 @@ call env pos fn args =
            in if null later then made else normalCall env pos made later
     _ ->
       normalCall env pos (jsExpr env fn) (map (jsExpr env) args)
+
+-- | A string append's two operands, by either road to 'Prim.prim': the
+-- primitive itself, or a saturated call to a binding that is one.
+stringAppend :: Env -> Core.Expr -> Maybe (Core.Expr, Core.Expr)
+stringAppend env e =
+  case Core._exprValue e of
+    Core.EPrim op [a, b]
+      | isAppend op -> Just (a, b)
+    Core.EApp (Core.Expr (Core.EGlobal q) _ _) args@[a, b]
+      | Just op <- primAt env q args,
+        isAppend op ->
+          Just (a, b)
+    _ -> Nothing
+  where
+    isAppend op =
+      op `elem` map CorePrim.StrOp [CorePrim.SAppend, CorePrim.SAppendU, CorePrim.SAppendUU]
+
+-- | A chain of string appends, its operands in order and emitted flat:
+-- @'0' + '1' + '2'@. Nested as Core nests them, @a ++ b ++ c@ was
+-- @a + (b + (c + …))@, and node's parser ran out of stack at a chain of 4,000
+-- (review-2026-11-21 P11). Every operand is a @String@, so the first is a
+-- JavaScript string and so is every partial sum, and concatenation does not
+-- care how it is grouped. A JavaScript @+@ that is not an append, a @Float@
+-- sum, is an operand, emitted whole, never regrouped.
+appendChain :: Env -> Core.Expr -> Core.Expr -> JS.Expr
+appendChain env a b =
+  case map (jsExpr env) (operands a (operands b [])) of
+    first : rest -> List.foldl' (JS.Infix JS.OpAdd) first rest
+    [] -> error "Generate.CoreJS.Expression.appendChain: an append has two operands"
+  where
+    operands e later =
+      case stringAppend env e of
+        Just (x, y) -> operands x (operands y later)
+        Nothing -> e : later
 
 -- | The primitive this call is one of, when it is a saturated call to a
 -- binding that is one.

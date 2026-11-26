@@ -259,11 +259,21 @@ envFor mode program =
                | (home, e) <- _progExterns program
                ],
       Expr._prims =
-        Map.fromList
-          [ (q, op)
-          | (q, Core.Bind _ body) <- _progBindings program,
-            Just op <- [primBody body]
-          ],
+        let direct =
+              Map.fromList
+                [ (q, op)
+                | (q, Core.Bind _ body) <- _progBindings program,
+                  Just op <- [primBody body]
+                ]
+         in Map.union
+              direct
+              ( Map.fromList
+                  [ (q, op)
+                  | (q, Core.Bind _ body) <- _progBindings program,
+                    Just g <- [forwardBody body],
+                    Just op <- [Map.lookup g direct]
+                  ]
+              ),
       Expr._tails = Map.empty,
       Expr._home = ModuleName.basics,
       Expr._depth = 0,
@@ -351,6 +361,25 @@ primBody body =
           | map Core._binderName binders == [name | Core.EVar name <- map Core._exprValue args],
             length args == length binders ->
               Just op
+        _ -> Nothing
+    _ -> Nothing
+
+-- | The global a binding hands its own parameters to, in order and nothing
+-- else, when that is its whole body: @String@'s @Appendable@ method,
+-- @append a b = primAppend a b@. A saturated call to it is a saturated call
+-- to that global, so one that is a primitive ('primBody') is that primitive.
+-- Without the passes nothing inlines the method, and a chain of 4,000 @++@
+-- was 4,000 nested calls node's parser ran out of stack on
+-- (review-2026-11-21 P11).
+forwardBody :: Core.Expr -> Maybe Core.QualName
+forwardBody body =
+  case Core._exprValue body of
+    Core.ELam binders inner ->
+      case Core._exprValue inner of
+        Core.EApp (Core.Expr (Core.EGlobal g) _ _) args
+          | map Core._binderName binders == [name | Core.EVar name <- map Core._exprValue args],
+            length args == length binders ->
+              Just g
         _ -> Nothing
     _ -> Nothing
 

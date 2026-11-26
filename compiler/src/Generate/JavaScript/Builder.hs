@@ -612,7 +612,7 @@ fromExpr level@(Level indent nextLevel) grouping expression builder =
     Infix op leftExpr rightExpr ->
       parensFor grouping builder $ \b ->
         b
-          & fromExpr level Atomic leftExpr
+          & fromExpr level (leftGrouping op leftExpr) leftExpr
           & fromInfix op
           & fromExpr level Atomic rightExpr
     If condExpr thenExpr elseExpr ->
@@ -755,6 +755,16 @@ fromPrefix op =
       PrefixNot -> "!"
       PrefixNegate -> "-"
       PrefixComplement -> "~"
+
+-- | A @+@ on the left of a @+@ needs no parentheses: @+@ groups to the left,
+-- so @a + b + c@ is @(a + b) + c@ whatever its operands are. A chain of string
+-- appends is emitted so (geng-lang review-2026-11-21 P11), and with each sum
+-- parenthesized node's parser ran out of stack at 4,000 of them.
+leftGrouping :: InfixOp -> Expr -> Grouping
+leftGrouping op left =
+  case (op, left) of
+    (OpAdd, Infix OpAdd _ _) -> Whatever
+    _ -> Atomic
 
 fromInfix :: InfixOp -> Builder -> Builder
 fromInfix op =
