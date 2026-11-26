@@ -1,4 +1,4 @@
 # The fingerprint of the core harness/refine.py's core case last proved
 # (geng-lang review-2026-11-21 R16, m4-refine-wrap.md §WR94). A build
 # whose core is not this one checks core's goals itself.
-54f0c000514d125a
+7dee4e7927ad70b2
