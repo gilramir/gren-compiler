@@ -25,6 +25,7 @@ import Gren.ModuleName qualified as ModuleName
 import Reporting.Doc qualified as D
 import Reporting.Render.Type qualified as RT
 import Reporting.Render.Type.Localizer qualified as L
+import Type.Class qualified as Class
 
 -- ERROR TYPES
 
@@ -40,8 +41,12 @@ data Type
   | Record (Map.Map Name.Name Type) Extension
   | Alias ModuleName.Canonical Name.Name [(Name.Name, Type)] Type
 
-data Super
-  = Number
+-- | The classes a constrained variable has to satisfy, so that a hint can name
+-- them. It was one constructor, @Number@, for every set, and the hints said
+-- "Int and Float" and "the `Num` constraint" of an `Integral a =>` (the review
+-- of 2026-11-21, T8).
+newtype Super
+  = Super [Class.Class]
   deriving (Eq)
 
 data Extension
@@ -343,7 +348,7 @@ isSuper super tipe =
   case iteratedDealias tipe of
     Type h n _ ->
       case super of
-        Number -> isInt h n || isFloat h n
+        Super classes -> all (\c -> Class.admitsAtom c h n) classes
     _ ->
       False
 

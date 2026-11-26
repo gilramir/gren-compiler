@@ -33,6 +33,7 @@ import Data.List qualified as List
 import Data.Map qualified as Map
 import Data.Maybe qualified as Maybe
 import Data.Name qualified as Name
+import Data.Set qualified as Set
 import Gren.ModuleName qualified as ModuleName
 import Gren.Package qualified as Pkg
 import Reporting.Annotation qualified as A
@@ -57,7 +58,7 @@ toAnnotation :: Error.RefinementPlace -> Env.Env -> Maybe Src.Context -> Src.Typ
 toAnnotation place env maybeContext srcType =
   do
     tipe <- canonicalize place env srcType
-    freeVars <- addContext env (addFreeVars Map.empty tipe) maybeContext
+    freeVars <- addContext env (rowsOnly tipe) (addFreeVars Map.empty tipe) maybeContext
     Result.ok $ Can.Forall freeVars tipe
 
 -- CONTEXT
@@ -75,16 +76,23 @@ toAnnotation place env maybeContext srcType =
 -- sorts, because that is where types are compared — and keeping it here is the
 -- same split `Can.TRecord` already makes, carrying a source-order index that
 -- `lowerType` drops.
-addContext :: Env.Env -> Can.FreeVars -> Maybe Src.Context -> Result i w Can.FreeVars
-addContext env freeVars maybeContext =
+--
+-- A third is about where the variable is: __one the type uses only as a
+-- record's extension__, `Eq r => { r | x : Int } -> Bool`, stands for fields,
+-- not a type, and no instance is about it. It was accepted, and since a use
+-- site's type never binds it (`Type.Resolve.match` does not look at an
+-- extension), its witness was whatever the caller had of the same name (the
+-- review of 2026-11-21, T6).
+addContext :: Env.Env -> Set.Set Name.Name -> Can.FreeVars -> Maybe Src.Context -> Result i w Can.FreeVars
+addContext env rows freeVars maybeContext =
   case maybeContext of
     Nothing ->
       Result.ok freeVars
     Just (Src.Context entries _) ->
-      foldM (addConstraint env) freeVars entries
+      foldM (addConstraint env rows) freeVars entries
 
-addConstraint :: Env.Env -> Can.FreeVars -> Src.ContextEntry -> Result i w Can.FreeVars
-addConstraint env freeVars (A.At region constraint, _) =
+addConstraint :: Env.Env -> Set.Set Name.Name -> Can.FreeVars -> Src.ContextEntry -> Result i w Can.FreeVars
+addConstraint env rows freeVars (A.At region constraint, _) =
   do
     (className, cls, A.At varRegion var) <-
       case constraint of
@@ -95,10 +103,67 @@ addConstraint env freeVars (A.At region constraint, _) =
     case Map.lookup var freeVars of
       Nothing ->
         Result.throw (Error.ConstraintVarUnbound varRegion className var)
+      Just _
+        | Set.member var rows ->
+            Result.throw (Error.ConstraintOnRow varRegion className var)
       Just classes ->
         if cls `elem` classes
           then Result.throw (Error.ConstraintDuplicate region className var)
           else Result.ok (Map.insert var (classes ++ [cls]) freeVars)
+
+-- | The variables a type uses as a record's extension and nowhere as a type,
+-- looking through aliases: `type alias Named r = { r | name : String }` makes
+-- `q` one in `Named q -> String`.
+rowsOnly :: Can.Type -> Set.Set Name.Name
+rowsOnly tipe =
+  let (rows, types) = uses Map.empty tipe (Set.empty, Set.empty)
+   in Set.difference rows types
+
+-- | Each variable's uses, as a row and as a type. The table maps an alias's
+-- parameters to its arguments, already in the annotation's own names.
+uses :: Map.Map Name.Name Can.Type -> Can.Type -> (Set.Set Name.Name, Set.Set Name.Name) -> (Set.Set Name.Name, Set.Set Name.Name)
+uses table tipe acc@(rows, types) =
+  case tipe of
+    Can.TLambda a b ->
+      uses table b (uses table a acc)
+    Can.TVar x ->
+      case Map.lookup x table of
+        Just outer -> uses Map.empty outer acc
+        Nothing -> (rows, Set.insert x types)
+    Can.TType _ _ args ->
+      foldr (uses table) acc args
+    Can.TRecord fields ext ->
+      let (rows', types') = foldr (\(Can.FieldType _ t) -> uses table t) acc (Map.elems fields)
+       in case ext of
+            Nothing -> (rows', types')
+            Just e ->
+              case Map.lookup e table of
+                Nothing -> (Set.insert e rows', types')
+                Just (Can.TVar v) -> (Set.insert v rows', types')
+                -- An extension filled with a record: its own uses count.
+                Just outer -> uses Map.empty outer (rows', types')
+    Can.TAlias _ _ args aliased ->
+      let inner = Map.fromList [(name, resolve table arg) | (name, arg) <- args]
+       in case aliased of
+            Can.Holey _ body -> uses inner body acc
+            Can.Filled _ body -> uses table body acc
+
+-- | A type in the annotation's own names, the table's parameters replaced.
+resolve :: Map.Map Name.Name Can.Type -> Can.Type -> Can.Type
+resolve table tipe =
+  case tipe of
+    Can.TLambda a b -> Can.TLambda (resolve table a) (resolve table b)
+    Can.TVar x -> Map.findWithDefault tipe x table
+    Can.TType home name args -> Can.TType home name (map (resolve table) args)
+    Can.TRecord fields ext ->
+      Can.TRecord
+        (Map.map (\(Can.FieldType i t) -> Can.FieldType i (resolve table t)) fields)
+        ( case ext >>= flip Map.lookup table of
+            Just (Can.TVar v) -> Just v
+            _ -> ext
+        )
+    Can.TAlias home name args aliased ->
+      Can.TAlias home name (map (fmap (resolve table)) args) aliased
 
 -- CANONICALIZE TYPES
 
@@ -338,7 +403,7 @@ toSignature :: Env.Env -> Name.Name -> Maybe Src.Context -> Src.Type -> Result i
 toSignature env defName maybeContext srcType =
   do
     (tipe, named) <- spine env [] srcType
-    freeVars <- addContext env (addFreeVars Map.empty tipe) maybeContext
+    freeVars <- addContext env (rowsOnly tipe) (addFreeVars Map.empty tipe) maybeContext
     (refinements, unread) <- refine env named
     let enclosing = [Can.Enclosing defName (_name n) (_path n) (_type n) | n <- named]
     Result.ok $

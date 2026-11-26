@@ -52,6 +52,12 @@ data Error
     -- so no context could supply the instance, and §0's rule has no default for
     -- its classes. `classes.md` §0's ambiguity error (D12).
     Ambiguous A.Region Wanted Can.Class Name.Name [(Can.Class, Can.Type)]
+  | -- | The same as 'Ambiguous', when the variable is a __value's__ own: a
+    -- definition with no arguments, whose context is not inferred (D137), so
+    -- no use can supply the instance. The second name is the value's. It was
+    -- 'Ambiguous', which said nothing in the program fixed the variable when
+    -- the value's uses did (the review of 2026-11-21, T7).
+    ValueContext A.Region Wanted Can.Class Name.Name Name.Name [(Can.Class, Can.Type)]
   | -- | A class method whose own signature names a second class.
     MethodContext A.Region Name.Name Can.Class Can.Class
 
@@ -150,6 +156,39 @@ toReport localizer source err =
                      D.reflow $
                        "Giving the value a type says which: a signature on the definition, or on a\
                        \ `let` that holds the value."
+                   ]
+          )
+    ValueContext region wanted (Can.Class _ className) var value because ->
+      Report.Report "VALUE WITH A CONTEXT" region [] $
+        Code.toSnippet
+          source
+          region
+          Nothing
+          ( case because of
+              [] -> atVariable wanted className var
+              _ -> introduction wanted className,
+            D.stack $
+              (case because of [] -> []; _ -> chain localizer className (Can.TVar var) because)
+                ++ [ D.reflow $
+                       "`"
+                         ++ Name.toChars var
+                         ++ "` is a type variable of `"
+                         ++ Name.toChars value
+                         ++ "`, which is defined without arguments. A value like that gets no `"
+                         ++ Name.toChars className
+                         ++ " "
+                         ++ Name.toChars var
+                         ++ " =>` worked out for it, so the instance has nowhere to come from,\
+                            \ wherever `"
+                         ++ Name.toChars value
+                         ++ "` is used.",
+                     D.reflow $
+                       "Writing its arguments on the left of the `=` makes it a function, which does\
+                       \ get one. A signature that says `"
+                         ++ Name.toChars className
+                         ++ " "
+                         ++ Name.toChars var
+                         ++ " =>` works too."
                    ]
           )
     MethodContext region methodName (Can.Class _ className) (Can.Class _ other) ->

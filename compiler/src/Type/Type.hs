@@ -804,21 +804,17 @@ contentToErrorType variable content =
     Error ->
       return ET.Error
 
--- | The error layer keeps a vocabulary of its own, and this is the seam that
--- lets it.
+-- | The classes, for the error layer to name.
 --
 -- It was the four magic names once — `number`, `comparable`, `appendable`,
--- `compappend` — and what kept it after D135 is that `ET.Super` is a
--- *classification*, not a spelling: `Reporting.Error.Type` keys its hints on
--- it ("only Int and Float work as numbers") and would key them on the class if
--- it could see one. Rendering a constraint in an error type is D12's
+-- `compappend` — and after D135 a single `ET.Number` for every set, so the hints
+-- said "only Int and Float work as numbers" of `Int64` and "the `Num`
+-- constraint" of an `Integral a =>`. It carries the set now (the review of
+-- 2026-11-21, T8). Rendering a constraint in an error type is D12's
 -- (`docs/m1b-classes.md` §G32.6).
---
--- The reduction in `Class.union` is what makes this total in practice: the
--- only sets that reach here are the ones the old enum could hold.
 classesToSuper :: Class.Classes -> ET.Super
-classesToSuper _ =
-  ET.Number
+classesToSuper classes =
+  ET.Super (Class.toList classes)
 
 termToErrorType :: FlatType -> StateT NameState IO ET.Type
 termToErrorType term =
@@ -1116,7 +1112,6 @@ addName index givenName var makeContent takenNames =
             if same
               then return takenNames
               else addName (index + 1) givenName var makeContent takenNames
-
 
 -- ROW ENDS
 

@@ -19,6 +19,7 @@ http://moscova.inria.fr/~maranget/papers/warn/warn.pdf
 -}
 
 import AST.Canonical qualified as Can
+import Core.Lower.Literal qualified as Literal
 import Data.List qualified as List
 import Data.Map (Map)
 import Data.Map qualified as Map
@@ -39,11 +40,31 @@ data Pattern
   | Record (Map Name.Name Pattern)
   | Ctor Can.Union Name.Name [Pattern]
 
+-- | A character or a string keeps its spelling, which an error shows, but two
+-- are the same pattern when they spell the same text: `"\u{0041}"` after `"A"`
+-- is redundant (the review of 2026-11-21, T9). So they are compared decoded.
 data Literal
   = Chr ES.String
   | Str ES.String
   | Int Integer
-  deriving (Eq, Ord)
+
+instance Eq Literal where
+  a == b = compare a b == EQ
+
+instance Ord Literal where
+  compare a b =
+    case (a, b) of
+      (Chr x, Chr y) -> compare (Literal.decode x) (Literal.decode y)
+      (Str x, Str y) -> compare (Literal.decode x) (Literal.decode y)
+      (Int x, Int y) -> compare x y
+      _ -> compare (rank a) (rank b)
+    where
+      rank :: Literal -> Int
+      rank literal =
+        case literal of
+          Chr _ -> 0
+          Str _ -> 1
+          Int _ -> 2
 
 -- CREATE SIMPLIFIED PATTERNS
 

@@ -614,10 +614,11 @@ refuse env scope err =
             then attribute (_qDef q) (_qVars q) var cls
             else case Map.lookup var (_envDefaults env) of
               Just tipe -> close q var tipe
-              -- §0's ambiguity error: a value's context is not inferred (D137),
-              -- and the variable is constrained by an open class alone, so there
-              -- is no candidate to pick.
-              Nothing -> failure (ambiguous err)
+              -- A value's context is not inferred (D137), and the variable is
+              -- constrained by an open class alone, so there is no candidate
+              -- to pick. Said as the value's, since its uses may well fix the
+              -- variable (the review of 2026-11-21, T7).
+              Nothing -> failure (valueContext q err)
         Nothing ->
           -- No definition's type mentions the variable, which is what a
           -- __use__ of a polymorphic local at a literal looks like: `isEven 4`
@@ -637,6 +638,21 @@ refuse env scope err =
               | otherwise -> failure (ambiguous err)
     _ ->
       failure err
+
+-- | A 'E.NotConstrained' restated as a value's: the variable is its own.
+valueContext :: Quantifier -> E.Error -> E.Error
+valueContext q err =
+  case (err, defName (_qSource q)) of
+    (E.NotConstrained region wanted cls var because, Just value) ->
+      E.ValueContext region wanted cls var value because
+    _ -> ambiguous err
+
+-- | A definition's name, when it has one: a destructuring has none.
+defName :: Can.Def -> Maybe Name
+defName d =
+  case d of
+    Can.Def _ (A.At _ name) _ _ -> Just name
+    Can.TypedDef (A.At _ name) _ _ _ _ _ -> Just name
 
 -- | A 'E.NotConstrained' restated as §0's ambiguity error.
 ambiguous :: E.Error -> E.Error

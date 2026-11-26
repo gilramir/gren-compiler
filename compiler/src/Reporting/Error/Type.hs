@@ -34,6 +34,7 @@ import Reporting.Render.Type qualified as RT
 import Reporting.Render.Type.Localizer qualified as L
 import Reporting.Report qualified as Report
 import Reporting.Suggest qualified as Suggest
+import Type.Class qualified as Class
 import Type.Error qualified as T
 import Prelude hiding (round)
 
@@ -492,7 +493,7 @@ problemToHint problem =
         T.FlexVar _ -> []
         T.FlexSuper s _ -> badFlexFlexSuper super s
         T.RigidVar y -> badRigidVar y (toASuperThing super)
-        T.RigidSuper s _ -> badRigidSuper s (toASuperThing super)
+        T.RigidSuper s x -> badRigidSuper s (toASuperThing super) ++ alsoNeeds super s x
         T.Type _ _ _ -> badFlexSuper direction super tipe
         T.Record _ _ -> badFlexSuper direction super tipe
         T.Alias _ _ _ _ -> badFlexSuper direction super tipe
@@ -514,7 +515,7 @@ problemToHint problem =
         T.Infinite -> []
         T.Error -> []
         T.FlexVar _ -> []
-        T.FlexSuper s _ -> badRigidSuper super (toASuperThing s)
+        T.FlexSuper s _ -> badRigidSuper super (toASuperThing s) ++ alsoNeeds s super x
         T.RigidVar y -> badDoubleRigid x y
         T.RigidSuper _ y -> badDoubleRigid x y
         T.Type _ n _ -> badRigidSuper super ("a `" ++ Name.toChars n ++ "` value")
@@ -590,15 +591,39 @@ badDoubleRigid x y =
 -- is the constraint.
 toASuperThing :: T.Super -> String
 toASuperThing super =
-  case super of
-    T.Number -> "a `Num` value — an `Int` or a `Float`"
+  "a value whose type is in " ++ classNames super
+
+-- | `Num`, or `Num` and `Integral`: the classes as a reader writes them.
+classNames :: T.Super -> String
+classNames (T.Super classes) =
+  case map (\c -> "`" ++ Name.toChars (snd (Class.toDeclared c)) ++ "`") classes of
+    [] -> "no class"
+    [one] -> one
+    names -> List.intercalate ", " (init names) ++ " and " ++ last names
+
+-- | D146's case, when the variable's own classes are not enough: at a type
+-- variable one class does not bring another with it, so a function that needs
+-- both writes both.
+alsoNeeds :: T.Super -> T.Super -> Name.Name -> [D.Doc]
+alsoNeeds (T.Super want) (T.Super have) var =
+  case filter (`notElem` have) want of
+    [] -> []
+    missing ->
+      let written = List.sort (List.nub (have ++ missing))
+          constraint c = Name.toChars (snd (Class.toDeclared c)) ++ " " ++ Name.toChars var
+       in [ D.toSimpleHint $
+              "At a type variable one class does not bring another with it, even where every\
+              \ type in one is in the other. A definition that needs both writes both: `("
+                ++ List.intercalate ", " (map constraint written)
+                ++ ") =>`."
+          ]
 
 -- BAD SUPER HINTS
 
 badFlexSuper :: T.Direction -> T.Super -> T.Type -> [D.Doc]
 badFlexSuper direction super tipe =
   case super of
-    T.Number ->
+    T.Super _ ->
       case tipe of
         T.Type home name _ | T.isString home name ->
           case direction of
@@ -608,39 +633,33 @@ badFlexSuper direction super tipe =
             T.Need ->
               [ D.toFancyHint ["Try", "using", D.green "String.toInt", "to", "convert", "it", "to", "an", "integer?"]
               ]
+        T.Type _ name _ ->
+          [ D.toSimpleHint $
+              "`" ++ Name.toChars name ++ "` is not a type in " ++ classNames super ++ "."
+          ]
         _ ->
-          [ D.toFancyHint ["Only", D.green "Int", "and", D.green "Float", "values", "work", "as", "numbers."]
+          [ D.toSimpleHint $
+              "Only a type in " ++ classNames super ++ " works here."
           ]
 
 badRigidSuper :: T.Super -> String -> [D.Doc]
 badRigidSuper super aThing =
-  let (superType, manyThings) =
-        case super of
-          T.Number -> ("Num", "ints AND floats")
-   in [ D.toSimpleHint $
-          "The `"
-            ++ superType
-            ++ "` constraint in your type annotation is saying that "
-            ++ manyThings
-            ++ " can flow through, but your code is saying it specifically wants "
-            ++ aThing
-            ++ ". Maybe change your type annotation to\
-               \ be more specific? Maybe change the code to be more general?",
-        D.reflowLink "Read" "type-annotations" "for more advice!"
-      ]
+  [ D.toSimpleHint $
+      "The "
+        ++ classNames super
+        ++ " constraint in your type annotation is saying that any type in it\
+           \ can flow through, but your code is saying it specifically wants "
+        ++ aThing
+        ++ ". Maybe change your type annotation to\
+           \ be more specific? Maybe change the code to be more general?",
+    D.reflowLink "Read" "type-annotations" "for more advice!"
+  ]
 
 badFlexFlexSuper :: T.Super -> T.Super -> [D.Doc]
-badFlexFlexSuper s1 s2 =
-  let likeThis super =
-        case super of
-          T.Number -> "a number"
-   in [ D.toSimpleHint $
-          "There are no values in Gren that are both "
-            ++ likeThis s1
-            ++ " and "
-            ++ likeThis s2
-            ++ "."
-      ]
+badFlexFlexSuper (T.Super s1) (T.Super s2) =
+  [ D.toSimpleHint $
+      "No type is in all of " ++ classNames (T.Super (List.sort (List.nub (s1 ++ s2)))) ++ "."
+  ]
 
 -- TO EXPR REPORT
 
@@ -1207,7 +1226,7 @@ toAppendType tipe =
       | T.isFloat home name -> ANumber "Float" "String.fromFloat"
       | T.isString home name -> AString
       | T.isArray home name -> AArray
-    T.FlexSuper T.Number _ -> ANumber "number" "String.fromInt"
+    T.FlexSuper _ _ -> ANumber "number" "String.fromInt"
     _ -> AOther
 
 badAppendLeft :: L.Localizer -> Category -> T.Type -> T.Type -> (D.Doc, D.Doc)
@@ -1577,28 +1596,34 @@ badMath localizer category operation direction op tipe expected otherHints
           ]
       )
   | otherwise =
-  ( D.reflow $
-      operation ++ " does not work with this value:",
-    loneType
-      localizer
-      tipe
-      expected
-      (D.reflow (addCategory ("The " <> direction <> " side of (" <> op <> ") is") category))
-      ( [ D.fillSep
-            [ "But",
-              "(" <> D.fromChars op <> ")",
-              "only",
-              "works",
-              "with",
-              D.dullyellow "Int",
-              "and",
-              D.dullyellow "Float",
-              "values."
+      ( D.reflow $
+          operation ++ " does not work with this value:",
+        loneType
+          localizer
+          tipe
+          expected
+          (D.reflow (addCategory ("The " <> direction <> " side of (" <> op <> ") is") category))
+          ( [ D.fillSep
+                [ "But",
+                  "(" <> D.fromChars op <> ")",
+                  "only",
+                  "works",
+                  "with",
+                  "a",
+                  "type",
+                  "in",
+                  D.dullyellow "`Num`" <> ",",
+                  "such",
+                  "as",
+                  D.dullyellow "Int" <> ",",
+                  D.dullyellow "Float",
+                  "or",
+                  D.dullyellow "UInt64" <> "."
+                ]
             ]
-        ]
-          ++ otherHints
+              ++ otherHints
+          )
       )
-  )
 
 badFDiv :: L.Localizer -> D.Doc -> T.Type -> T.Type -> (D.Doc, D.Doc)
 badFDiv localizer direction tipe expected =
@@ -1862,7 +1887,6 @@ toInfiniteReport source localizer region name overallType =
           ]
       )
 
-
 -- NOMINAL ALIASES
 
 -- | What the reporter knows of nominal aliases, refined record aliases
@@ -2022,18 +2046,20 @@ toNominalReport source localizer nominals exprRegion category expected (NominalM
             | Map.member f (_nominalOwn nominals) ->
                 [ D.reflow ("Hint: If `" <> Name.toChars f <> "` makes " <> article' <> quoted <> ", say so in its type, so that it answers " <> article' <> quoted <> " and its record is checked where it is built, inside `" <> Name.toChars f <> "`.")
                 ]
-          Local x | not (null fields) ->
-            [ D.reflow ("Hint: Build " <> article' <> quoted <> " from it, and the check happens where you build it:"),
-              D.indent 4 (D.dullyellow (D.fromChars (built (shownLocal x))))
-            ]
-          _ | not (null fields) ->
-            [ D.reflow ("Hint: Build " <> article' <> quoted <> " from it, and the check happens where you build it:"),
-              D.indent 4 (D.dullyellow (D.fromChars (built "r"))),
-              D.reflow $
-                case category of
-                  CallResult (FuncName f) -> "where `r` is what `" <> Name.toChars f <> "` answers."
-                  _ -> "where `r` is the record."
-            ]
+          Local x
+            | not (null fields) ->
+                [ D.reflow ("Hint: Build " <> article' <> quoted <> " from it, and the check happens where you build it:"),
+                  D.indent 4 (D.dullyellow (D.fromChars (built (shownLocal x))))
+                ]
+          _
+            | not (null fields) ->
+                [ D.reflow ("Hint: Build " <> article' <> quoted <> " from it, and the check happens where you build it:"),
+                  D.indent 4 (D.dullyellow (D.fromChars (built "r"))),
+                  D.reflow $
+                    case category of
+                      CallResult (FuncName f) -> "where `r` is what `" <> Name.toChars f <> "` answers."
+                      _ -> "where `r` is the record."
+                ]
           _ ->
             []
       details =

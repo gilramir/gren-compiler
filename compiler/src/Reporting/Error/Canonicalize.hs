@@ -86,6 +86,9 @@ data Error
   | CandidateUsed A.Region Name.Name
   | ConstraintNotAClass A.Region Name.Name
   | ConstraintVarUnbound A.Region Name.Name Name.Name
+  | -- | A constraint on a variable the type uses only as a record's extension
+    -- (the review of 2026-11-21, T6).
+    ConstraintOnRow A.Region Name.Name Name.Name
   | DeriveComponentIsFunction A.Region Name.Name Int [Name.Name]
   | DeriveMethodMissing A.Region Name.Name Name.Name
   | DeriveMethodShape A.Region Name.Name Name.Name
@@ -808,6 +811,25 @@ toReport source err =
               \ variable that does not appear says nothing at all. Either use it in the type\
               \ or drop the constraint."
           )
+    ConstraintOnRow region className var ->
+      Report.Report "CONSTRAINT ON A RECORD'S REST" region [] $
+        Code.toSnippet
+          source
+          region
+          Nothing
+          ( D.reflow $
+              "This annotation constrains `"
+                ++ Name.toChars var
+                ++ "` to be a `"
+                ++ Name.toChars className
+                ++ "`, and its type uses `"
+                ++ Name.toChars var
+                ++ "` only for the rest of a record's fields:",
+            D.reflow
+              "A class is about a type, and a record's other fields are not one, so there is\
+              \ no instance to pick for them. A constraint on the type of a field, as in\
+              \ `Eq a => { r | x : a } -> Bool`, is one that can be kept."
+          )
     -- Which of the two transparent cases it is (geng-lang @m1b-classes.md@
     -- §G25.2, @classes.md@ §2.5): exposed with its constructors, or not exposed
     -- at all. The message said the first for both (@m3-sweep.md@ D653).
@@ -1323,7 +1345,9 @@ toReport source err =
           region
           Nothing
           ( D.reflow $
-              "The reason after `meant` is `" <> Name.toChars name <> "`, a constructor that takes "
+              "The reason after `meant` is `"
+                <> Name.toChars name
+                <> "`, a constructor that takes "
                 <> (if count == 1 then "an argument" else show count <> " arguments")
                 <> ":",
             D.reflow $
