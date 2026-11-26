@@ -199,10 +199,6 @@ runWith mode cores =
           ]
       barred q = Set.member q externs || Set.member q recursive
 
-      -- The knot: each definition optimized against the others' optimized
-      -- bodies. Lazy, and it ends because 'candidate' refuses a recursive name
-      -- before it forces anything.
-      optimized = Map.map (optimize mode candidate constant) defs
       classified = Map.mapWithKey classify optimized
       classify q (value, _)
         | barred q = Nothing
@@ -221,6 +217,22 @@ runWith mode cores =
               Core.ECtor _ _ [] -> Just value
               _ -> Nothing
       constant q = Maybe.fromMaybe Nothing (Map.lookup q constants)
+      -- How many arguments each global takes before its body runs: its
+      -- definition's lambda's, not its type's, which counts the parameters
+      -- of a function the body returns (review-2026-11-21 P5). An extern's
+      -- is its type's.
+      externArities =
+        Map.fromList [(Core.QualName home (Core._binderName (Core._externBinder ext)), typeArity (Core._binderType (Core._externBinder ext))) | (home, modul) <- Map.toList cores, ext <- Core._moduleExterns modul]
+      arities = Map.map (definitionArity lookupArity aliasDepth) defs
+      lookupArity fuel q =
+        case Map.lookup q defs of
+          Just value -> definitionArity lookupArity fuel value
+          Nothing -> Map.findWithDefault 0 q externArities
+      arity q = Map.findWithDefault (Map.findWithDefault 0 q externArities) q arities
+      -- The knot: each definition optimized against the others' optimized
+      -- bodies. Lazy, and it ends because 'candidate' refuses a recursive name
+      -- before it forces anything.
+      optimized = Map.map (optimize mode candidate constant arity) defs
    in Map.mapWithKey (rebuild space optimized) cores
 
 -- | The binding a specialized or monomorphic copy was made from: @get$kI4@
@@ -392,6 +404,10 @@ data Ctx = Ctx
     -- constructor, by name: @Ryu.mantissaBits@ is 52, and a guard on it is a
     -- branch @dialyzer@ can see is dead.
     _constant :: Core.QualName -> Maybe Core.Expr,
+    -- | How many arguments a global takes before its body runs (P5): a
+    -- partial application of fewer builds a closure and runs nothing; one
+    -- of as many or more runs the body. Unknown is 0.
+    _arity :: Core.QualName -> Int,
     _known :: Map Name Core.Expr,
     -- | The locals the definition binds once when its simplifying starts,
     -- other than a name 'fresh' could make: a lambda whose parameters are
@@ -400,9 +416,9 @@ data Ctx = Ctx
     _once :: Set Name
   }
 
-optimize :: Mode -> (Core.QualName -> Maybe Cand) -> (Core.QualName -> Maybe Core.Expr) -> Core.Expr -> (Core.Expr, Bool)
-optimize mode candidate constant value =
-  let (out, St _ _ changed) = runState (simplify (Ctx mode candidate constant Map.empty (boundOnce value)) value) (St 0 fuelPerDefinition False)
+optimize :: Mode -> (Core.QualName -> Maybe Cand) -> (Core.QualName -> Maybe Core.Expr) -> (Core.QualName -> Int) -> Core.Expr -> (Core.Expr, Bool)
+optimize mode candidate constant arity value =
+  let (out, St _ _ changed) = runState (simplify (Ctx mode candidate constant arity Map.empty (boundOnce value)) value) (St 0 fuelPerDefinition False)
    in (out, changed)
 
 fresh :: M Name
@@ -583,7 +599,7 @@ node ctx e@(Core.Expr value tipe sp) =
         Core.TFun params _ <- Core.typeOf h,
         length earlier + length later == length params,
         not (Set.member v (Set.unions (map Refs.freeLocals later))),
-        all evaluated (earlier ++ later) ->
+        all (evaluated (_arity ctx)) (earlier ++ later) ->
           do
             markFired
             node ctx (Core.Expr (Core.EApp h (earlier ++ later)) tipe sp)
@@ -615,6 +631,7 @@ node ctx e@(Core.Expr value tipe sp) =
       | Just (h, earlier) <- partial bound,
         Core.TFun params _ <- Core.typeOf h,
         length earlier < length params,
+        runsNothing (_arity ctx) h earlier,
         all pure_ earlier,
         Just body' <- saturateOnce (Core._binderName b) h earlier (length params) body ->
           do
@@ -630,6 +647,7 @@ node ctx e@(Core.Expr value tipe sp) =
       | Just (h, earlier) <- partial bound,
         Core.TFun params _ <- Core.typeOf h,
         length earlier < length params,
+        runsNothing (_arity ctx) h earlier,
         not (all pure_ earlier) ->
           do
             n0 <- state (\s -> (_fresh s, s))
@@ -654,7 +672,7 @@ node ctx e@(Core.Expr value tipe sp) =
     -- The other fields are values, so dropping them drops nothing but work.
     Core.EAccess (Core.Expr (Core.ERecord fields) _ _) f
       | Just chosen <- lookup f fields,
-        all (evaluated . snd) fields ->
+        all (evaluated (_arity ctx) . snd) fields ->
           do
             markFired
             return (Core.Expr (Core._exprValue chosen) tipe sp)
@@ -849,17 +867,57 @@ partial e =
     _ -> Nothing
 
 -- | Evaluated already: an atomic expression, a global, a lambda, or a global
--- given fewer arguments than it takes, each of them evaluated, which builds a
--- closure and runs nothing.
-evaluated :: Core.Expr -> Bool
-evaluated e =
+-- given fewer arguments than its definition's lambda takes, each of them
+-- evaluated, which builds a closure and runs nothing. The type's arity is not
+-- enough: @f a = if a == 1 then Debug.todo "one" else \b -> b@ has two
+-- parameters in its type and runs its body at one argument
+-- (review-2026-11-21 P5).
+evaluated :: (Core.QualName -> Int) -> Core.Expr -> Bool
+evaluated arity e =
   case Core._exprValue e of
     Core.EGlobal _ -> True
     Core.ELam _ _ -> True
-    Core.EApp h@(Core.Expr (Core.EGlobal _) _ _) args
-      | Core.TFun params _ <- Core.typeOf h ->
-          length args < length params && all evaluated args
+    Core.EApp h@(Core.Expr (Core.EGlobal _) _ _) args ->
+      runsNothing arity h args && all (evaluated arity) args
     _ -> atomic e
+
+-- | Whether a global given these arguments builds a closure and runs
+-- nothing: none, or fewer than its definition's lambda takes (P5). Moving
+-- such an application, or dropping it, drops nothing but work.
+runsNothing :: (Core.QualName -> Int) -> Core.Expr -> [Core.Expr] -> Bool
+runsNothing arity h args =
+  case Core._exprValue h of
+    Core.EGlobal q -> null args || length args < arity q
+    _ -> False
+
+-- | The arguments a definition takes before its body runs: its lambda's
+-- parameters; or, for @encode = Json.Value.encode@ or @andMap = map2 (|>)@,
+-- what the global it names takes, less the arguments it already has, each a
+-- value that runs nothing. Through at most 'aliasDepth' such names, so a
+-- cycle of them ends, at 0, which is the safe answer.
+definitionArity :: (Int -> Core.QualName -> Int) -> Int -> Core.Expr -> Int
+definitionArity lookupArity fuel e =
+  case Core._exprValue e of
+    Core.ELam params _ -> length params
+    Core.EGlobal q
+      | fuel > 0 -> lookupArity (fuel - 1) q
+    Core.EApp (Core.Expr (Core.EGlobal q) _ _) args
+      | fuel > 0,
+        all (evaluated (const 0)) args ->
+          max 0 (lookupArity (fuel - 1) q - length args)
+    _ -> 0
+
+aliasDepth :: Int
+aliasDepth =
+  8
+
+-- | The parameters a function type lists.
+typeArity :: Core.Type -> Int
+typeArity t =
+  case t of
+    Core.TFun params _ -> length params
+    Core.TForall _ _ body -> typeArity body
+    _ -> 0
 
 -- | A primitive of literals, computed: what inlining a comparison of two
 -- constants leaves (@clamp 0 2147483647 0@ in @Dict.keys@, @negate 3 == 0@), and which a
