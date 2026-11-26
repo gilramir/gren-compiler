@@ -54,6 +54,34 @@ spec = do
         ]
         `shouldBe` []
 
+    -- review-2026-11-21 T10: T1's Core applied an Int -> Int to a Float
+    it "an argument of a type its parameter's can never be" $
+      lint
+        [ bind "g" (Core.Expr (Core.ELam [binder "a"] one) (Core.TFun [intT] intT) span0),
+          bind "f" (lam ["n"] (call (Core.Expr (Core.EGlobal (Core.QualName home "g")) (Core.TFun [intT] intT) span0) [Core.Expr (Core.ELit (Core.LFloat 1.5)) floatT span0]))
+        ]
+        `shouldSatisfy` mentions "argument 1 is Basics.Float where its parameter is Basics.Int"
+
+    it "the same inside a type: an Array Float where an Array Int is asked for" $
+      lint
+        [ bind "f" (lam ["n"] (call (Core.Expr (Core.EGlobal (Core.QualName home "f")) (Core.TFun [arrayOf intT] intT) span0) [Core.Expr (Core.EVar "n") (arrayOf floatT) span0]))
+        ]
+        `shouldSatisfy` mentions "where its parameter is Array.Array Basics.Int"
+
+    it "lets a type variable match anything, as the passes leave them renamed" $
+      lint
+        [ bind "g" (Core.Expr (Core.ELam [binder "a"] one) (Core.TFun [Core.TVar "a"] intT) span0),
+          bind "f" (lam ["n"] (call (Core.Expr (Core.EGlobal (Core.QualName home "g")) (Core.TFun [Core.TVar "a"] intT) span0) [Core.Expr (Core.ELit (Core.LFloat 1.5)) floatT span0]))
+        ]
+        `shouldBe` []
+
+    it "lets Mono's shapes match every type of their shape" $
+      lint
+        [ bind "g" (Core.Expr (Core.ELam [binder "a"] one) (Core.TFun [shapeT] intT) span0),
+          bind "f" (lam ["n"] (call (Core.Expr (Core.EGlobal (Core.QualName home "g")) (Core.TFun [shapeT] intT) span0) [Core.Expr (Core.ELit (Core.LFloat 1.5)) floatT span0]))
+        ]
+        `shouldBe` []
+
     it "a jump to no join" $
       lint [bind "f" (lam ["n"] (node (Core.EJump "nowhere" [])))] `shouldSatisfy` mentions "no join"
 
@@ -130,6 +158,15 @@ span0 = Core.Span (Core.FileId 0) 1 1 1 1
 
 intT :: Core.Type
 intT = Core.TCon (Core.QualName (ModuleName.Canonical Pkg.core "Basics") "Int") []
+
+floatT :: Core.Type
+floatT = Core.TCon (Core.QualName (ModuleName.Canonical Pkg.core "Basics") "Float") []
+
+shapeT :: Core.Type
+shapeT = Core.TCon (Core.QualName (ModuleName.Canonical Pkg.core "Basics") "$I4") []
+
+arrayOf :: Core.Type -> Core.Type
+arrayOf t = Core.TCon (Core.QualName (ModuleName.Canonical Pkg.core "Array") "Array") [t]
 
 node :: Core.Expr_ -> Core.Expr
 node v = Core.Expr v intT span0

@@ -25,9 +25,14 @@
 --     past the write makes the read answer what was written (review P1,
 --     geng-lang @m3-floatin.md@ §FI16).
 --
--- Types beyond a call's count are not compared: the passes keep types that
--- differ in a type variable's name and agree in every other way, and that is
--- not yet a property anything holds them to.
+--   * a call's argument is not of a type its parameter's can never be: two
+--     different type constructors, found through constructors and functions
+--     that match (review-2026-11-21 T10, §8.5). T1's Core applied an
+--     @Int -> Int@ to a @Float@.
+--
+-- Types are compared no further than that: the passes keep types that differ
+-- in a type variable's name and agree in every other way, so a variable is
+-- taken to be anything, and records and quantified types are not compared.
 module Core.Lint
   ( check,
     checked,
@@ -35,8 +40,11 @@ module Core.Lint
 where
 
 import Core.AST qualified as Core
+import Core.Pretty qualified as Pretty
 import Core.Prim qualified as Prim
 import Core.Writes qualified as Writes
+import Data.ByteString.Builder qualified as B
+import Data.ByteString.Lazy qualified as BL
 import Data.List qualified as List
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -44,6 +52,8 @@ import Data.Name (Name)
 import Data.Name qualified as Name
 import Data.Set (Set)
 import Data.Set qualified as Set
+import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text
 import Gren.ModuleName qualified as ModuleName
 import System.Environment qualified as Env
 import System.IO.Unsafe (unsafePerformIO)
@@ -149,6 +159,10 @@ expr program scope (Core.Expr value tipe _) =
                 | n < length args ->
                     ["a call gives " ++ show (length args) ++ " argument(s) to a function of " ++ show n]
               _ -> []
+            ++ [ "a call's argument " ++ show i ++ " is " ++ shown argType ++ " where its parameter is " ++ shown param
+               | (i, param, argType) <- zip3 [1 :: Int ..] (parameterTypes (Core._exprType f)) (map Core._exprType args),
+                 clash param argType
+               ]
         Core.ELet binds body ->
           let step (problems, s) (Core.Bind b v) =
                 let (shadow, s') = bindAll s [b]
@@ -249,6 +263,37 @@ patternArity program pattern =
     _ -> []
 
 -- | How many parameters a function type takes, through its quantifier.
+shown :: Core.Type -> String
+shown =
+  Text.unpack . Text.decodeUtf8 . BL.toStrict . B.toLazyByteString . Pretty.typeToBuilder Pretty.defaultOptions
+
+parameterTypes :: Core.Type -> [Core.Type]
+parameterTypes t =
+  case t of
+    Core.TFun args _ -> args
+    Core.TForall _ _ body -> parameterTypes body
+    _ -> []
+
+-- | Whether two types can be the same type for no choice of their variables:
+-- two different type constructors, found only through constructors and
+-- functions that match. Anything else, a variable, a record, a quantified
+-- type, is taken to match.
+clash :: Core.Type -> Core.Type -> Bool
+clash a b =
+  case (a, b) of
+    (Core.TCon x xs, Core.TCon y ys)
+      | shape x || shape y -> False
+      | otherwise -> x /= y || (length xs == length ys && or (zipWith clash xs ys))
+    (Core.TFun xs r, Core.TFun ys s) ->
+      length xs == length ys && (or (zipWith clash xs ys) || clash r s)
+    _ -> False
+
+-- | One of `Core.Pass.Mono`'s representations (@Basics.$I4@, @$P@), which
+-- stands for every type of that shape.
+shape :: Core.QualName -> Bool
+shape (Core.QualName home name) =
+  home == ModuleName.basics && take 1 (Name.toChars name) == "$"
+
 parameters :: Core.Type -> Maybe Int
 parameters t =
   case t of
