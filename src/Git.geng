@@ -73,6 +73,7 @@ type Error
     | NoSuchTag { repository : String, tag : String }
     | MovedTag { repository : String, tag : String, locked : String, found : String }
     | CacheError FileSystem.Error
+    | ChangedCheckout { directory : String, commit : String, why : String }
 
 
 report : String -> String -> Error -> Report
@@ -196,6 +197,25 @@ report title context err =
                 , PP.empty
                 , PP.words (FileSystem.errorToString fsErr)
                     |> PP.indent
+                ]
+            )
+
+        ChangedCheckout { directory, commit, why } ->
+          Report.create
+            title
+            Nothing
+            ( PP.verticalBlock
+                [ PP.words (context ++ ", but the package cache's checkout of commit " ++ commit ++ " is not that commit as it was cloned: " ++ why ++ ".")
+                , PP.empty
+                -- words, not text: text splits a line at 80 columns wherever it
+                -- falls, and a path is one word, which words never splits.
+                , PP.indent (PP.words directory)
+                , PP.empty
+                , PP.words
+                    """
+                    A build never changes a checkout once it is in the cache, so something else
+                    did. Remove the directory and the next build will clone it again.
+                    """
                 ]
             )
 
@@ -406,7 +426,7 @@ firstAnswer context identifier attempts =
                     Task.fail (NoRepository { identifier = identifier, tried = tried })
 
                 Just { first, rest } ->
-                    runGit context [ "ls-remote", "--tags", first.url ] Nothing
+                    runGit context [ "ls-remote", "--tags", "--", first.url ] Nothing
                         |> Task.map (\output -> Just { root = first.root, url = first.url, refs = parseRefs output })
                         |> Task.onError (\_ -> Task.succeed Nothing)
                         |> Task.andThen
@@ -515,16 +535,16 @@ checkout context { root, url, tag, commit } =
         final =
             checkoutPath context.cacheRoot root commit
     in
-    exists context final
+    present context final commit
         |> Task.andThen
-            (\present ->
-                if present then
+            (\cached ->
+                if cached then
                     Task.succeed final
 
                 else
                     let
                         cloneFrom candidate temporary =
-                            runGit context [ "clone", "--quiet", "--depth", "1", "--branch", tag, candidate, Path.toPosixString temporary ] Nothing
+                            runGit context [ "clone", "--quiet", "--depth", "1", "--branch", tag, "--", candidate, Path.toPosixString temporary ] Nothing
                     in
                     withTemporary context root
                         (\temporary ->
@@ -540,6 +560,7 @@ checkout context { root, url, tag, commit } =
                                     )
                         )
                         final
+                        commit
             )
 
 
@@ -554,10 +575,10 @@ checkoutRev context { root, rev } =
             checkoutPath context.cacheRoot root rev
     in
     if String.count rev == 40 then
-        exists context final
+        present context final rev
             |> Task.andThen
-                (\present ->
-                    if present then
+                (\cached ->
+                    if cached then
                         Task.succeed { path = final, commit = rev }
 
                     else
@@ -579,7 +600,7 @@ cloneRev context root rev =
                 in
                 FileSystem.makeDirectory context.fsPermission { recursive = True } (repositoryCache context.cacheRoot root)
                     |> Task.mapError CacheError
-                    |> Task.andThen (\_ -> tryUrls context root Nothing (\candidate -> runGit context [ "clone", "--quiet", candidate, Path.toPosixString temporary ] Nothing))
+                    |> Task.andThen (\_ -> tryUrls context root Nothing (\candidate -> runGit context [ "clone", "--quiet", "--", candidate, Path.toPosixString temporary ] Nothing))
                     |> Task.andThen (\_ -> runGit context [ "checkout", "--quiet", "--detach", rev ] (Just temporary))
                     |> Task.andThen (\_ -> headOf context temporary)
                     |> Task.andThen
@@ -588,7 +609,7 @@ cloneRev context root rev =
                                 final =
                                     checkoutPath context.cacheRoot root commit
                             in
-                            place context temporary final
+                            place context temporary final commit
                                 |> Task.map (\_ -> { path = final, commit = commit })
                         )
                     |> Task.onError
@@ -600,8 +621,8 @@ cloneRev context root rev =
             )
 
 
-withTemporary : Context -> String -> (Path -> Task Error {}) -> Path -> Task Error Path
-withTemporary context root fill final =
+withTemporary : Context -> String -> (Path -> Task Error {}) -> Path -> String -> Task Error Path
+withTemporary context root fill final commit =
     Random.generate (Random.int 0 999999999)
         |> Task.andThen
             (\n ->
@@ -612,7 +633,7 @@ withTemporary context root fill final =
                 FileSystem.makeDirectory context.fsPermission { recursive = True } (repositoryCache context.cacheRoot root)
                     |> Task.mapError CacheError
                     |> Task.andThen (\_ -> fill temporary)
-                    |> Task.andThen (\_ -> place context temporary final)
+                    |> Task.andThen (\_ -> place context temporary final commit)
                     |> Task.map (\_ -> final)
                     |> Task.onError
                         (\err ->
@@ -624,14 +645,15 @@ withTemporary context root fill final =
 
 
 {-| Rename a finished clone into place. When another build got there first, its
-checkout is the same commit, and this one is thrown away.
+checkout is the same commit, and this one is thrown away once `present` has
+said the other is whole.
 -}
-place : Context -> Path -> Path -> Task Error {}
-place context temporary final =
-    exists context final
+place : Context -> Path -> Path -> String -> Task Error {}
+place context temporary final commit =
+    present context final commit
         |> Task.andThen
-            (\present ->
-                if present then
+            (\cached ->
+                if cached then
                     FileSystem.remove context.fsPermission { recursive = True } temporary
                         |> Task.map (\_ -> {})
                         |> Task.mapError CacheError
@@ -642,7 +664,7 @@ place context temporary final =
                         |> Task.mapError CacheError
                         |> Task.onError
                             (\err ->
-                                exists context final
+                                present context final commit
                                     |> Task.andThen
                                         (\nowPresent ->
                                             if nowPresent then
@@ -685,6 +707,53 @@ headOf : Context -> Path -> Task Error String
 headOf context directory =
     runGit context [ "rev-parse", "HEAD" ] (Just directory)
         |> Task.map String.trim
+
+
+{-| Whether the cache holds a checkout of `commit` at `directory`. One that is
+there is used only if it is still that commit as it was cloned: `HEAD` is the
+commit, and `git status` lists nothing, untracked files included. A directory
+that fails either is a `ChangedCheckout`, and is left for the user to remove
+rather than removed, since what changed it is not known (the review of
+2026-11-21, B7).
+-}
+present : Context -> Path -> String -> Task Error Bool
+present context directory commit =
+    let
+        changed why =
+            Task.fail (ChangedCheckout { directory = Path.toPosixString directory, commit = commit, why = why })
+    in
+    exists context directory
+        |> Task.andThen
+            (\there ->
+                if not there then
+                    Task.succeed False
+
+                else
+                    headOf context directory
+                        |> Task.map Just
+                        |> Task.onError (\_ -> Task.succeed Nothing)
+                        |> Task.andThen
+                            (\head ->
+                                when head is
+                                    Nothing ->
+                                        changed "git cannot read it as a repository"
+
+                                    Just found ->
+                                        if found /= String.toLower commit then
+                                            changed ("its HEAD is " ++ found)
+
+                                        else
+                                            runGit context [ "--no-optional-locks", "status", "--porcelain", "--untracked-files=all" ] (Just directory)
+                                                |> Task.andThen
+                                                    (\status ->
+                                                        if String.trim status == "" then
+                                                            Task.succeed True
+
+                                                        else
+                                                            changed "git status lists changes in it"
+                                                    )
+                            )
+            )
 
 
 exists : Context -> Path -> Task Error Bool
@@ -754,6 +823,7 @@ clonePackage cpPerm repo name version =
             , tagName "" version
             , "--depth"
             , "1"
+            , "--"
             , url
             , Path.toPosixString repo
             ]
@@ -848,6 +918,7 @@ fetchVersions cpPerm name =
         args =
             [ "ls-remote"
             , "--tags"
+            , "--"
             , url
             ]
     in
