@@ -315,12 +315,34 @@ defaulted name tag wire dflt body =
         | otherwise -> pure a
 
 u32 :: String -> Word32 -> P Word32
-u32 name tag = fromIntegral <$> defaulted name tag WVarint (0 :: Word64) varint
+u32 name tag =
+  do
+    here <- offset
+    within32 here ("field " ++ show tag) =<< defaulted name tag WVarint (0 :: Word64) varint
+
+-- | A varint that a 32-bit field holds. The value is refused past 32 bits
+-- rather than narrowed, since a narrowed one reads as some other value (the
+-- review's B5).
+within32 :: Int -> String -> Word64 -> P Word32
+within32 here what n
+  | n > fromIntegral (maxBound :: Word32) = failAt here (what ++ " is " ++ show n ++ ", past 32 bits")
+  | otherwise = pure (fromIntegral n)
+
+-- | 'varint' for a 32-bit member of a oneof, refused past 32 bits.
+varint32 :: P Word64
+varint32 =
+  do
+    here <- offset
+    fromIntegral <$> (within32 here "the varint" =<< varint)
 
 -- | @sint32@, implicit presence. Absent is a zero delta, and a zero written out
 -- is rule 5's violation — zigzag maps 0 to 0, so the raw varint is the test.
 s32 :: String -> Word32 -> P Int32
-s32 name tag = unzigzag32 <$> defaulted name tag WVarint (0 :: Word64) varint
+s32 name tag =
+  do
+    here <- offset
+    n <- within32 here ("field " ++ show tag) =<< defaulted name tag WVarint (0 :: Word64) varint
+    pure (unzigzag32 (fromIntegral n))
 
 -- | @bool@, implicit presence. Absent is 'False'; @False@ written out is rule
 -- 5's violation, and anything but 0 or 1 is not a boolean at all.
@@ -341,8 +363,8 @@ enum_ :: String -> Word32 -> (Word32 -> Maybe a) -> P a
 enum_ name tag from =
   do
     here <- offset
-    code <- defaulted name tag WVarint (0 :: Word64) varint
-    case from (fromIntegral code) of
+    code <- within32 here ("field " ++ show tag) =<< defaulted name tag WVarint (0 :: Word64) varint
+    case from code of
       Just a -> pure a
       Nothing -> failAt here ("field " ++ show tag ++ " has no such enum value: " ++ show code)
 
@@ -973,7 +995,7 @@ methodImplP =
 
 moduleP :: P Module
 moduleP =
-  message "Module" 18 $
+  message "Module" 22 $
     do
       strings <- stringTable
       withTable strings $
@@ -1122,7 +1144,7 @@ namedP =
         case got of
           Nothing -> failAt here "a name has no path"
           Just [] -> failAt here "field 1 is present holding its default []"
-          Just codes -> pure (map stepOf codes)
+          Just codes -> map stepOf <$> mapM (within32 here "a path step") codes
       b <- msg "binder" 2 binderP
       predicate <- optMsg "predicate" 3 exprP
       sourceAt <- offset
@@ -1531,25 +1553,22 @@ pasP =
 
 literalP :: P Literal
 literalP =
-  message "Literal" 9 $
+  message "Literal" 10 $
     oneof
       "literal"
-      [ (1, WVarint, LInt . unzigzag32 <$> varint),
+      [ (1, WVarint, LInt . unzigzag32 <$> varint32),
         (2, WVarint, LInt64 . unzigzag64 <$> varint),
-        (3, WVarint, LUInt32 . narrow32 <$> varint),
+        (3, WVarint, LUInt32 . fromIntegral <$> varint32),
         (4, WVarint, LUInt64 <$> varint),
         (5, WFixed64, LFloat <$> fixed64AsDouble),
         (6, WFixed32, LFloat32 <$> fixed32AsFloat),
-        (7, WVarint, LChar . unzigzag32 <$> varint),
+        (7, WVarint, LChar . unzigzag32 <$> varint32),
         (8, WVarint, LString <$> indexText),
         (10, WVarint, bigInt =<< indexText)
         -- Tag 9 was `int_legacy` and is `reserved` in the schema. A file
         -- carrying one is refused rather than read: a pre-D2 `Int` literal is
         -- not a number this compiler has a type for (`docs/m1b-int.md` §I20).
       ]
-
-narrow32 :: Word64 -> Word32
-narrow32 = fromIntegral
 
 -- | A `BigInt` literal's text: decimal digits with no leading zero, a minus
 -- sign first when it is negative, and nothing else (Dgmk30). Any other text
