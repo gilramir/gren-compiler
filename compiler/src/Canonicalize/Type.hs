@@ -1454,7 +1454,11 @@ canonicalizePredicate env scope (A.At region expression) =
       do
         case Map.lookup name (Env._vars env) of
           Just (Env.Foreign home annotation)
-            | home == ModuleName.basics ->
+            -- @not@, the one function of @Basics@ the grammar reads; any
+            -- other is no measure and is refused here, where it is written
+            -- (review-2026-11-21 R24)
+            | home == ModuleName.basics,
+              Name.toChars name == "not" ->
                 do
                   carg <- canonicalizePredicate env scope arg
                   Result.ok (Can.at region (Can.Call (Can.at funcRegion (Can.VarForeign home name annotation)) [carg]))
@@ -1470,8 +1474,14 @@ canonicalizePredicate env scope (A.At region expression) =
           Just (Env.TopLevel _) ->
             -- This module's own function, not declared `@measure` (TO14).
             Result.throw (Error.RefinementNotMeasure funcRegion (Name.fromChars "") name)
-          _ ->
-            Result.throw (Error.RefinementNotCore funcRegion name)
+          _
+            -- A class's method the grammar does not read, @abs n@: core's,
+            -- so no measure, where "not core's" was untrue (review-2026-11-21
+            -- R24).
+            | Just (Env.Specific home _) <- Map.lookup name (Env._methods env) ->
+                Result.throw (Error.RefinementNotMeasure funcRegion (ModuleName._module home) name)
+            | otherwise ->
+                Result.throw (Error.RefinementNotCore funcRegion name)
     Src.Call (A.At funcRegion (Src.VarQual Src.LowVar prefix name)) args
       | Just (Env.Specific home (Can.Forall freeVars tipe)) <- Map.lookup name =<< Map.lookup prefix (Env._q_vars env),
         home `elem` [ModuleName.array, ModuleName.set, ModuleName.dict],
@@ -1854,15 +1864,15 @@ equatesConditions boolAt op left right =
 -- answering a 'Bool', @True@ or @False@, or a 'Bool' read directly (Dnene29).
 isCondition :: (Can.Expr -> Bool) -> Can.Expr -> Bool
 isCondition boolAt e@(Can.Expr _ _ expr) =
-  boolAt e ||
-  case expr of
-    Can.Binop op _ _ _ _ -> Name.toChars op `elem` ("&&" : "||" : comparisons)
-    Can.Call (Can.Expr _ _ (Can.VarForeign home name _)) _ ->
-      home == ModuleName.basics
-        || (home, name) `elem` boolMeasures
-        || (home == ModuleName.bigIntModule && Name.toChars name `elem` bigIntTests)
-    Can.VarCtor {} -> True
-    _ -> False
+  boolAt e
+    || case expr of
+      Can.Binop op _ _ _ _ -> Name.toChars op `elem` ("&&" : "||" : comparisons)
+      Can.Call (Can.Expr _ _ (Can.VarForeign home name _)) _ ->
+        (home == ModuleName.basics && Name.toChars name == "not")
+          || (home, name) `elem` boolMeasures
+          || (home == ModuleName.bigIntModule && Name.toChars name `elem` bigIntTests)
+      Can.VarCtor {} -> True
+      _ -> False
 
 -- | How many values a product multiplies: 0 for a literal, 2 for @a * b@.
 degree :: Can.Expr -> Int

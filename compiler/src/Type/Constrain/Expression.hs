@@ -689,7 +689,9 @@ constrainCtorRefinement argType (Can.AliasRefinement name predicate0 _) =
         -- (an outer name wins in the solver's scope; nothing may shadow):
         -- @keys@ for @Keys@ beside a value @keys@ (geng-lang
         -- @m4-refine-t1.md@ TO17). Types are recorded by node, not by name.
-        self = Name.fromChars "$refined"
+        -- The name written follows the prefix, for an error to show
+        -- ('Reporting.Error.Type.shownLocal', review-2026-11-21 R23).
+        self = hidden "$refined$" name
         predicate = renameLocal name self predicate0
     flexes <- traverse (\v -> nameToFlex v []) vars
     let rtv = Map.fromList (zip vars (map VarN flexes))
@@ -712,8 +714,8 @@ constrainFieldElement :: Can.Type -> Can.FieldElement -> IO Constraint
 constrainFieldElement recordType (Can.FieldElement _ record name elementType predicate0 _) =
   do
     let region = Can.exprRegion predicate0
-        self = Name.fromChars "$refined"
-        element = Name.fromChars "$element"
+        self = hidden "$refined$" record
+        element = hidden "$element$" name
         predicate = renameLocal name element (renameLocal record self predicate0)
         types = Map.fromList [(self, recordType), (element, elementType)]
     recordTipe <- Instantiate.fromSrcType Map.empty recordType
@@ -764,6 +766,12 @@ constrainCtorElement r =
 signatureName :: Name.Name -> Name.Name
 signatureName n =
   Name.fromChars ("$sig$" ++ Name.toChars n)
+
+-- | A predicate's name bound under a prefix no program can write, the name
+-- written after it for an error to show ('Reporting.Error.Type.shownLocal').
+hidden :: String -> Name.Name -> Name.Name
+hidden prefix name =
+  Name.fromChars (prefix ++ Name.toChars name)
 
 renameLocal :: Name.Name -> Name.Name -> Can.Expr -> Can.Expr
 renameLocal from to (Can.Expr nid region expr) =

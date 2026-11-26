@@ -24,6 +24,7 @@ import Data.Char qualified as Char
 import Data.Index qualified as Index
 import Data.List qualified as List
 import Data.Map qualified as Map
+import Data.Maybe qualified as Maybe
 import Data.Name qualified as Name
 import Gren.ModuleName qualified as ModuleName
 import Reporting.Annotation qualified as A
@@ -313,13 +314,15 @@ loneType localizer actual expected iAmSeeing furtherDetails =
 
 -- | A local's name as its author wrote it: a signature's names are typed
 -- under @$sig$@ and the name (geng-lang review-2026-11-21 R2,
--- 'Type.Constrain.Expression.signatureName'), which no program can write.
+-- 'Type.Constrain.Expression.signatureName'), and a contract's, an
+-- invariant's or a refined alias's under @$refined$@ or @$element$@ (R23),
+-- which no program can write.
 shownLocal :: Name.Name -> String
 shownLocal name =
   let chars = Name.toChars name
-   in case List.stripPrefix "$sig$" chars of
-        Just written -> written
-        Nothing -> chars
+   in case Maybe.mapMaybe (`List.stripPrefix` chars) ["$sig$", "$refined$", "$element$"] of
+        written : _ -> written
+        [] -> chars
 
 addCategory :: String -> Category -> String
 addCategory thisIs category =

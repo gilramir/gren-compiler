@@ -215,9 +215,22 @@ number modul =
           -- a constructor's record's fields' elements (geng-lang
           -- @m4-refine-wrap.md@ §WR62), last, so nothing else's numbers move
           es <- traverse (traverse refinement) (Can._ctorElements modul)
-          pure (ds, is, cs, as, es)
+          -- a refined alias's predicate that is no invariant (review-2026-11-21
+          -- R23), after everything, for the same reason
+          as2 <- traverse aliasPredicate as
+          pure (ds, is, cs, as2, es)
       ((ds', is', cs', as', es'), _) = runState numbered 0
    in modul {Can._decls = ds', Can._instances = is', Can._ctorRefinements = cs', Can._aliases = as', Can._ctorElements = es'}
+
+-- | A refined alias's predicate, @type alias Nat = (n : Int where 0 <= n)@,
+-- numbered so that it can be typed where the alias is declared
+-- ('Type.Constrain.Module.constrain'), as an invariant's is. An invariant's
+-- was numbered by 'aliasInvariant'.
+aliasPredicate :: Can.Alias -> Numbering Can.Alias
+aliasPredicate alias@(Can.Alias vars body maybeRefinement elements) =
+  case (Can.aliasInvariant alias, maybeRefinement) of
+    (Nothing, Just r) -> (\numbered -> Can.Alias vars body (Just numbered) elements) <$> ctorRefinement r
+    _ -> pure alias
 
 -- | A record alias's invariant (geng-lang @m4-refine-t1.md@ TO17), numbered
 -- as a constructor's contract is.
