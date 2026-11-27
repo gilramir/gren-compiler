@@ -189,6 +189,7 @@ page =
     function verdict(g) {
       if (g.kind === "fallback") return g.outcome === "proved" ? "never" : g.outcome === "refuted" ? "reach" : "open";
       if (g.kind === "invariant") return "info";
+      if (g.kind === "lost") return g.outcome === "proved" ? "info" : "open";
       return g.outcome === "proved" ? "held" : "open";
     }
 
@@ -315,6 +316,10 @@ page =
       const b = (x) => (bold ? `<b>${esc(x)}</b>` : esc(x));
       const reason = g.reason ? ` (${esc(g.reason)})` : "";
       if (g.kind === "fallback") return `${esc(g.label)}: the checker could not decide whether it runs${reason}`;
+      if (g.kind === "lost") {
+        const cost = `, so ${esc(g.loop)}'s invariant ${esc(g.candidates)} is not inferred`;
+        return g.outcome === "refuted" ? `${esc(g.sum)} can wrap, when ${b(g.values)}${cost}` : `${esc(g.sum)}: the checker could not decide whether it can wrap${reason}${cost}`;
+      }
       const what = g.kind === "overflow" ? esc(g.about.replace(" stays within Int", "")) : esc(g.about);
       if (g.outcome === "refuted") return g.kind === "overflow" ? `${what} can wrap, when ${b(g.values)}` : `${what} does not hold, when ${b(g.values)}`;
       if (g.outcome === "undecided") return `${what}: the checker could not decide whether it ${g.kind === "overflow" ? "can wrap" : "holds"}${reason}`;

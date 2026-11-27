@@ -10,7 +10,9 @@ Each goal is in one of four groups (Dnene20):
   - **never runs**: a fallback no values reach (a `Nothing` or `Err` branch,
     a catch-all after `Just` or `Ok`, a `withDefault`'s default);
   - **can run**: a fallback, with values that reach it;
-  - **open**: a check refuted or undecided, a fallback undecided.
+  - **open**: a check refuted or undecided, a fallback undecided, and a
+    sum that may wrap where it cost a loop an inferred invariant
+    (geng-lang `m4-refine-wrap.md` §WR99), which never refuses a build.
 
 A type invariant asked where a record is built or updated holds once per
 update, so it is counted apart; a loop's inferred invariant is not counted.
@@ -73,6 +75,9 @@ type alias Item =
     , reason : String
     , verdict : String
     , fallback : Maybe { label : String, default : Bool }
+    -- a sum that cost a loop the candidates of an inferred invariant
+    -- (geng-lang m4-refine-wrap.md §WR99)
+    , lost : Maybe { sum : String, loop : String, candidates : String }
     -- a `meant`'s reason, "" for none (geng-lang m4-refine-t1.md TO23)
     , meantReason : String
     -- its doc comment, the words the report shows beside it (TO24)
@@ -107,6 +112,9 @@ item g =
 
                     Goal.Obligation _ ->
                         "overflow"
+
+                    Goal.InvariantLost _ ->
+                        "lost"
 
                     Goal.Invariant _ ->
                         "invariant"
@@ -183,6 +191,15 @@ item g =
                     else
                         "open"
 
+                else if kind == "lost" then
+                    -- nothing written asked for the sum, so it is open for
+                    -- the author to see, never a refusal (§WR99)
+                    if outcome.name == "proved" then
+                        "info"
+
+                    else
+                        "open"
+
                 else if kind == "invariant" then
                     if isTypeInvariant g.about && outcome.name == "proved" then
                         "kept"
@@ -215,6 +232,13 @@ item g =
                 when g.about is
                     Goal.Fallback { kind = what } ->
                         Just { label = what, default = String.startsWith "the default of" what }
+
+                    _ ->
+                        Nothing
+            , lost =
+                when g.about is
+                    Goal.InvariantLost l ->
+                        Just { sum = l.kind ++ " " ++ l.text, loop = l.loop, candidates = g.requirement }
 
                     _ ->
                         Nothing
@@ -598,6 +622,9 @@ openText i =
     if i.kind == "fallback" then
         label i ++ ": I could not decide whether it runs" ++ reason
 
+    else if i.kind == "lost" then
+        lostText i reason
+
     else if i.outcome == "refuted" then
         if i.kind == "overflow" then
             what ++ " can wrap" ++ withValues i
@@ -613,6 +640,26 @@ openText i =
 
     else
         what ++ ": I could not decide whether it holds" ++ reason
+
+
+{-| A sum that cost a loop an inferred invariant (§WR99): where it can wrap,
+and what the loop would have known had it not. -}
+lostText : Item -> String -> String
+lostText i reason =
+    when i.lost is
+        Just l ->
+            let
+                cost =
+                    ", so " ++ l.loop ++ "'s invariant " ++ l.candidates ++ " is not inferred"
+            in
+            if i.outcome == "refuted" then
+                l.sum ++ " can wrap" ++ withValues i ++ cost
+
+            else
+                l.sum ++ ": I could not decide whether it can wrap" ++ reason ++ cost
+
+        Nothing ->
+            i.about
 
 
 withValues : Item -> String
@@ -777,6 +824,16 @@ pageGoal lines i =
             , { key = "reason", value = Encode.string i.reason }
             , { key = "kind", value = Encode.string i.kind }
             ]
+                ++ (when i.lost is
+                        Just l ->
+                            [ { key = "sum", value = Encode.string l.sum }
+                            , { key = "loop", value = Encode.string l.loop }
+                            , { key = "candidates", value = Encode.string l.candidates }
+                            ]
+
+                        Nothing ->
+                            []
+                   )
 
         lineAt r =
             Array.get (r - 1) lines |> Maybe.withDefault ""
