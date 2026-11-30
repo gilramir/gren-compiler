@@ -33,7 +33,11 @@ import Gren.String qualified as ES
 --
 -- Escaped: the quote, the backslash, the C0 controls, DEL, and U+2028 and
 -- U+2029, which JavaScript before ES2019 treats as line terminators inside a
--- string literal. __Everything else goes out as itself, in UTF-8__, astral
+-- string literal; and @<@, as @\u003c@, since a browser build pastes the
+-- bundle into an inline @<script>@ (@Generate.Html@), where a literal holding
+-- @</script>@ ended the script and ran what followed it as a page's own, and
+-- one holding @<!--@ changed how the rest was read (a security review's T4).
+-- The string's value is the same. __Everything else goes out as itself, in UTF-8__, astral
 -- characters included — the output is a UTF-8 file and a JavaScript string
 -- literal may hold any character but those.
 string :: [Char] -> ES.String
@@ -46,6 +50,7 @@ string = Utf8.fromChars . concatMap escape
         '\n' -> "\\n"
         '\r' -> "\\r"
         '\t' -> "\\t"
+        '<' -> "\\u003c"
         _
           | code < 0x20 || code == 0x7F || code == 0x2028 || code == 0x2029 ->
               "\\u" ++ pad (hex code)

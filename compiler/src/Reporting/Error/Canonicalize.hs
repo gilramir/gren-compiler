@@ -149,6 +149,7 @@ data Error
   | ExternErlangModule A.Region String
   | ExternErlangVariable A.Region Name.Name Name.Name
   | ExternErlangFunction A.Region String
+  | ExternCName A.Region String
   | ExternDoesNotCross A.Region Name.Name Extern.Problem
   | ExternNotCompiledYet A.Region Name.Name
   | RecursiveAlias A.Region Name.Name [Name.Name] Src.Type [Name.Name]
@@ -1642,6 +1643,19 @@ toReport source err =
             D.reflow
               "Write it as a bare atom: a lowercase letter, then letters, digits, `_` and `@`,\
               \ and not one of Erlang's reserved words."
+          )
+    ExternCName region symbol ->
+      Report.Report "EXTERN C NAME" region [] $
+        Code.toSnippet
+          source
+          region
+          Nothing
+          ( D.reflow $
+              "A `c` extern names a C function, and `" ++ symbol ++ "` is not written as a C identifier:",
+            D.reflow
+              "Write it as one: a letter or `_`, then letters, digits and `_`, and not one of\
+              \ C's keywords. The name is written into the C the compiler makes as it is, so\
+              \ anything else would be C of its own."
           )
     ExternDoesNotCross region name problem ->
       Report.Report "EXTERN TYPE DOES NOT CROSS" region [] $

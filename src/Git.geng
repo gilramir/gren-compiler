@@ -743,7 +743,10 @@ present context directory commit =
                                             changed ("its HEAD is " ++ found)
 
                                         else
-                                            runGit context [ "--no-optional-locks", "status", "--porcelain", "--untracked-files=all" ] (Just directory)
+                                            -- ignored files too: one the package's own
+                                            -- .gitignore names, a loader might still read
+                                            -- (a security review's T8)
+                                            runGit context [ "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--ignored" ] (Just directory)
                                                 |> Task.andThen
                                                     (\status ->
                                                         if String.trim status == "" then

@@ -198,6 +198,16 @@ setup config { projectPath, outline } =
                     else
                         Dict.set "GIT_SSH_COMMAND" "ssh -o BatchMode=yes"
                    )
+                -- git's own transports only: a source URL in a project being
+                -- built cannot name a remote helper (`<helper>::`, `fd::`),
+                -- which runs a program of that name (a security review's T7).
+                -- One the user set is theirs.
+                |> (if Dict.member "GIT_ALLOW_PROTOCOL" envVars then
+                        identity
+
+                    else
+                        Dict.set "GIT_ALLOW_PROTOCOL" "file:git:http:https:ssh"
+                   )
     in
     Task.await (readUserSources config.fsPermission userConfigPath) <| \userSources ->
     Task.await (readLock config.fsPermission lockPath) <| \oldLock ->
@@ -581,8 +591,16 @@ rootOf env state nameStr =
                 |> Maybe.andThen
                     (\{ value } ->
                         when value.origin is
+                            -- only a root the identifier itself could name:
+                            -- otherwise a lock could fetch example.org/lib
+                            -- from evil.org/x, which a diff of geng.lock hides
+                            -- (a security review's T6)
                             Lock.Hosted { repository } ->
-                                Just repository
+                                if PackageName.hasPrefix repository name then
+                                    Just repository
+
+                                else
+                                    Nothing
 
                             _ ->
                                 Nothing

@@ -328,8 +328,13 @@ runForPlatform config =
             path =
                 config.pathToString config.path
             
+            -- no shell, as runExecutable and runEscript: under one, a
+            -- project in a directory named `x$(touch y)` ran `touch` (a
+            -- security review's T2), and a path with a space broke
             runWith command =
-                ChildProcess.defaultSpawnOptions ChildProcess.Integrated
+                { (ChildProcess.defaultSpawnOptions ChildProcess.Integrated)
+                    | shell = ChildProcess.NoShell
+                }
                     |> ChildProcess.spawn config.cpPermission command [ path ]
                     |> Task.mapError SpawnError
                     |> Task.andThen ChildProcess.waitForExit
@@ -345,12 +350,20 @@ runForPlatform config =
                 Task.fail NotAnApplication
 
             Platform.Browser ->
+                -- the page opened with what the system opens HTML with.
+                -- Windows' `start` is cmd's own and would need cmd, which
+                -- reads `&` in a path as a second command; `explorer` takes
+                -- the path as its argument. Linux's `open` is openvt, so
+                -- there it is `xdg-open`.
                 when systemPlatform is
                     Node.Win32 ->
-                        runWith "start"
+                        runWith "explorer"
+
+                    Node.Darwin ->
+                        runWith "open"
 
                     _ ->
-                        runWith "open"
+                        runWith "xdg-open"
 
 
 -- HELPERS

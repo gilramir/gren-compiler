@@ -563,6 +563,7 @@ toNodeOne env (A.At _ (Src.Value aname@(A.At _ name) srcArgs body maybeType _)) 
             checkExtern aname impls tipe
             checkJsExtern aname impls tipe
             checkErlangExtern impls
+            checkCExtern impls
             checkErlangVariables (Env._home env) aname impls tipe
             let canImpls = List.sortOn (\(Can.ExternImpl language _) -> language) (map canonicalImpl impls)
             let isPure = any (\(Src.ExternImpl p _ _) -> p) impls
@@ -585,6 +586,7 @@ toNodeOne env (A.At _ (Src.Value aname@(A.At _ name) srcArgs body maybeType _)) 
                 checkExtern aname impls tipe
                 checkJsExtern aname impls tipe
                 checkErlangExtern impls
+                checkCExtern impls
                 checkErlangVariables (Env._home env) aname impls tipe
                 return geng
             _ ->
@@ -848,6 +850,42 @@ checkErlangExtern impls =
             && all (\c -> Char.isAsciiUpper c || Char.isAsciiLower c || Char.isDigit c || c == '_' || also c) rest
             && chars `notElem` erlangReservedWords
         [] -> False
+
+-- | What a @c@ row asks of its name: a C identifier, which is not a keyword.
+-- The C backend writes it into @program.c@ and @geng_rows.h@ as it is
+-- (@Geng.C.Low.Names@, @Geng.C.Print@), so anything else is C of the row's own
+-- choosing written into the program's: a declaration, an attribute, a function
+-- run before @main@ (a security review's T5). The @js@ and @erlang@ rows were
+-- held to their languages' names already.
+checkCExtern :: [Src.ExternImpl] -> Result i w ()
+checkCExtern impls =
+  case [names | Src.ExternImpl _ (A.At _ language) names <- impls, Name.toChars language == "c"] of
+    [[A.At region symbol]] ->
+      let chars = ES.toChars symbol
+       in if isIdentifier chars && chars `notElem` cKeywords
+            then Result.ok ()
+            else Result.throw (Error.ExternCName region chars)
+    _ ->
+      Result.ok ()
+  where
+    isIdentifier chars =
+      case chars of
+        first : rest ->
+          (Char.isAsciiUpper first || Char.isAsciiLower first || first == '_')
+            && all (\c -> Char.isAsciiUpper c || Char.isAsciiLower c || Char.isDigit c || c == '_') rest
+        [] -> False
+
+-- | C23's keywords, and the older spellings it keeps.
+cKeywords :: [String]
+cKeywords =
+  [ "alignas", "alignof", "auto", "bool", "break", "case", "char", "const", "constexpr", "continue",
+    "default", "do", "double", "else", "enum", "extern", "false", "float", "for", "goto", "if", "inline",
+    "int", "long", "nullptr", "register", "restrict", "return", "short", "signed", "sizeof", "static",
+    "static_assert", "struct", "switch", "thread_local", "true", "typedef", "typeof", "typeof_unqual",
+    "union", "unsigned", "void", "volatile", "while", "_Alignas", "_Alignof", "_Atomic", "_BitInt",
+    "_Bool", "_Complex", "_Decimal128", "_Decimal32", "_Decimal64", "_Generic", "_Imaginary",
+    "_Noreturn", "_Static_assert", "_Thread_local"
+  ]
 
 -- | Erlang's reserved words, which an atom may be only when it is quoted:
 -- @Geng.Beam.Erl@'s list, with @else@, which OTP 27 reserves since it turned
