@@ -74,6 +74,7 @@ Library common
         Gren.Constraint
         Gren.Docs
         Gren.Fingerprint
+        Gren.NameHash
         Gren.Int
         Gren.Number
         Gren.Float
@@ -246,7 +247,8 @@ Library common
         utf8-string,
         vector,
         base64-bytestring >= 1.2 && < 2,
-        indexed-traversable
+        indexed-traversable,
+        cryptohash-sha256 >= 0.11 && < 0.12
 
 Executable geng
     default-language: GHC2021

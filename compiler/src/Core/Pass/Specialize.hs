@@ -72,7 +72,7 @@ import Data.Name (Name)
 import Data.Name qualified as Name
 import Data.Set (Set)
 import Data.Set qualified as Set
-import Gren.Fingerprint qualified as FP
+import Gren.NameHash qualified as FP
 import Gren.ModuleName qualified as ModuleName
 import Gren.Package qualified as Pkg
 import System.IO.Unsafe (unsafePerformIO)

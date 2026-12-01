@@ -77,8 +77,8 @@ artifactKey =
       let identity = List.intercalate "\0" [exe, show size, show time]
       return (compilerVersion ++ "-geng." ++ hashOf identity)
 
--- | FNV-1a, 64-bit, as sixteen hex digits. Not a cryptographic hash and it does
--- not need to be: it names an executable the compiler just stat'ed, and the
+-- | The first 64 bits of the fingerprint's SHA-256, as sixteen hex digits. It
+-- does not need more: it names an executable the compiler just stat'ed, and the
 -- only thing it has to do is differ when the executable does.
 hashOf :: String -> String
 hashOf identity =
