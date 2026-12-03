@@ -43,6 +43,7 @@ type Error
     = ReadProjectOutlineError PackageInstall.ReadProjectOutlineError
     | PackageInstallError PackageInstall.PackageInstallError
     | NotAnApplication
+    | ModuleNotInProject ModuleName
     | SpawnError ChildProcess.SpawnError
 
 
@@ -200,7 +201,22 @@ makeProjectWith config build projectOutline =
             Help.getNullStream
                 |> Task.andThen installPackages
                 |> Task.andThen build.prepare
+                |> Task.andThen (inProject build.entryPoints)
                 |> Task.map compiling
+
+
+{-| Each module the build starts from is one of the project's own, once
+`prepare` has added any it writes. The backend takes a root that is not there
+for an error already reported, and fails with an internal error.
+-}
+inProject : Array ModuleName -> PackageResolution -> Task Error PackageResolution
+inProject entryPoints resolution =
+    when Array.findFirst (\moduleName -> not (Dict.member (ModuleName.toString moduleName) resolution.rootSources)) entryPoints is
+        Just { value = moduleName } ->
+            Task.fail (ModuleNotInProject moduleName)
+
+        Nothing ->
+            Task.succeed resolution
 
 
 clonePackage : MakeConfig -> PackageName -> Task Error ProjectOutline
@@ -427,6 +443,17 @@ prettifyError error =
                 Nothing
                 ( PP.words 
                     "The module you are trying to run is not an application."
+                )
+
+        ModuleNotInProject moduleName ->
+            Report.create
+                "MODULE DOES NOT EXIST"
+                Nothing
+                (PP.words
+                    ("You have told me to run "
+                        ++ ModuleName.toString moduleName
+                        ++ ", but this module isn't defined in this project!"
+                    )
                 )
 
         ReadProjectOutlineError err ->

@@ -336,6 +336,7 @@ parseUserArgs context compilerPath =
                     -- Dnene34): `make`'s build held at the refinement cut, and
                     -- the checker's report of the program's own code.
                     resolveProject context
+                        |> Task.andThen (verifyEntryPoints opts.entryPoints)
                         |> Task.andThen (\resolved -> checksCommand context compilerPath opts resolved)
                         |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
 
@@ -2365,23 +2366,29 @@ verifyMakeFlags fsPermission entryPoints maybeOutput resolution =
                             )
     in
     compatibleOutputCheck
-        |> Task.andThen
-            (\{} ->
-                when Array.findFirst (\moduleName -> not <| Dict.member (ModuleName.toString moduleName) resolution.rootSources) entryPoints is
-                    Nothing ->
-                        Task.succeed resolution
+        |> Task.andThen (\{} -> verifyEntryPoints entryPoints resolution)
 
-                    Just { value = moduleName } ->
-                        Task.fail <|
-                            Report.create
-                                "MODULE DOES NOT EXIST"
-                                Nothing
-                                (PP.verticalBlock
-                                    [ PP.words
-                                        ("You have told me to compile "
-                                            ++ ModuleName.toString moduleName
-                                            ++ ", but this module isn't defined in this project!"
-                                        )
-                                    ]
-                                )
-            )
+
+{-| Each module a command is told to start from is one of the project's own.
+`make` and `checks` both ask: the backend takes a root that is not there for
+an error already reported, and fails with an internal error.
+-}
+verifyEntryPoints : Array ModuleName -> Terminal.PackageInstall.PackageResolution -> Task Report Terminal.PackageInstall.PackageResolution
+verifyEntryPoints entryPoints resolution =
+    when Array.findFirst (\moduleName -> not <| Dict.member (ModuleName.toString moduleName) resolution.rootSources) entryPoints is
+        Nothing ->
+            Task.succeed resolution
+
+        Just { value = moduleName } ->
+            Task.fail <|
+                Report.create
+                    "MODULE DOES NOT EXIST"
+                    Nothing
+                    (PP.verticalBlock
+                        [ PP.words
+                            ("You have told me to compile "
+                                ++ ModuleName.toString moduleName
+                                ++ ", but this module isn't defined in this project!"
+                            )
+                        ]
+                    )
