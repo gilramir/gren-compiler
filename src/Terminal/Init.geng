@@ -173,8 +173,12 @@ generateManifest config projectPath deps =
                 Dict.empty
                 deps
 
+        -- Open above: every later compiler builds the project until its
+        -- author says otherwise, so a release does not put every package
+        -- outside its range (geng-lang `releasing.md` §RL13.2). The patch
+        -- is dropped, as a point release changes nothing a project uses.
         compiler =
-            SemanticVersionRange.compatibleWith Meta.version
+            SemanticVersionRange.atLeast { major = Meta.version.major, minor = Meta.version.minor, patch = 0 }
 
         outline =
             if config.package then

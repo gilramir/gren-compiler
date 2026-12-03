@@ -76,7 +76,12 @@ data PkgOutline = PkgOutline
     _pkg_version :: V.Version,
     _pkg_exposed :: Exposed,
     _pkg_deps :: Map.Map Pkg.Name (PossibleFilePath Con.Constraint),
-    _pkg_gren_version :: Con.Constraint,
+    -- | The range of compilers the package's @geng.toml@ says it builds
+    -- with, as written. The front end checks it (@Terminal.PackageInstall@)
+    -- and the backend only carries it, so it stays text: the range may have
+    -- no upper bound (@0.1.0 <= v@), which 'Con.Constraint' cannot hold
+    -- (geng-lang @releasing.md@ §RL13.2).
+    _pkg_gren_version :: Json.String,
     _pkg_platform :: Platform.Platform,
     -- | The targets the package's @geng.toml@ declares, @any@ being all of
     -- them, or 'Nothing' when it declares none. What its externs serve is
@@ -205,7 +210,7 @@ encode outline =
           "license" ==> Licenses.encode license,
           "version" ==> V.encode version,
           "exposed-modules" ==> encodeExposed exposed,
-          "gren-version" ==> Con.encode gren,
+          "gren-version" ==> E.string gren,
           "dependencies" ==> encodeDeps Con.encode deps
         ]
           ++ case target of
@@ -291,7 +296,7 @@ pkgDecoder =
     <*> D.field "version" versionDecoder
     <*> D.field "exposed-modules" exposedDecoder
     <*> D.field "dependencies" (depsDecoder constraintOrFilePathDecoder)
-    <*> D.field "gren-version" constraintDecoder
+    <*> D.field "gren-version" D.string
     <*> D.field "platform" (Platform.decoder Exit.OP_BadPlatform)
     <*> D.oneOf [Just <$> D.field "target" targetsDecoder, D.succeed Nothing]
 
@@ -351,10 +356,6 @@ filePathDecoder errorMapper =
 localDepPrefix :: String
 localDepPrefix =
   "local:"
-
-constraintDecoder :: Decoder Con.Constraint
-constraintDecoder =
-  D.mapError (Exit.OP_BadConstraint . Exit.OP_AttemptedOther) Con.decoder
 
 constraintOrFilePathDecoder :: Decoder (PossibleFilePath Con.Constraint)
 constraintOrFilePathDecoder =
