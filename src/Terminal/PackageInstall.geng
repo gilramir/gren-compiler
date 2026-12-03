@@ -103,7 +103,8 @@ type PackageInstallError
     | PackageInstallInvalidConfig { path : Path, message : String }
     | PackageInstallRootIncompatibleCompiler SemanticVersionRange
     | PackageInstallRootRuntimeNotBuilt Runtime
-    | PackageInstallIncompatibleCompiler { package : PackageName, packageCompiler : SemanticVersionRange }
+    | PackageInstallIncompatibleCompiler { package : PackageName, packageCompiler : SemanticVersionRange, isApplication : Bool }
+    | PackageInstallAllowNewerUnused PackageName
     | PackageInstallIncompatibleRuntime { package : PackageName, rootRuntime : Runtime, packageRuntime : Runtime }
     | PackageInstallCoreNotFound { path : Path, error : FileSystem.Error }
     | PackageInstallCoreListed { listedBy : Maybe PackageName }
@@ -862,17 +863,36 @@ finish env { projectPath, outline } isCore state =
         entry loaded =
             { name = loaded.name, version = loaded.version, origin = loaded.origin }
 
-        { rootRuntime, rootCompiler } =
+        { rootRuntime, rootCompiler, allowNewer, isApplication } =
             when outline is
                 Outline.App appOutline ->
                     { rootRuntime = appOutline.runtime
                     , rootCompiler = appOutline.gengVersion
+                    , allowNewer = appOutline.allowNewer
+                    , isApplication = True
                     }
 
                 Outline.Pkg pkgOutline ->
                     { rootRuntime = pkgOutline.runtime
                     , rootCompiler = pkgOutline.gengVersion
+                    , allowNewer = []
+                    , isApplication = False
                     }
+
+        -- A package builds with this compiler if its `geng` range holds it,
+        -- or if the application's `allow-newer` names it and the compiler is
+        -- not older than the package's lower bound: the application overrules
+        -- only the upper bound (geng-lang `releasing.md` §RL13.2).
+        compilerAllows loaded =
+            SemanticVersionRange.contains Meta.version loaded.outline.gengVersion
+                || (Array.member loaded.name allowNewer
+                        && SemanticVersion.compare (SemanticVersionRange.lowerBound loaded.outline.gengVersion) Meta.version /= GT
+                   )
+
+        -- An `allow-newer` entry that names no package in the build, most
+        -- likely misspelled, would overrule nothing and say nothing.
+        allowNewerUnused =
+            Array.findFirst (\name -> not (Dict.member (PackageName.toString name) selection)) allowNewer
 
         -- D24: a package is usable when the project's runtime is the one it
         -- declares or below it. A project for a runtime the compiler does not
@@ -886,27 +906,33 @@ finish env { projectPath, outline } isCore state =
                 || (rootRuntime == Runtime.Os && Runtime.parent declared == Just Runtime.Os)
 
         incompatible =
-            Array.findFirst
-                (\loaded ->
-                    not (SemanticVersionRange.contains Meta.version loaded.outline.gengVersion)
-                        || not (usable loaded.outline.runtime)
-                )
-                chosen
-                |> Maybe.map
-                    (\{ value = loaded } ->
-                        if not (SemanticVersionRange.contains Meta.version loaded.outline.gengVersion) then
-                            PackageInstallIncompatibleCompiler
-                                { package = loaded.name
-                                , packageCompiler = loaded.outline.gengVersion
-                                }
+            when allowNewerUnused is
+                Just { value = name } ->
+                    Just (PackageInstallAllowNewerUnused name)
 
-                        else
-                            PackageInstallIncompatibleRuntime
-                                { package = loaded.name
-                                , rootRuntime = rootRuntime
-                                , packageRuntime = loaded.outline.runtime
-                                }
-                    )
+                Nothing ->
+                    Array.findFirst
+                        (\loaded ->
+                            not (compilerAllows loaded)
+                                || not (usable loaded.outline.runtime)
+                        )
+                        chosen
+                        |> Maybe.map
+                            (\{ value = loaded } ->
+                                if not (compilerAllows loaded) then
+                                    PackageInstallIncompatibleCompiler
+                                        { package = loaded.name
+                                        , packageCompiler = loaded.outline.gengVersion
+                                        , isApplication = isApplication
+                                        }
+
+                                else
+                                    PackageInstallIncompatibleRuntime
+                                        { package = loaded.name
+                                        , rootRuntime = rootRuntime
+                                        , packageRuntime = loaded.outline.runtime
+                                        }
+                            )
 
         -- `core` is every project's and no manifest's (K7, D297): it is loaded
         -- from where the toolchain keeps it, and resolution never sees it,
@@ -936,6 +962,7 @@ finish env { projectPath, outline } isCore state =
 
             else if not (Runtime.isBuilt rootRuntime) then
                 Task.fail (PackageInstallRootRuntimeNotBuilt rootRuntime)
+
 
             else
                 when incompatible is
@@ -1222,23 +1249,54 @@ prettifyError error =
                     ]
                 )
 
-        PackageInstallIncompatibleCompiler { package, packageCompiler } ->
+        PackageInstallIncompatibleCompiler { package, packageCompiler, isApplication } ->
+            let
+                -- Past the upper bound, and not before the lower, is what
+                -- `allow-newer` overrules; an application may say it.
+                newerThanItSays =
+                    isApplication
+                        && SemanticVersion.compare (SemanticVersionRange.lowerBound packageCompiler) Meta.version /= GT
+            in
             Report.create
                 "INCOMPATIBLE PACKAGE"
                 Nothing
                 (PP.verticalBlock
-                    [ PP.words
+                    ([ PP.words
                         ( PackageName.toString package
                             ++ " requires a Geng compiler in the "
                             ++ SemanticVersionRange.toString packageCompiler
                             ++ " version range."
                         )
-                    , PP.empty
-                    , PP.words
+                     , PP.empty
+                     , PP.words
                         ( "However, you're currently using a Geng compiler with version "
                             ++ SemanticVersion.toString Meta.version
                             ++ ", which is not compatible."
                         )
+                     ]
+                        ++ (if newerThanItSays then
+                                [ PP.empty
+                                , PP.words
+                                    ("If you have checked that it builds and works with this compiler, list it in your geng.toml's [application] table, and this check will skip its upper bound:")
+                                , PP.empty
+                                , PP.indent (PP.text ("allow-newer = [ \"" ++ PackageName.toString package ++ "\" ]"))
+                                ]
+
+                            else
+                                []
+                           )
+                    )
+                )
+
+        PackageInstallAllowNewerUnused name ->
+            Report.create
+                "UNUSED ALLOW-NEWER"
+                Nothing
+                (PP.verticalBlock
+                    [ PP.words
+                        ("Your geng.toml's allow-newer lists " ++ PackageName.toString name ++ ", but this project does not use that package.")
+                    , PP.empty
+                    , PP.words "Is the name misspelled? An entry that matches nothing would overrule nothing, so I stop here instead of ignoring it."
                     ]
                 )
 
