@@ -657,38 +657,6 @@ parser =
                             }
                     )
                 }
-            |> Cli.Parser.withCommand
-                { word = "docs"
-                , arguments =
-                    Cli.Parser.noArgs
-                , flags =
-                    Cli.Parser.initFlags 
-                        (\output report ->
-                            { output = output
-                            , report = report
-                            }
-                        )
-                        |> Cli.Parser.flag "output" docsOutputParser "Specify the name of the resulting JSON file. For example --output=assets/docs.json to generate the JSON at assets/docs.json. You can also use --output=/dev/stdout to output the JSON to the terminal, or --output=/dev/null to verify that generating the documentation would work."
-                        |> Cli.Parser.flag "report" reportParser "You can say --report=json to get error messages as JSON. This is only really useful if you are an editor plugin. Humans should avoid it!"
-                , commonDescription =
-                    Nothing
-                , summary =
-                    "The `docs` command collects all documentation for a package in a JSON file:"
-                , example = 
-                    PP.verticalBlock
-                        [ PP.words "For example:"
-                        , PP.words "geng docs"
-                            |> PP.indent
-                            |> PP.color PP.Green
-                        , PP.words
-                            """
-                            This collects all documentation for the current pacage and writes it to a
-                            docs.json file, if possible.
-                            """
-                        ]
-                , builder =
-                    \_args flags -> Docs flags
-                }
             |> Cli.Parser.withPrefix "package" packageCommands
     }
 
@@ -838,6 +806,41 @@ packageCommands =
                     ]
             , builder =
                 \_args _flags -> PackageValidate
+            }
+        |> Cli.Parser.withCommand
+            { word = "docs"
+            , arguments =
+                Cli.Parser.noArgs
+            , flags =
+                Cli.Parser.initFlags 
+                    (\output report ->
+                        { output = output
+                        , report = report
+                        }
+                    )
+                    |> Cli.Parser.flag "output" docsOutputParser "Specify the name of the resulting JSON file. For example --output=assets/docs.json to generate the JSON at assets/docs.json. You can also use --output=/dev/stdout to output the JSON to the terminal, or --output=/dev/null to verify that generating the documentation would work."
+                    |> Cli.Parser.flag "report" reportParser "You can say --report=json to get error messages as JSON. This is only really useful if you are an editor plugin. Humans should avoid it!"
+            , commonDescription =
+                Nothing
+            , summary =
+                "The `docs` command collects all documentation for a package in a JSON file:"
+            , example = 
+                PP.verticalBlock
+                    [ PP.words "For example:"
+                    , PP.words "geng package docs"
+                        |> PP.indent
+                        |> PP.color PP.Green
+                    , PP.words
+                        """
+                        This collects all documentation for the current package and writes it to a
+                        docs.json file, if possible. It refuses a package whose documentation has a
+                        gap: an exposed name left out of its module's @docs lines, an instance with
+                        no doc comment, or an abstract type that derives Ord without saying what
+                        order that is.
+                        """
+                    ]
+            , builder =
+                \_args flags -> Docs flags
             }
         |> Cli.Parser.withCommand
             { word = "bump"

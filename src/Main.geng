@@ -626,7 +626,7 @@ versionsBackendIn context compilerPath refuseOwnership sources backendCommand =
         }
 
 
-{-| `geng docs`'s two runs of the binary, each exposed function's ownership
+{-| `geng package docs`'s two runs of the binary, each exposed function's ownership
 facts found between them (geng-lang `m4-own.md` §OW33, D972). -}
 docsBackendIn : Context -> Path -> Compiler.Backend.Command -> Task Report Int
 docsBackendIn context compilerPath backendCommand =
@@ -1266,7 +1266,7 @@ commandTest context compilerPath opts =
         |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
 
 
-{-| `geng docs`, as `parseUserArgs` dispatches it. -}
+{-| `geng package docs`, as `parseUserArgs` dispatches it. -}
 commandDocs : Context -> Path -> CliParser.DocsFlags -> Task x Int
 commandDocs context compilerPath flags =
     let

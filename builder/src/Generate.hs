@@ -270,7 +270,7 @@ packageCut sub details own =
 
 -- | A package built from its exposed modules, staged for the ownership
 -- checker under @dir@ as a build's is ('ownStage'), with every dependency's
--- Core, so that the CLI can give each exposed value its facts: @geng docs@ and
+-- Core, so that the CLI can give each exposed value its facts: @geng package docs@ and
 -- the two versions @geng package diff@, @bump@ and @validate@ compare
 -- (geng-lang @m4-own.md@ §OW33, D970, D972).
 packageOwnStage :: Details.Details -> [Core.Module] -> FilePath -> IO ()
