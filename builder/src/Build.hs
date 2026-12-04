@@ -146,7 +146,7 @@ fromExposed style root details sources docsGoal exposed@(NE.List e es) =
             putMVar rmvar resultMVars
             results <- traverse readMVar resultMVars
             writeDetails root details results
-            finalized <- finalizeExposed root docsGoal exposed results
+            finalized <- finalizeExposed root (docsTargets details results) docsGoal exposed results
             return (finalized >>= checkDeclaredTarget details results)
 
 -- | A package built as the project is held to its declared @target@ the way it
@@ -168,6 +168,18 @@ checkDeclaredTarget (Details.Details _ validOutline _ _ _ _ _) results docs =
         RSame _ _ core _ -> Just core
         RCached _ _ core -> Just core
         _ -> Nothing
+
+-- | Each module's targets added to the documentation (geng-lang
+-- @geng-doc.md@ §DC13, Dgmk47), from this package's Core and its
+-- dependencies'. An application has no documentation to add them to.
+docsTargets :: Details.Details -> Map.Map ModuleName.Raw Result -> Docs.Documentation -> Docs.Documentation
+docsTargets details@(Details.Details _ validOutline _ _ _ _ _) results =
+  case validOutline of
+    Details.ValidPkg _ pkg _ _ ->
+      let own = Map.mapKeys (ModuleName.Canonical pkg) (Map.mapMaybe toCore results)
+       in Docs.withTargets pkg (Map.union own (Details.loadCores details))
+    Details.ValidApp _ _ ->
+      id
 
 -- FROM PATHS
 
@@ -891,14 +903,14 @@ addNewLocal name result locals =
 
 -- FINALIZE EXPOSED
 
-finalizeExposed :: FilePath -> DocsGoal docs -> NE.List ModuleName.Raw -> Map.Map ModuleName.Raw Result -> IO (Either Exit.BuildProblem docs)
-finalizeExposed root docsGoal exposed results =
+finalizeExposed :: FilePath -> (Docs.Documentation -> Docs.Documentation) -> DocsGoal docs -> NE.List ModuleName.Raw -> Map.Map ModuleName.Raw Result -> IO (Either Exit.BuildProblem docs)
+finalizeExposed root targets docsGoal exposed results =
   case foldr (addImportProblems results) [] (NE.toList exposed) of
     p : ps ->
       return $ Left $ Exit.BuildProjectProblem (Exit.BP_MissingExposed (NE.List p ps))
     [] ->
       case Map.foldr addErrors [] results of
-        [] -> Right <$> finalizeDocs docsGoal results
+        [] -> Right <$> finalizeDocs targets docsGoal results
         e : es -> return $ Left $ Exit.BuildBadModules root e es
 
 addErrors :: Result -> [Error.Module] -> [Error.Module]
@@ -961,17 +973,17 @@ makeDocs (DocsNeed isNeeded) modul =
       Left err -> Left err
     else Right Nothing
 
-finalizeDocs :: DocsGoal docs -> Map.Map ModuleName.Raw Result -> IO docs
-finalizeDocs goal results =
+finalizeDocs :: (Docs.Documentation -> Docs.Documentation) -> DocsGoal docs -> Map.Map ModuleName.Raw Result -> IO docs
+finalizeDocs targets goal results =
   case goal of
     KeepDocs ->
-      return $ Map.mapMaybe toDocs results
+      return $ targets $ Map.mapMaybe toDocs results
     KeepDocsAndCore ->
-      return (Map.mapMaybe toDocs results, Map.elems (Map.mapMaybe toCore results))
+      return (targets (Map.mapMaybe toDocs results), Map.elems (Map.mapMaybe toCore results))
     KeepCore ->
       return (Map.elems (Map.mapMaybe toCore results))
     WriteDocs path ->
-      E.writeUgly path $ Docs.encode $ Map.mapMaybe toDocs results
+      E.writeUgly path $ Docs.encode $ targets $ Map.mapMaybe toDocs results
     IgnoreDocs ->
       return ()
 

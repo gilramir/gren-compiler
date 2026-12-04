@@ -830,7 +830,11 @@ data DetailsBadDep
 -- | A package whose declared @target@ is not what its externs serve (D50,
 -- D318): the package, what it declares, what is derived, and for each target
 -- it declares and does not serve, the modules that are why.
-data TargetDrift = TargetDrift Pkg.Name (Set.Set Target.Target) (Set.Set Target.Target) [(Target.Target, [Target.Refusal])]
+data TargetDrift
+  = TargetDrift Pkg.Name (Set.Set Target.Target) (Set.Set Target.Target) [(Target.Target, [Target.Refusal])]
+  | -- | A package that declares no @target@ and whose externs serve less than
+    -- its runtime, named, implies (geng-lang @geng-doc.md@ Dgmk48).
+    TargetUndeclared Pkg.Name String (Set.Set Target.Target) (Set.Set Target.Target) [(Target.Target, [Target.Refusal])]
 
 toDetailsReport :: Details -> Help.Report
 toDetailsReport details =
@@ -887,6 +891,36 @@ toDetailsReport details =
 -- TARGETS
 
 targetDriftReport :: TargetDrift -> Help.Report
+targetDriftReport (TargetUndeclared pkg runtime implied derived refused) =
+  Help.report
+    "TARGET NOT DECLARED"
+    Nothing
+    ( "The geng.toml of "
+        ++ Pkg.toChars pkg
+        ++ " says its runtime is "
+        ++ runtime
+        ++ ", which builds for "
+        ++ (if implied == Target.everything then "every target" else targetsToChars implied)
+        ++ ", and its externs serve "
+        ++ targetsToChars derived
+        ++ "."
+    )
+    ( [ D.indent 4 $
+          D.vcat $
+            concat
+              [ D.fromChars (Target.toChars target ++ " is not served by:") : map (D.indent 4 . refusalDoc) refusals
+              | (target, refusals) <- refused
+              ]
+      | not (null refused)
+      ]
+        ++ [ D.reflow $
+               "A reader of the manifest would take the package to build wherever its runtime does. Write\
+               \ target = "
+                 ++ targetsToToml derived
+                 ++ " under [platform], so that it says what the externs serve and has it checked\
+                    \ (geng-doc.md Dgmk48, packaging.md K3)."
+           ]
+    )
 targetDriftReport (TargetDrift pkg declared derived refused) =
   Help.report
     "TARGET DOES NOT MATCH THE EXTERNS"

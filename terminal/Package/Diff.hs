@@ -15,6 +15,7 @@ import Data.Map qualified as Map
 import Data.Maybe qualified as Maybe
 import Data.Name qualified as Name
 import Data.NonEmptyList qualified as NE
+import Core.Target qualified as Target
 import Deps.Diff (Changes (..), ModuleChanges (..), PackageChanges (..))
 import Deps.Diff qualified as DD
 import Deps.Refinements qualified as Refinements
@@ -145,7 +146,7 @@ chunkToDoc (Chunk title magnitude details) =
         ]
 
 changesToChunk :: L.Localizer -> (Name.Name, ModuleChanges) -> Chunk
-changesToChunk localizer (name, changes@(ModuleChanges unions aliases values binops verdicts)) =
+changesToChunk localizer (name, changes@(ModuleChanges unions aliases values binops verdicts lost gained)) =
   let magnitude =
         DD.moduleChangeMagnitude changes
 
@@ -166,8 +167,23 @@ changesToChunk localizer (name, changes@(ModuleChanges unions aliases values bin
             Maybe.catMaybes $
               [ changesToDoc "Added" unionAdd aliasAdd valueAdd binopAdd,
                 changesToDoc "Removed" unionRemove aliasRemove valueRemove binopRemove,
-                changesToDoc "Changed" unionChange aliasChange valueChange binopChange
+                changesToDoc "Changed" unionChange aliasChange valueChange binopChange,
+                targetsDoc "No longer builds for" "A program that uses this module and is built for one of these is now refused (geng-doc.md Dgmk49)." lost,
+                targetsDoc "Now builds for" "A program that uses this module can now be built for these too." gained
               ]
+
+-- | A module's targets lost or gained (geng-lang @geng-doc.md@ §DC13).
+targetsDoc :: String -> String -> [Target.Target] -> Maybe D.Doc
+targetsDoc title why targets =
+  if null targets
+    then Nothing
+    else
+      Just $
+        D.vcat
+          [ D.fromChars (title ++ ":"),
+            D.indent 4 (D.fromChars (List.intercalate ", " (map Target.toChars targets))),
+            D.indent 4 (D.reflow why)
+          ]
 
 changesToDocTriple :: (k -> v -> D.Doc) -> Changes k v -> ([D.Doc], [D.Doc], [D.Doc])
 changesToDocTriple entryToDoc (Changes added changed removed) =

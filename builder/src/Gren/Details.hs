@@ -32,7 +32,7 @@ import Control.Monad (liftM2, liftM3, liftM4)
 import Core.AST qualified as Core
 import Core.Target qualified as Target
 import Core.Wire qualified as Wire
-import Data.Binary (Binary, get, getWord8, put, putWord8)
+import Data.Binary (Binary, Get, Put, get, getWord8, put, putWord8)
 import Data.ByteString qualified as BS
 import Data.ByteString.Internal (ByteString)
 import Data.Either qualified as Either
@@ -119,9 +119,10 @@ type BuildID = Word64
 
 data ValidOutline
   = ValidApp P.Platform (NE.List Outline.SrcDir)
-  | -- | The last field is the targets its @geng.toml@ declares, if it declares
-    -- any, which 'Build' checks the package's own modules against (D321).
-    ValidPkg P.Platform Pkg.Name [ModuleName.Raw] (Maybe (Set.Set Target.Target))
+  | -- | The last field is what its @geng.toml@ holds its externs to, the
+    -- targets it declares or the ones its runtime implies, which 'Build'
+    -- checks the package's own modules against (D321, Dgmk48).
+    ValidPkg P.Platform Pkg.Name [ModuleName.Raw] Outline.TargetRule
   deriving (Eq)
 
 data Dependency = Dependency
@@ -592,7 +593,7 @@ build cache depsMVar fingerprint pkg (Dependency outline sources) =
 -- artifacts are named for the package's sources and not its manifest, so a
 -- @target@ edited after they were written would otherwise pass unchecked
 -- (§MF9.4).
-compileDep :: FilePath -> MVar (Map.Map Pkg.Name (MVar Dep)) -> Pkg.Name -> V.Version -> Map.Map ModuleName.Raw ByteString -> Outline.Exposed -> Map.Map Pkg.Name a -> P.Platform -> Maybe (Set.Set Target.Target) -> IO Dep
+compileDep :: FilePath -> MVar (Map.Map Pkg.Name (MVar Dep)) -> Pkg.Name -> V.Version -> Map.Map ModuleName.Raw ByteString -> Outline.Exposed -> Map.Map Pkg.Name a -> P.Platform -> Outline.TargetRule -> IO Dep
 compileDep path depsMVar pkg version sources exposed deps platform declared =
   do
     allDeps <- readMVar depsMVar
@@ -647,14 +648,15 @@ compileDep path depsMVar pkg version sources exposed deps platform declared =
                               writeDepArtifacts path artifacts
                               return (Right artifacts)
 
--- | What is wrong with a package's declared @target@, if anything: the targets
--- it declares and does not serve, each with the declarations that are why, and
--- the ones it serves and does not declare (D318).
-targetDrift :: Pkg.Name -> Maybe (Set.Set Target.Target) -> Map.Map ModuleName.Raw Core.Module -> Maybe Exit.TargetDrift
-targetDrift pkg declared cores =
-  case declared of
-    Nothing -> Nothing
-    Just targets
+-- | What is wrong with a package's targets, if anything (D318, Dgmk48). A
+-- declared @target@ must be what its externs serve: the targets it declares
+-- and does not serve, each with the declarations that are why, and the ones it
+-- serves and does not declare. With none declared, its externs must serve at
+-- least what its runtime implies, and the ones they do not are the drift.
+targetDrift :: Pkg.Name -> Outline.TargetRule -> Map.Map ModuleName.Raw Core.Module -> Maybe Exit.TargetDrift
+targetDrift pkg rule cores =
+  case rule of
+    Outline.Declared targets
       | targets == derived -> Nothing
       | otherwise ->
           Just $
@@ -662,12 +664,40 @@ targetDrift pkg declared cores =
               pkg
               targets
               derived
-              [ (target, Target.refusals target canonical)
-              | target <- Set.toAscList (Set.difference targets derived)
-              ]
+              (refusedOf (Set.difference targets derived))
+    Outline.Implied runtime targets
+      | Set.isSubsetOf targets derived -> Nothing
+      | otherwise ->
+          Just $
+            Exit.TargetUndeclared
+              pkg
+              runtime
+              targets
+              derived
+              (refusedOf (Set.difference targets derived))
   where
     canonical = Map.mapKeys (ModuleName.Canonical pkg) cores
     derived = Target.packageTargets cores
+    refusedOf missing =
+      [ (target, Target.refusals target canonical)
+      | target <- Set.toAscList missing
+      ]
+
+-- | A 'Outline.TargetRule' in @d.dat@.
+putRule :: Outline.TargetRule -> Put
+putRule rule =
+  case rule of
+    Outline.Declared targets -> putWord8 0 >> put (map fromEnum (Set.toAscList targets))
+    Outline.Implied runtime targets -> putWord8 1 >> put runtime >> put (map fromEnum (Set.toAscList targets))
+
+getRule :: Get Outline.TargetRule
+getRule =
+  do
+    tag <- getWord8
+    case tag of
+      0 -> Outline.Declared . Set.fromList . map toEnum <$> (get :: Get [Int])
+      1 -> Outline.Implied <$> get <*> (Set.fromList . map toEnum <$> (get :: Get [Int]))
+      _ -> fail "binary encoding of TargetRule was corrupted"
 
 -- GATHER
 
@@ -952,14 +982,14 @@ instance Binary ValidOutline where
   put outline =
     case outline of
       ValidApp a b -> putWord8 0 >> put a >> put b
-      ValidPkg a b c d -> putWord8 1 >> put a >> put b >> put c >> put (fmap (map fromEnum . Set.toAscList) d)
+      ValidPkg a b c d -> putWord8 1 >> put a >> put b >> put c >> putRule d
 
   get =
     do
       n <- getWord8
       case n of
         0 -> liftM2 ValidApp get get
-        1 -> liftM4 (\a b c d -> ValidPkg a b c (fmap (Set.fromList . map toEnum) (d :: Maybe [Int]))) get get get get
+        1 -> liftM4 ValidPkg get get get getRule
         _ -> fail "binary encoding of ValidOutline was corrupted"
 
 instance Binary Local where

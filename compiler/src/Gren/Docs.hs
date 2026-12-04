@@ -17,6 +17,8 @@ module Gren.Docs
     Instance (..),
     Origin (..),
     Context,
+    Targets (..),
+    withTargets,
     Fact (..),
     factFromToken,
     factKey,
@@ -34,6 +36,8 @@ where
 import AST.Canonical qualified as Can
 import AST.Source qualified as Src
 import AST.Utils.Binop qualified as Binop
+import Core.AST qualified as Core
+import Core.Target qualified as Target
 import Data.Coerce qualified as Coerce
 import Data.List qualified as List
 import Data.Map ((!))
@@ -49,6 +53,7 @@ import Foreign.Ptr (Ptr, plusPtr)
 import Gren.Compiler.Type qualified as Type
 import Gren.Compiler.Type.Extract qualified as Extract
 import Gren.ModuleName qualified as ModuleName
+import Gren.Package qualified as Pkg
 import Json.Decode qualified as D
 import Json.Encode ((==>))
 import Json.Encode qualified as E
@@ -86,8 +91,43 @@ data Module = Module
     -- meet: each one whose type another module declares, or this module
     -- exposes, and whose class is not one this module keeps to itself
     -- (Dgmk43, Dgmk46). In 'Can.InstanceKey' order.
-    _instances :: [Instance]
+    _instances :: [Instance],
+    -- | The targets a program that uses this module can be built for, and the
+    -- modules that limit them (geng-lang @geng-doc.md@ §DC13, Dgmk47).
+    -- 'Nothing' until the build fills it in from Core ('withTargets'), and in
+    -- a @docs.json@ written before there was the field.
+    _targets :: Maybe Targets
   }
+
+-- | What 'Target.refusals' would say of a build that names this module: the
+-- targets every module it reaches serves (F1, D320: the module, not the
+-- value, is what a build is refused for), and the modules other than itself
+-- that serve fewer than every target, which are why when it serves fewer
+-- than its own externs do.
+data Targets = Targets
+  { _served :: [Target.Target],
+    _limitedBy :: [ModuleName.Canonical]
+  }
+  deriving (Eq)
+
+-- | Each module's targets, from the Core of the package's own modules and of
+-- its dependencies (Dgmk47): a module serves what every module
+-- 'Target.reached' from it serves.
+withTargets :: Pkg.Name -> Map.Map ModuleName.Canonical Core.Module -> Documentation -> Documentation
+withTargets pkg cores =
+  Map.mapWithKey $ \name modul ->
+    let home = ModuleName.Canonical pkg name
+        reached = Target.reached cores [home]
+        served = Target.packageTargets reached
+        limiting =
+          [ other
+          | (other, core) <- Map.toAscList reached,
+            other /= home,
+            Target.moduleTargets core /= Target.everything
+          ]
+     in if Map.member home cores
+          then modul {_targets = Just (Targets (Set.toAscList served) limiting)}
+          else modul
 
 type Comment = Json.String
 
@@ -288,7 +328,7 @@ encode docs =
    in E.object $ Map.foldrWithKey moduleFolder [] docs
 
 encodeModule :: Module -> E.Value
-encodeModule (Module name comment unions aliases values binops measures classes instances) =
+encodeModule (Module name comment unions aliases values binops measures classes instances targets) =
   E.object $
     [ "name" ==> ModuleName.encode name,
       "comment" ==> E.string comment,
@@ -300,6 +340,7 @@ encodeModule (Module name comment unions aliases values binops measures classes 
       ++ ["measures" ==> E.list encodeMeasure (Map.toList measures) | not (Map.null measures)]
       ++ ["classes" ==> E.list encodeClass (Map.toList classes) | not (Map.null classes)]
       ++ ["instances" ==> E.list encodeInstance instances | not (null instances)]
+      ++ maybe [] encodeTargets targets
   where
     encodeMeasure (measure, source) =
       E.object ["name" ==> E.name measure, "source" ==> E.chars source]
@@ -331,9 +372,38 @@ moduleDecoder =
     <*> D.oneOf [D.field "measures" (Map.fromList <$> D.list measureDecoder), pure Map.empty]
     <*> D.oneOf [D.field "classes" (dictDecoder classDecoder), pure Map.empty]
     <*> D.oneOf [D.field "instances" (D.list instanceDecoder), pure []]
+    <*> D.oneOf [Just <$> targetsDecoder, pure Nothing]
   where
     measureDecoder =
       (,) <$> D.field "name" nameDecoder <*> D.field "source" (Json.toChars <$> D.string)
+
+-- TARGETS JSON
+
+-- | @"targets": ["js", "wasm"]@, and @"limitedBy"@ only when another module
+-- limits them: each by its package and its name, since two packages can
+-- expose one name (§DC8).
+encodeTargets :: Targets -> [(Json.String, E.Value)]
+encodeTargets (Targets served limiting) =
+  ("targets" ==> E.list (E.chars . Target.toChars) served)
+    : ["limitedBy" ==> E.list encodeCanonical limiting | not (null limiting)]
+  where
+    encodeCanonical (ModuleName.Canonical pkg name) =
+      E.object ["package" ==> Pkg.encode pkg, "module" ==> ModuleName.encode name]
+
+targetsDecoder :: D.Decoder Error Targets
+targetsDecoder =
+  Targets
+    <$> D.field "targets" (D.list targetDecoder)
+    <*> D.oneOf [D.field "limitedBy" (D.list canonicalDecoder), pure []]
+  where
+    targetDecoder =
+      do
+        chars <- Json.toChars <$> D.string
+        maybe (D.failure BadModuleName) pure (Target.fromChars chars)
+    canonicalDecoder =
+      ModuleName.Canonical
+        <$> D.field "package" (D.mapError (const BadModuleName) Pkg.decoder)
+        <*> D.field "module" moduleNameDecoder
 
 -- CLASS AND INSTANCE JSON
 
@@ -787,7 +857,7 @@ checkDefs exportDict overview comments instanceComments (Can.Module name _ _ dec
 
 emptyModule :: ModuleName.Canonical -> Src.DocComment -> Module
 emptyModule (ModuleName.Canonical _ name) (Src.DocComment overview) =
-  Module name (Json.fromComment overview) Map.empty Map.empty Map.empty Map.empty Map.empty Map.empty []
+  Module name (Json.fromComment overview) Map.empty Map.empty Map.empty Map.empty Map.empty Map.empty [] Nothing
 
 data Info = Info
   { _iComments :: Map.Map Name.Name Src.DocComment,
