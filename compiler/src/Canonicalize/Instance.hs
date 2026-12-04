@@ -154,7 +154,7 @@ addInstance pkg imported env (sofar, taken) (A.At region (Src.Instance maybeCont
       then Result.throw (Error.InstanceDuplicate region className (Can._ih_conName head_))
       else do
         canMethods <- canonicalizeMethods env region className decl head_ methods
-        Result.ok (Map.insert key (Can.Instance head_ Can.Written canMethods) sofar, Set.insert (Can._ih_witness head_) taken)
+        Result.ok (Map.insert key (Can.Instance head_ Can.Written canMethods region) sofar, Set.insert (Can._ih_witness head_) taken)
 
 -- | The head's arguments, which must be distinct type variables (review-2026-11-21
 -- T5, geng-lang @m1b-classes.md@ §G56): resolution picks an instance by the

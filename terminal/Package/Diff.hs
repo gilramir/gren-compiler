@@ -237,10 +237,19 @@ aliasToDoc localizer name (Docs.Alias _ tvars tipe named elements) =
       "--" <+> D.fromName field <+> "element" <+> D.fromName element <+> "where" <+> D.fromChars source
 
 valueToDoc :: L.Localizer -> Name.Name -> Docs.Value -> D.Doc
-valueToDoc localizer name (Docs.Value _ tipe named facts) =
+valueToDoc localizer name (Docs.Value _ tipe named facts context) =
   D.vcat $
-    D.hang 4 (D.sep [D.fromName name <+> ":", signatureDoc localizer named tipe])
+    D.hang 4 (D.sep [D.fromName name <+> ":", contextDoc context <> signatureDoc localizer named tipe])
       : map (\fact -> D.indent 4 ("--" <+> D.fromChars (Docs.factWords fact))) facts
+
+-- | A signature's class constraints as written before it, @Basics.Ord a => @,
+-- or nothing (geng-lang @geng-doc.md@ §DC4).
+contextDoc :: Docs.Context -> D.Doc
+contextDoc context =
+  case context of
+    [] -> D.empty
+    [(cls, var)] -> D.fromName cls <+> D.fromName var <+> "=> "
+    _ -> "(" <> mconcat (List.intersperse ", " [D.fromName cls <+> D.fromName var | (cls, var) <- context]) <> ") => "
 
 -- | A value's type with the names its signature gives, each with its
 -- predicate, as written (geng-lang @m4-refine.md@ §RF29, D854): what a caller
@@ -291,8 +300,8 @@ signatureDoc localizer named =
         _ -> [tipe]
 
 binopToDoc :: L.Localizer -> Name.Name -> Docs.Binop -> D.Doc
-binopToDoc localizer name (Docs.Binop _ tipe associativity (Docs.Precedence n)) =
-  "(" <> D.fromName name <> ")" <+> ":" <+> typeDoc localizer tipe <> D.black details
+binopToDoc localizer name (Docs.Binop _ tipe associativity (Docs.Precedence n) context _) =
+  "(" <> D.fromName name <> ")" <+> ":" <+> contextDoc context <> typeDoc localizer tipe <> D.black details
   where
     details =
       "    (" <> D.fromName assoc <> "/" <> D.fromInt n <> ")"

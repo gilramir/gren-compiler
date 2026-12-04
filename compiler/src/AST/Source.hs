@@ -356,9 +356,12 @@ data Alias = Alias (A.Located Name) [A.Located Name] Type
 data Infix = Infix Name Binop.Associativity Binop.Precedence Name
   deriving (Show)
 
+-- | A module's documentation: its overview, each named declaration's doc
+-- comment by its name, and each instance's by the instance declaration's
+-- region, since an instance has no name (geng-lang @geng-doc.md@ Dgmk46).
 data Docs
   = NoDocs A.Region
-  | YesDocs DocComment [(Name, DocComment)]
+  | YesDocs DocComment [(Name, DocComment)] [(A.Region, DocComment)]
   deriving (Show)
 
 newtype DocComment

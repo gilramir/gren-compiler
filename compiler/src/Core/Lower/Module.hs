@@ -227,7 +227,7 @@ externImpl (Can.ExternImpl language names) =
 -- Every instance is 'Core.Written'. 'Core.Derived' is @\@derive@'s, and
 -- nothing produces one until verb 4.
 lowerInstance :: Expr.Env -> Can.Instance -> Core.InstanceDecl
-lowerInstance env (Can.Instance head_ origin methods) =
+lowerInstance env (Can.Instance head_ origin methods _) =
   let Can.Class classHome className = Can._ih_class head_
    in Core.InstanceDecl
         { Core._instClass = Core.QualName classHome className,
@@ -251,7 +251,7 @@ lowerOrigin origin =
 
 -- | The bindings an instance becomes: one per method, plus its witness.
 instanceBinds :: Expr.Env -> [(Name, Can.Type)] -> Can.Instance -> [Core.Bind]
-instanceBinds env params (Can.Instance head_ _ methods) =
+instanceBinds env params (Can.Instance head_ _ methods _) =
   witnessBind params head_ : map snd (instanceBindsBy env head_ methods)
 
 -- | An instance's method table, as an ordinary binding — D125.

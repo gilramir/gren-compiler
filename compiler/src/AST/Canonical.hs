@@ -615,7 +615,12 @@ data InstanceHead = InstanceHead
 data Instance = Instance
   { _in_head :: InstanceHead,
     _in_origin :: Origin,
-    _in_methods :: Map.Map Name Def
+    _in_methods :: Map.Map Name Def,
+    -- | Where it was asked for: the instance declaration, or the @\@derive@
+    -- attribute or type that derived it. The documentation finds a written
+    -- instance's doc comment by it, and points its errors at it (geng-lang
+    -- @geng-doc.md@ Dgmk46).
+    _in_region :: A.Region
   }
   deriving (Show)
 

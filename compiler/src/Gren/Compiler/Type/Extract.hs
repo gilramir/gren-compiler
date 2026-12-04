@@ -3,6 +3,7 @@
 module Gren.Compiler.Type.Extract
   ( fromAnnotation,
     fromType,
+    toPublicName,
     Types (..),
     mergeMany,
     merge,
