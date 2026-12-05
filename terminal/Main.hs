@@ -49,8 +49,8 @@ main =
           putStrLn "Expected exactly 0 arguments."
           putStrLn ""
           putStrLn
-            "It looks like you are trying to run Gren's internal backend directly.\
-            \ To properly install Gren, see https://gren-lang.org/install"
+            "It looks like you are trying to run Geng's internal backend directly.\
+            \ The geng command runs it; geng help says how to use it."
 
 -- | @GENG_WIRE_READ=path.corepb@: read one Core file and say what happened.
 --

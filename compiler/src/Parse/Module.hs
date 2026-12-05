@@ -164,7 +164,7 @@ toDocs :: Either A.Region Src.DocComment -> [Decl.Decl] -> Src.Docs
 toDocs comment decls =
   case comment of
     Right overview ->
-      Src.YesDocs overview (getDocComments decls [])
+      Src.YesDocs overview (getDocComments decls []) (getInstanceComments decls)
     Left region ->
       Src.NoDocs region
 
@@ -186,6 +186,12 @@ getDocComments decls comments =
         Decl.Affine c (A.At _ (Src.Union n _ _ _ _)) -> getDocComments otherDecls (addComment c n comments)
         Decl.Alias c (A.At _ (Src.Alias n _ _)) -> getDocComments otherDecls (addComment c n comments)
         Decl.TopLevelComments _ -> getDocComments otherDecls comments
+
+-- | Each instance's doc comment, by the instance declaration's region
+-- (geng-lang @geng-doc.md@ Dgmk46).
+getInstanceComments :: [Decl.Decl] -> [(A.Region, Src.DocComment)]
+getInstanceComments decls =
+  [(region, comment) | Decl.Instance (Just comment) (A.At region _) <- decls]
 
 addComment :: Maybe Src.DocComment -> A.Located Name.Name -> [(Name.Name, Src.DocComment)] -> [(Name.Name, Src.DocComment)]
 addComment maybeComment (A.At _ name) comments =

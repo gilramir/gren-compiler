@@ -26,6 +26,12 @@ if [ ! -x geng ]; then
   exit 1
 fi
 
+# The pages of `geng help` are read from help/ when asked for (geng-lang
+# `geng-doc.md` §DC19, Dgmk57). The script fails when an error message names a
+# hint with no page there, so a dead link cannot ship (Dgmk55), and writes the
+# standard packages' names and summaries into src/Help/Standard.geng.
+node scripts/help-pages.js
+
 if [ ! -f app ]; then
   echo "build_front_end.sh: no ./app to bootstrap from; see the comment in this script" >&2
   exit 1

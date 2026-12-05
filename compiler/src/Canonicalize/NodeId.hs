@@ -252,8 +252,8 @@ ctorRefinement (Can.AliasRefinement name predicate source) =
   (\p -> Can.AliasRefinement name p source) <$> expr predicate
 
 instanceMethods :: Can.Instance -> Numbering Can.Instance
-instanceMethods (Can.Instance head_ origin methods) =
-  Can.Instance head_ origin <$> traverse def methods
+instanceMethods (Can.Instance head_ origin methods region) =
+  (\ms -> Can.Instance head_ origin ms region) <$> traverse def methods
 
 -- | Number one expression, starting from zero. For tests, and for anything
 -- that needs a numbered subtree without a module around it.

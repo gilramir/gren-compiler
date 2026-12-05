@@ -315,9 +315,9 @@ putException e = do
           \ I extracted whatever information I could from the internal error:",
         D.vcat $ map (\line -> D.red ">" <> "   " <> D.fromChars line) (lines (show e)),
         D.reflow $
-          "These errors are usually pretty confusing, so start by asking around on one of\
-          \ forums listed at https://gren-lang.org/community to see if anyone can get you\
-          \ unstuck quickly.",
+          "These errors are usually pretty confusing, so start by searching the issues of\
+          \ https://github.com/geng-language/geng, or opening one, to see if anyone can get\
+          \ you unstuck quickly.",
         D.dullyellow "-- REQUEST ---------------------------------------------------------------------",
         D.reflow $
           "If you are feeling up to it, please try to get your code down to the smallest\

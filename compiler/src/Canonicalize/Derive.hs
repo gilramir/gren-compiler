@@ -114,14 +114,17 @@ derive home boolDecl orderDecl region typeName union cls@(Can.Class classHome cl
           do
             let name = _v_method verb
             method_ <- methodDef ctx head_ published name (body ctx verb union)
-            Result.ok (Can.Instance head_ Can.Derived (Map.singleton name method_))
+            Result.ok (Can.Instance head_ Can.Derived (Map.singleton name method_) region)
         Just Rendering ->
           do
             inspect_ <- methodDef ctx head_ published nameInspect (inspectBody ctx union)
             annotation_ <- methodDef ctx head_ published nameInspectAnnotation (annotationBody ctx)
             Result.ok $
-              Can.Instance head_ Can.Derived $
-                Map.fromList [(nameInspect, inspect_), (nameInspectAnnotation, annotation_)]
+              Can.Instance
+                head_
+                Can.Derived
+                (Map.fromList [(nameInspect, inspect_), (nameInspectAnnotation, annotation_)])
+                region
 
 -- THE TWO VERBS
 

@@ -6,6 +6,7 @@ module Gren.Outline
   ( Outline (..),
     AppOutline (..),
     PkgOutline (..),
+    TargetRule (..),
     Exposed (..),
     SrcDir (..),
     PossibleFilePath (..),
@@ -83,12 +84,23 @@ data PkgOutline = PkgOutline
     -- (geng-lang @releasing.md@ §RL13.2).
     _pkg_gren_version :: Json.String,
     _pkg_platform :: Platform.Platform,
-    -- | The targets the package's @geng.toml@ declares, @any@ being all of
-    -- them, or 'Nothing' when it declares none. What its externs serve is
-    -- derived, and this is checked against it (D50, D318).
-    _pkg_target :: Maybe (Set.Set Target.Target)
+    -- | The targets the package's @geng.toml@ declares, or, when it declares
+    -- none, the ones its runtime implies. What its externs serve is derived,
+    -- and this is checked against it (D50, D318, Dgmk48).
+    _pkg_target :: TargetRule
   }
   deriving (Show)
+
+-- | What a package's externs are held to (D318, geng-lang @geng-doc.md@
+-- Dgmk48). A declared @target@ is what they must serve exactly, @any@ being
+-- every target. With none declared, they must serve at least what the
+-- package's runtime implies, which the front end sends by name and as targets
+-- (@Compiler.Runtime.impliedTargets@): a package that says @runtime = "any"@
+-- and builds only for JavaScript has to write @target@ down.
+data TargetRule
+  = Declared (Set.Set Target.Target)
+  | Implied String (Set.Set Target.Target)
+  deriving (Show, Eq)
 
 data Exposed
   = ExposedList [ModuleName.Raw]
@@ -214,8 +226,11 @@ encode outline =
           "dependencies" ==> encodeDeps Con.encode deps
         ]
           ++ case target of
-            Nothing -> []
-            Just targets
+            Implied runtime targets ->
+              [ "runtime" ==> E.chars runtime,
+                "runtime-targets" ==> E.list (E.chars . Target.toChars) (Set.toAscList targets)
+              ]
+            Declared targets
               | targets == Target.everything -> ["target" ==> E.chars "any"]
               | otherwise -> ["target" ==> E.list (E.chars . Target.toChars) (Set.toAscList targets)]
 
@@ -298,7 +313,13 @@ pkgDecoder =
     <*> D.field "dependencies" (depsDecoder constraintOrFilePathDecoder)
     <*> D.field "gren-version" D.string
     <*> D.field "platform" (Platform.decoder Exit.OP_BadPlatform)
-    <*> D.oneOf [Just <$> D.field "target" targetsDecoder, D.succeed Nothing]
+    <*> D.oneOf
+      [ Declared <$> D.field "target" targetsDecoder,
+        Implied
+          <$> D.field "runtime" (Json.toChars <$> D.string)
+          <*> D.field "runtime-targets" (Set.fromList <$> D.list targetDecoder),
+        D.succeed (Implied "unknown" Set.empty)
+      ]
 
 -- JSON DECODE HELPERS
 

@@ -159,6 +159,7 @@ docsOutputDecoder =
     case commandStr of
       "stdout" -> Json.succeed Docs.DevStdOut
       "null" -> Json.succeed Docs.DevNull
+      "lookup" -> Docs.Lookup <$> Json.field (BS.pack "path") (fmap Utf8.toChars Json.string)
       "json" -> Docs.JSON <$> Json.field (BS.pack "path") (fmap Utf8.toChars Json.string)
       _ -> Json.failure InvalidInput
 

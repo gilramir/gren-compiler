@@ -52,7 +52,6 @@ module Reporting.Doc
     fancyLink,
     reflowLink,
     makeLink,
-    makeNakedLink,
     --
     args,
     moreArgs,
@@ -181,17 +180,12 @@ fancyLink word before fileName after =
   P.fillSep $
     (P.underline (P.text word) <> ":") : before ++ P.text (makeLink fileName) : after
 
+-- | A hint is a page of the binary's own help, so a link is the command that
+-- prints it: offline, and of this compiler's version (geng-lang @geng-doc.md@
+-- §DC17, Dgmk55). Stock linked Gren's repository at a tag of the same number.
 makeLink :: [Char] -> [Char]
 makeLink fileName =
-  "<" <> makeNakedLink fileName <> ">"
-
-makeNakedLink :: [Char] -> [Char]
-makeNakedLink fileName =
-  "https://github.com/gren-lang/compiler/blob/"
-    <> V.toChars V.compiler
-    <> "/hints/"
-    <> fileName
-    <> ".md"
+  "`geng help hint " <> fileName <> "`"
 
 reflowLink :: [Char] -> [Char] -> [Char] -> P.Doc
 reflowLink before fileName after =

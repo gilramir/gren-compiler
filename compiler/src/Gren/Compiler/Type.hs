@@ -99,8 +99,11 @@ fromRawType (A.At _ astType) =
       Var x
     Src.TType _ name args ->
       Type name (map (fromRawType . snd) args)
-    Src.TTypeQual _ _ name args ->
-      Type name (map (fromRawType . snd) args)
+    -- The module stays in the name, as 'encode' wrote it: @docs.json@ read
+    -- back must say @Basics.Int@ where it said it (geng-lang @geng-doc.md@
+    -- §DC16, where @geng doc@ first decoded it; stock dropped the module).
+    Src.TTypeQual _ home name args ->
+      Type (Name.fromChars (Name.toChars home ++ "." ++ Name.toChars name)) (map (fromRawType . snd) args)
     Src.TRecord fields ext ->
       let fromField (A.At _ field, tipe, _) = (field, fromRawType tipe)
        in Record

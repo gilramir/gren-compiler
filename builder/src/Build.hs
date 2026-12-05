@@ -146,7 +146,7 @@ fromExposed style root details sources docsGoal exposed@(NE.List e es) =
             putMVar rmvar resultMVars
             results <- traverse readMVar resultMVars
             writeDetails root details results
-            finalized <- finalizeExposed root docsGoal exposed results
+            finalized <- finalizeExposed root (docsTargets details results) docsGoal exposed results
             return (finalized >>= checkDeclaredTarget details results)
 
 -- | A package built as the project is held to its declared @target@ the way it
@@ -168,6 +168,18 @@ checkDeclaredTarget (Details.Details _ validOutline _ _ _ _ _) results docs =
         RSame _ _ core _ -> Just core
         RCached _ _ core -> Just core
         _ -> Nothing
+
+-- | Each module's targets added to the documentation (geng-lang
+-- @geng-doc.md@ §DC13, Dgmk47), from this package's Core and its
+-- dependencies'. An application has no documentation to add them to.
+docsTargets :: Details.Details -> Map.Map ModuleName.Raw Result -> Docs.Documentation -> Docs.Documentation
+docsTargets details@(Details.Details _ validOutline _ _ _ _ _) results =
+  case validOutline of
+    Details.ValidPkg _ pkg _ _ ->
+      let own = Map.mapKeys (ModuleName.Canonical pkg) (Map.mapMaybe toCore results)
+       in Docs.withTargets pkg (Map.union own (Details.loadCores details))
+    Details.ValidApp _ _ ->
+      id
 
 -- FROM PATHS
 
@@ -327,7 +339,7 @@ crawlDeps env mvar sources deps blockedValue =
     mapM_ readMVar statuses
     return blockedValue
   where
-    crawlNew name () = fork (crawlModule env mvar sources (DocsNeed False) name)
+    crawlNew name () = fork (crawlModule env mvar sources noDocs name)
 
 crawlRootModuleHelp :: Env -> MVar StatusDict -> Sources -> DocsNeed -> ModuleName.Raw -> IO Status
 crawlRootModuleHelp env mvar sources docsNeed name =
@@ -377,7 +389,7 @@ crawlModule env@(Env _ _ projectType _ _ _ _ foreigns) mvar sources docsNeed nam
 -- __A module whose docs are wanted is never cached__, because the cache does
 -- not hold any. `SCached` compiles with `DocsNeed False` when it compiles at
 -- all and `toDocs` gives `Nothing` when it does not, so taking this path for an
--- exposed module means @geng docs@ writes @{}@ and exits 0 — a silent wrong
+-- exposed module means @geng package docs@ writes @{}@ and exits 0 — a silent wrong
 -- answer, and the second run of it differs from the first. Only the exposed
 -- roots ask for docs, so what this costs is recompiling those.
 crawlKnown :: Env -> MVar StatusDict -> Sources -> DocsNeed -> ModuleName.Raw -> Source -> IO Status
@@ -459,7 +471,7 @@ checkModule env@(Env _ root projectType _ _ _ _ _) foreigns resultsMVar name sta
             do
               source <- File.readUtf8 path
               case Parse.fromByteString projectType source of
-                Right modul -> compile env (DocsNeed False) local source ifaces modul
+                Right modul -> compile env noDocs local source ifaces modul
                 Left err ->
                   return $
                     RProblem $
@@ -497,7 +509,7 @@ checkModule env@(Env _ root projectType _ _ _ _ _) foreigns resultsMVar name sta
                           maybeLoaded <- loadInterfaces root same cached
                           case maybeLoaded of
                             Nothing -> return RBlocked
-                            Just ifaces -> compile env (DocsNeed False) local source ifaces modul
+                            Just ifaces -> compile env noDocs local source ifaces modul
           DepsBlock ->
             return RBlocked
           DepsNotFound problems ->
@@ -891,14 +903,14 @@ addNewLocal name result locals =
 
 -- FINALIZE EXPOSED
 
-finalizeExposed :: FilePath -> DocsGoal docs -> NE.List ModuleName.Raw -> Map.Map ModuleName.Raw Result -> IO (Either Exit.BuildProblem docs)
-finalizeExposed root docsGoal exposed results =
+finalizeExposed :: FilePath -> (Docs.Documentation -> Docs.Documentation) -> DocsGoal docs -> NE.List ModuleName.Raw -> Map.Map ModuleName.Raw Result -> IO (Either Exit.BuildProblem docs)
+finalizeExposed root targets docsGoal exposed results =
   case foldr (addImportProblems results) [] (NE.toList exposed) of
     p : ps ->
       return $ Left $ Exit.BuildProjectProblem (Exit.BP_MissingExposed (NE.List p ps))
     [] ->
       case Map.foldr addErrors [] results of
-        [] -> Right <$> finalizeDocs docsGoal results
+        [] -> Right <$> finalizeDocs targets docsGoal results
         e : es -> return $ Left $ Exit.BuildBadModules root e es
 
 addErrors :: Result -> [Error.Module] -> [Error.Module]
@@ -937,12 +949,25 @@ data DocsGoal a where
   KeepCore :: DocsGoal [Core.Module]
   WriteDocs :: FilePath -> DocsGoal ()
   IgnoreDocs :: DocsGoal ()
+  -- | The documentation as @geng doc@ reads it, never refused
+  -- ('Docs.fromModuleLenient', geng-lang @geng-doc.md@ §DC15.3).
+  KeepReadDocs :: DocsGoal Docs.Documentation
 
-newtype DocsNeed = DocsNeed Bool
+-- | Whether a module's documentation is made, and whether a gap in it is a
+-- refusal (publishing) or left empty (reading).
+data DocsNeed
+  = DocsNeed Bool
+  | DocsRead
+
+noDocs :: DocsNeed
+noDocs =
+  DocsNeed False
 
 needsDocs :: DocsNeed -> Bool
-needsDocs (DocsNeed isNeeded) =
-  isNeeded
+needsDocs need =
+  case need of
+    DocsNeed isNeeded -> isNeeded
+    DocsRead -> True
 
 toDocsNeed :: DocsGoal a -> DocsNeed
 toDocsNeed goal =
@@ -952,8 +977,11 @@ toDocsNeed goal =
     KeepDocs -> DocsNeed True
     KeepDocsAndCore -> DocsNeed True
     KeepCore -> DocsNeed False
+    KeepReadDocs -> DocsRead
 
 makeDocs :: DocsNeed -> Can.Module -> Either EDocs.Error (Maybe Docs.Module)
+makeDocs DocsRead modul =
+  Right (Just (Docs.fromModuleLenient modul))
 makeDocs (DocsNeed isNeeded) modul =
   if isNeeded
     then case Docs.fromModule modul of
@@ -961,17 +989,19 @@ makeDocs (DocsNeed isNeeded) modul =
       Left err -> Left err
     else Right Nothing
 
-finalizeDocs :: DocsGoal docs -> Map.Map ModuleName.Raw Result -> IO docs
-finalizeDocs goal results =
+finalizeDocs :: (Docs.Documentation -> Docs.Documentation) -> DocsGoal docs -> Map.Map ModuleName.Raw Result -> IO docs
+finalizeDocs targets goal results =
   case goal of
     KeepDocs ->
-      return $ Map.mapMaybe toDocs results
+      return $ targets $ Map.mapMaybe toDocs results
+    KeepReadDocs ->
+      return $ targets $ Map.mapMaybe toDocs results
     KeepDocsAndCore ->
-      return (Map.mapMaybe toDocs results, Map.elems (Map.mapMaybe toCore results))
+      return (targets (Map.mapMaybe toDocs results), Map.elems (Map.mapMaybe toCore results))
     KeepCore ->
       return (Map.elems (Map.mapMaybe toCore results))
     WriteDocs path ->
-      E.writeUgly path $ Docs.encode $ Map.mapMaybe toDocs results
+      E.writeUgly path $ Docs.encode $ targets $ Map.mapMaybe toDocs results
     IgnoreDocs ->
       return ()
 
@@ -1125,7 +1155,7 @@ crawlRootModule env mvar sources root =
     statusMVar <- newEmptyMVar
     statusDict <- takeMVar mvar
     putMVar mvar (Map.insert root statusMVar statusDict)
-    putMVar statusMVar =<< crawlRootModuleHelp env mvar sources (DocsNeed False) root
+    putMVar statusMVar =<< crawlRootModuleHelp env mvar sources noDocs root
     return (SInside root)
 
 -- CHECK ROOTS

@@ -42,7 +42,12 @@ data NameProblem
 data DefProblem
   = NoComment Name.Name A.Region
   | NoAnnotation Name.Name A.Region
-  | ClassNotDocumentable Name.Name A.Region
+  | -- | A written instance with no doc comment: its class, its type, and
+    -- the instance declaration (geng-lang @geng-doc.md@ Dgmk46).
+    InstanceNoComment Name.Name Name.Name A.Region
+  | -- | An abstract type that derives @Ord@ and whose doc comment has no
+    -- @Ordering:@ line (Dgmk46).
+    NoOrdering Name.Name A.Region
 
 -- TO REPORTS
 
@@ -203,21 +208,37 @@ toDefProblemReport source problem =
                 D.link "Note" "Read" "docs" "for more advice on writing great docs. There are a couple important tricks!"
               ]
           )
-    ClassNotDocumentable name region ->
-      Report.Report "CLASS IN DOCS" region [] $
+    InstanceNoComment className typeName region ->
+      Report.Report "NO DOCS" region [] $
+        Code.toSnippet
+          source
+          region
+          Nothing
+          ( D.reflow $
+              "This `"
+                <> Name.toChars className
+                <> "` instance for `"
+                <> Name.toChars typeName
+                <> "` does not have a documentation comment.",
+            D.reflow
+              "An instance someone wrote can mean anything its author chose, so a reader needs to\
+              \ be told what it does: what two values it calls equal, or what order it puts\
+              \ them in. Put a {-| -} comment just above the `instance` line."
+          )
+    NoOrdering typeName region ->
+      Report.Report "NO ORDERING" region [] $
         Code.toSnippet
           source
           region
           Nothing
           ( D.reflow $
               "The `"
-                <> Name.toChars name
-                <> "` class is exposed, and the documentation format has no\
-                   \ place to put a class yet.",
+                <> Name.toChars typeName
+                <> "` type derives `Ord`, and its documentation does not say what order that is.",
             D.reflow
-              "`classes.md` §2.4 makes a type's class set part of what a package publishes, so this\
-              \ is a docs format question rather than a missing case, and it is still open. Until it\
-              \ is settled a package that declares a class cannot generate docs."
+              "Its constructors are not exposed, so a reader cannot see the structure the derived\
+              \ order follows. Add a line to the type's documentation comment that starts with\
+              \ `Ordering:` and says it, such as `Ordering: earlier times are less.`"
           )
     NoAnnotation name region ->
       Report.Report "NO TYPE ANNOTATION" region [] $

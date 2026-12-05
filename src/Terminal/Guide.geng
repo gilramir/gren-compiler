@@ -1,0 +1,293 @@
+module Terminal.Guide exposing (Pages, answer, llm, load)
+
+{-| `geng help` (geng-lang `geng-doc.md` §DC17, §DC19, Dgmk53–Dgmk57): the
+pages of the guide, read from a `help` directory when they are asked for.
+`Terminal.Guide.load` reads them; `Main.findHelp` says where they are.
+
+`geng help` lists the topics, `geng help TOPIC` prints one, and
+`geng help hint NAME` prints a page an error message names. A page is
+markdown; on a terminal its headings and code are coloured and its fences
+dropped. A topic that does not exist lists the topics and exits 1.
+
+`geng help --llm` is the syntax summary (`help/llm.md`) with the index of
+the packages the project can reach put where it says `{{index}}`, as
+`geng doc` lists them, and after it the standard packages the project does
+not reach, with their summaries. Those come from the packages' manifests
+when the compiler is built (`Help.Standard`), not from `help/`.
+
+-}
+
+import Bytes
+import FileSystem
+import FileSystem.Path as Path exposing (Path)
+import Help.Standard as Standard
+import Json.Decode as Decode
+import Task exposing (Task)
+import Terminal.Doc as Doc exposing (Answer, Style(..))
+
+
+{-| A page: its file's name without `.md`, the paragraph after its
+`# Title` line, which the lists show beside the name, and its text. -}
+type alias Page =
+    { name : String
+    , summary : String
+    , text : String
+    }
+
+
+type alias Pages =
+    { topics : Array Page
+    , hints : Array Page
+    , llm : String
+    }
+
+
+{-| The topics in the order `geng help` lists them; any other page follows,
+by name. -}
+topicOrder : Array String
+topicOrder =
+    [ "language"
+    , "refinements"
+    , "ownership"
+    , "checks"
+    , "performance"
+    , "quadratic"
+    , "memory"
+    , "native"
+    , "profile"
+    ]
+
+
+{-| Every page in `dir`: the topics are its `.md` files but `llm.md`, the
+hints are `hint/`'s. A page that cannot be read fails the whole, with what
+could not be read and where the pages were looked for. -}
+load : FileSystem.Permission -> (Path -> String) -> Path -> Task String Pages
+load fs pathToString dir =
+    let
+        loaded =
+            Task.await (pagesIn fs dir) <| \topics ->
+            Task.await (pagesIn fs (Path.append (Path.fromPosixString "hint") dir)) <| \hints ->
+            Task.await (readText fs (Path.append (Path.fromPosixString "llm.md") dir)) <| \llmText ->
+                Task.succeed
+                    { topics = Array.sortBy (\p -> String.fromInt (100 + rank p.name) ++ p.name) topics
+                    , hints = Array.sortBy (\p -> p.name) hints
+                    , llm = llmText
+                    }
+    in
+    loaded
+        |> Task.mapError
+            (\error ->
+                String.join ""
+                    [ "geng help reads its pages from "
+                    , pathToString dir
+                    , ", and could not: "
+                    , FileSystem.errorToString error
+                    , "\n\nSet GENG_HELP to the help directory of a Geng install (lib/geng/help) or of the compiler's checkout."
+                    ]
+            )
+
+
+rank : String -> Int
+rank name =
+    Array.findFirst (\n -> n == name) topicOrder
+        |> Maybe.map (\found -> found.index)
+        |> Maybe.withDefault (Array.length topicOrder)
+
+
+pagesIn : FileSystem.Permission -> Path -> Task FileSystem.Error (Array Page)
+pagesIn fs dir =
+    FileSystem.listDirectory fs dir
+        |> Task.andThen
+            (\entries ->
+                entries
+                    |> Array.keepIf (\e -> isFile e.entityType && String.endsWith ".md" (Path.toPosixString e.path) && Path.toPosixString e.path /= "llm.md")
+                    |> Array.map
+                        (\e ->
+                            readText fs (Path.append e.path dir)
+                                |> Task.map (\text -> page (String.dropLast 3 (Path.toPosixString e.path)) text)
+                        )
+                    |> Task.sequence
+            )
+
+
+isFile : FileSystem.EntityType -> Bool
+isFile kind =
+    when kind is
+        FileSystem.File ->
+            True
+
+        FileSystem.Symlink ->
+            True
+
+        _ ->
+            False
+
+
+readText : FileSystem.Permission -> Path -> Task FileSystem.Error String
+readText fs path =
+    FileSystem.readFile fs path
+        |> Task.map (\bytes -> Bytes.toString bytes |> Maybe.withDefault "")
+
+
+page : String -> String -> Page
+page name text =
+    { name = name, summary = summaryOf text, text = text }
+
+
+{-| The first paragraph after the title line, its lines joined. -}
+summaryOf : String -> String
+summaryOf text =
+    String.lines text
+        |> Array.dropFirst 1
+        |> Array.foldl
+            (\line acc ->
+                if acc.done then
+                    acc
+
+                else if String.trim line == "" then
+                    { done = not (Array.isEmpty acc.words), words = acc.words }
+
+                else
+                    { done = False, words = Array.pushLast (String.trim line) acc.words }
+            )
+            { done = False, words = [] }
+        |> (\r -> String.join " " r.words)
+
+
+answer : Style -> Pages -> Array String -> Answer
+answer style pages topic =
+    when topic is
+        [] ->
+            { output = render style (topicList pages), status = 0 }
+
+        [ "hint" ] ->
+            { output = render style (hintList pages), status = 0 }
+
+        [ "hint", name ] ->
+            when Array.findFirst (\p -> p.name == name) pages.hints is
+                Just found ->
+                    { output = render style found.value.text, status = 0 }
+
+                Nothing ->
+                    { output = render style ("There is no hint named `" ++ name ++ "`.\n\n" ++ hintList pages), status = 1 }
+
+        [ name ] ->
+            when Array.findFirst (\p -> p.name == name) pages.topics is
+                Just found ->
+                    { output = render style found.value.text, status = 0 }
+
+                Nothing ->
+                    { output = render style ("There is no help topic `" ++ name ++ "`.\n\n" ++ topicList pages), status = 1 }
+
+        _ ->
+            { output = render style ("geng help takes one topic, or `hint` and a hint's name.\n\n" ++ topicList pages), status = 1 }
+
+
+topicList : Pages -> String
+topicList pages =
+    String.join ""
+        [ "# Geng help\n\n"
+        , "`geng help TOPIC` prints one of these:\n\n"
+        , String.join "" (Array.map item pages.topics)
+        , "- `hint NAME`: a page an error message names: "
+        , String.join ", " (Array.map (\p -> p.name) pages.hints)
+        , ".\n\n"
+        , "`geng help --llm` prints what a language model should read first: the syntax in brief, every package the project can reach and its modules, and how to find more.\n\n"
+        , "`geng doc NAME` shows a package's, a module's or a name's documentation, and `geng doc --search WORD` finds a name. Every command takes `--help`.\n"
+        ]
+
+
+hintList : Pages -> String
+hintList pages =
+    String.join ""
+        [ "# Hints\n\n"
+        , "`geng help hint NAME` prints one of these:\n\n"
+        , String.join "" (Array.map item pages.hints)
+        ]
+
+
+item : Page -> String
+item p =
+    "- `" ++ p.name ++ "`: " ++ p.summary ++ "\n"
+
+
+{-| `geng help --llm`, from the lookup `geng doc` reads: `scope` and `text` are
+what `Terminal.Doc.answer` takes. -}
+llm : Style -> Pages -> { direct : Array String, inProject : Bool } -> String -> Answer
+llm style pages scope text =
+    let
+        index =
+            Doc.answer Markdown scope { names = [], search = Nothing } text
+
+        reached =
+            Decode.decodeString
+                (Decode.field "packages" (Decode.array (Decode.field "name" Decode.string)))
+                text
+                |> Result.withDefault []
+
+        others =
+            Array.keepIf (\p -> not (Array.member p.name reached)) Standard.packages
+
+        rest =
+            if Array.isEmpty others then
+                ""
+
+            else
+                String.join ""
+                    [ "\n## The standard packages this project does not reach\n\n"
+                    , if scope.inProject then
+                        "`geng package install NAME` adds one; `geng doc` can then show it.\n\n"
+
+                      else
+                        "Outside a project only `core` can be shown; in a project that depends on one, `geng doc` shows it.\n\n"
+                    , String.join "" (Array.map (\p -> "- " ++ p.name ++ ": " ++ p.summary ++ "\n") others)
+                    ]
+
+        whole =
+            String.replace "{{index}}" (String.trimRight index.output ++ "\n" ++ rest) pages.llm
+    in
+    { output = render style whole, status = index.status }
+
+
+{-| A page of markdown as `style` shows it: as it is, or on a terminal with
+headings and code coloured and the code fences left out. -}
+render : Style -> String -> String
+render style text =
+    when style is
+        Terminal ->
+            String.lines text
+                |> Array.foldl
+                    (\line acc ->
+                        if String.startsWith "```" (String.trimLeft line) then
+                            { lines = acc.lines, inCode = not acc.inCode }
+
+                        else if acc.inCode then
+                            { lines = Array.pushLast ("    \u{001B}[36m" ++ line ++ "\u{001B}[0m") acc.lines, inCode = True }
+
+                        else if String.startsWith "#" line then
+                            { lines = Array.pushLast ("\u{001B}[1;32m" ++ String.trimLeft (String.dropFirst (headingDepth line) line) ++ "\u{001B}[0m") acc.lines, inCode = False }
+
+                        else
+                            { lines = Array.pushLast line acc.lines, inCode = False }
+                    )
+                    { lines = [], inCode = False }
+                |> (\done -> String.join "\n" done.lines)
+                |> (\shown -> String.trimRight shown ++ "\n")
+
+        _ ->
+            String.trimRight text ++ "\n"
+
+
+headingDepth : String -> Int
+headingDepth line =
+    String.foldl
+        (\c acc ->
+            if acc.counting && c == '#' then
+                { n = acc.n + 1, counting = True }
+
+            else
+                { n = acc.n, counting = False }
+        )
+        { n = 0, counting = True }
+        line
+        |> (\r -> r.n)

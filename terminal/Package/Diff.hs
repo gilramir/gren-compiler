@@ -15,6 +15,7 @@ import Data.Map qualified as Map
 import Data.Maybe qualified as Maybe
 import Data.Name qualified as Name
 import Data.NonEmptyList qualified as NE
+import Core.Target qualified as Target
 import Deps.Diff (Changes (..), ModuleChanges (..), PackageChanges (..))
 import Deps.Diff qualified as DD
 import Deps.Refinements qualified as Refinements
@@ -145,7 +146,7 @@ chunkToDoc (Chunk title magnitude details) =
         ]
 
 changesToChunk :: L.Localizer -> (Name.Name, ModuleChanges) -> Chunk
-changesToChunk localizer (name, changes@(ModuleChanges unions aliases values binops verdicts)) =
+changesToChunk localizer (name, changes@(ModuleChanges unions aliases values binops verdicts lost gained)) =
   let magnitude =
         DD.moduleChangeMagnitude changes
 
@@ -166,8 +167,23 @@ changesToChunk localizer (name, changes@(ModuleChanges unions aliases values bin
             Maybe.catMaybes $
               [ changesToDoc "Added" unionAdd aliasAdd valueAdd binopAdd,
                 changesToDoc "Removed" unionRemove aliasRemove valueRemove binopRemove,
-                changesToDoc "Changed" unionChange aliasChange valueChange binopChange
+                changesToDoc "Changed" unionChange aliasChange valueChange binopChange,
+                targetsDoc "No longer builds for" "A program that uses this module and is built for one of these is now refused (geng-doc.md Dgmk49)." lost,
+                targetsDoc "Now builds for" "A program that uses this module can now be built for these too." gained
               ]
+
+-- | A module's targets lost or gained (geng-lang @geng-doc.md@ §DC13).
+targetsDoc :: String -> String -> [Target.Target] -> Maybe D.Doc
+targetsDoc title why targets =
+  if null targets
+    then Nothing
+    else
+      Just $
+        D.vcat
+          [ D.fromChars (title ++ ":"),
+            D.indent 4 (D.fromChars (List.intercalate ", " (map Target.toChars targets))),
+            D.indent 4 (D.reflow why)
+          ]
 
 changesToDocTriple :: (k -> v -> D.Doc) -> Changes k v -> ([D.Doc], [D.Doc], [D.Doc])
 changesToDocTriple entryToDoc (Changes added changed removed) =
@@ -237,10 +253,19 @@ aliasToDoc localizer name (Docs.Alias _ tvars tipe named elements) =
       "--" <+> D.fromName field <+> "element" <+> D.fromName element <+> "where" <+> D.fromChars source
 
 valueToDoc :: L.Localizer -> Name.Name -> Docs.Value -> D.Doc
-valueToDoc localizer name (Docs.Value _ tipe named facts) =
+valueToDoc localizer name (Docs.Value _ tipe named facts context) =
   D.vcat $
-    D.hang 4 (D.sep [D.fromName name <+> ":", signatureDoc localizer named tipe])
+    D.hang 4 (D.sep [D.fromName name <+> ":", contextDoc context <> signatureDoc localizer named tipe])
       : map (\fact -> D.indent 4 ("--" <+> D.fromChars (Docs.factWords fact))) facts
+
+-- | A signature's class constraints as written before it, @Basics.Ord a => @,
+-- or nothing (geng-lang @geng-doc.md@ §DC4).
+contextDoc :: Docs.Context -> D.Doc
+contextDoc context =
+  case context of
+    [] -> D.empty
+    [(cls, var)] -> D.fromName cls <+> D.fromName var <+> "=> "
+    _ -> "(" <> mconcat (List.intersperse ", " [D.fromName cls <+> D.fromName var | (cls, var) <- context]) <> ") => "
 
 -- | A value's type with the names its signature gives, each with its
 -- predicate, as written (geng-lang @m4-refine.md@ §RF29, D854): what a caller
@@ -291,8 +316,8 @@ signatureDoc localizer named =
         _ -> [tipe]
 
 binopToDoc :: L.Localizer -> Name.Name -> Docs.Binop -> D.Doc
-binopToDoc localizer name (Docs.Binop _ tipe associativity (Docs.Precedence n)) =
-  "(" <> D.fromName name <> ")" <+> ":" <+> typeDoc localizer tipe <> D.black details
+binopToDoc localizer name (Docs.Binop _ tipe associativity (Docs.Precedence n) context _) =
+  "(" <> D.fromName name <> ")" <+> ":" <+> contextDoc context <> typeDoc localizer tipe <> D.black details
   where
     details =
       "    (" <> D.fromName assoc <> "/" <> D.fromInt n <> ")"

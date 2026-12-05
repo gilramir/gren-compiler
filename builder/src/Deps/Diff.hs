@@ -18,6 +18,7 @@ import Data.List qualified as List
 import Data.Map qualified as Map
 import Data.Name qualified as Name
 import Data.Set qualified as Set
+import Core.Target qualified as Target
 import Gren.Compiler.Type qualified as Type
 import Gren.Docs qualified as Docs
 import Gren.Magnitude qualified as M
@@ -39,7 +40,13 @@ data ModuleChanges = ModuleChanges
     _binops :: Changes Name.Name Docs.Binop,
     -- | The verdict on each changed value whose erased type is the same and
     -- whose refinements are not (D855). A changed value not here is MAJOR.
-    _valueVerdicts :: Map.Map Name.Name Verdict
+    _valueVerdicts :: Map.Map Name.Name Verdict,
+    -- | The targets a program that uses the module could be built for and no
+    -- longer can, and the ones it now can (geng-lang @geng-doc.md@ §DC13,
+    -- Dgmk49): a lost one is MAJOR, a gained one MINOR. Both empty when
+    -- either version's documentation has no targets.
+    _targetsLost :: [Target.Target],
+    _targetsGained :: [Target.Target]
   }
 
 -- | What the refinement checker says of a value whose erased type did not
@@ -61,7 +68,7 @@ instance Semigroup Verdict where
 -- parameter it is left out, so that @takes@ to @hands@ is a @takes@ lost
 -- (MINOR) and @hands@ to @takes@ one gained (MAJOR).
 ownershipVerdict :: Docs.Value -> Docs.Value -> Verdict
-ownershipVerdict (Docs.Value _ oldType _ oldFacts) (Docs.Value _ newType _ newFacts) =
+ownershipVerdict (Docs.Value _ oldType _ oldFacts _) (Docs.Value _ newType _ newFacts _) =
   let renamed = Map.fromList (maybe [] id (diffType oldType newType))
       rename fact =
         case fact of
@@ -124,14 +131,14 @@ type Verdicts =
 refinementCandidates :: Docs.Documentation -> Docs.Documentation -> [(ModuleName.Raw, Name.Name)]
 refinementCandidates oldDocs newDocs =
   [ (home, name)
-  | (home, (Docs.Module _ _ _ _ oldValues _ _, Docs.Module _ _ _ _ newValues _ _)) <- Map.toList (Map.intersectionWith (,) oldDocs newDocs),
+  | (home, (Docs.Module _ _ _ _ oldValues _ _ _ _ _, Docs.Module _ _ _ _ newValues _ _ _ _ _)) <- Map.toList (Map.intersectionWith (,) oldDocs newDocs),
     (name, (old, new)) <- Map.toList (Map.intersectionWith (,) oldValues newValues),
     isEquivalentValue old new,
     not (sameNamed old new)
   ]
 
 sameNamed :: Docs.Value -> Docs.Value -> Bool
-sameNamed (Docs.Value _ _ n1 _) (Docs.Value _ _ n2 _) =
+sameNamed (Docs.Value _ _ n1 _ _) (Docs.Value _ _ n2 _ _) =
   map key (filter refines n1) == map key (filter refines n2)
   where
     key (Docs.Named path name source _) = (path, name, source)
@@ -169,7 +176,7 @@ diff verdicts oldDocs newDocs =
         (Map.keys removed)
 
 diffModule :: Verdicts -> ModuleName.Raw -> (Docs.Module, Docs.Module) -> ModuleChanges
-diffModule verdicts home (Docs.Module _ _ u1 a1 v1 b1 m1, Docs.Module _ _ u2 a2 v2 b2 m2) =
+diffModule verdicts home (Docs.Module _ _ u1 a1 v1 b1 m1 _ _ t1, Docs.Module _ _ u2 a2 v2 b2 m2 _ _ t2) =
   let verdictOf name old new
         | not (isEquivalentValue old new) = Nothing
         | otherwise =
@@ -192,12 +199,21 @@ diffModule verdicts home (Docs.Module _ _ u1 a1 v1 b1 m1, Docs.Module _ _ u2 a2 
 
       valueVerdicts =
         Map.mapMaybeWithKey (\name (old, new) -> verdictOf name old new) (_changed values)
+
+      (lost, gained) =
+        case (t1, t2) of
+          (Just (Docs.Targets old _), Just (Docs.Targets new _)) ->
+            (old List.\\ new, new List.\\ old)
+          _ ->
+            ([], [])
    in ModuleChanges
         (getChanges isEquivalentUnion u1 u2)
         (getChanges isEquivalentAlias a1 a2)
         values
         (getChanges isEquivalentBinop b1 b2)
         valueVerdicts
+        lost
+        gained
 
 getChangesWithKey :: (Ord k) => (k -> v -> v -> Bool) -> Map.Map k v -> Map.Map k v -> Changes k v
 getChangesWithKey isEquivalent old new =
@@ -259,14 +275,30 @@ namedKey (Docs.Named _ name source _) =
   (name, source)
 
 isEquivalentValue :: Docs.Value -> Docs.Value -> Bool
-isEquivalentValue (Docs.Value c1 t1 _ _) (Docs.Value c2 t2 _ _) =
+isEquivalentValue (Docs.Value c1 t1 _ _ x1) (Docs.Value c2 t2 _ _ x2) =
   isEquivalentAlias (Docs.Alias c1 [] t1 [] []) (Docs.Alias c2 [] t2 [] [])
+    && sameContext t1 t2 x1 x2
 
 isEquivalentBinop :: Docs.Binop -> Docs.Binop -> Bool
-isEquivalentBinop (Docs.Binop c1 t1 a1 p1) (Docs.Binop c2 t2 a2 p2) =
+isEquivalentBinop (Docs.Binop c1 t1 a1 p1 x1 _) (Docs.Binop c2 t2 a2 p2 x2 _) =
   isEquivalentAlias (Docs.Alias c1 [] t1 [] []) (Docs.Alias c2 [] t2 [] [])
+    && sameContext t1 t2 x1 x2
     && a1 == a2
     && p1 == p2
+
+-- | Whether two signatures ask the same of their type variables (geng-lang
+-- @geng-doc.md@ §DC4): the old context, with each variable renamed as the
+-- types say it was, is the new one. A constraint added asks more of a
+-- caller, one removed less, and either is a change; until the documentation
+-- carried contexts, adding @Ord a =>@ to a signature was not seen at all.
+sameContext :: Type.Type -> Type.Type -> Docs.Context -> Docs.Context -> Bool
+sameContext t1 t2 old new =
+  case diffType t1 t2 of
+    Nothing ->
+      False
+    Just pairs ->
+      let renamed = Map.fromList pairs
+       in Set.fromList [(cls, Map.findWithDefault var var renamed) | (cls, var) <- old] == Set.fromList new
 
 -- DIFF TYPES
 
@@ -384,13 +416,19 @@ toMagnitude (PackageChanges added changed removed) =
    in maximum (addMag : removeMag : changeMags)
 
 moduleChangeMagnitude :: ModuleChanges -> M.Magnitude
-moduleChangeMagnitude (ModuleChanges unions aliases values binops verdicts) =
+moduleChangeMagnitude (ModuleChanges unions aliases values binops verdicts lost gained) =
   maximum
     [ unionChangeMagnitude unions,
       changeMagnitude aliases,
       valueChangeMagnitude values verdicts,
-      changeMagnitude binops
+      changeMagnitude binops,
+      targetsMagnitude
     ]
+  where
+    targetsMagnitude
+      | not (null lost) = M.MAJOR
+      | not (null gained) = M.MINOR
+      | otherwise = M.PATCH
 
 -- | A changed value is MAJOR unless the refinement checker's verdict on it
 -- says less (D855).

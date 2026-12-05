@@ -124,7 +124,7 @@ diffToReport diff =
         [ D.indent 4 $ D.red $ D.fromChars $ Pkg.toChars pkg,
           "Maybe you want one of these instead?",
           D.indent 4 $ D.dullyellow $ D.vcat $ map (D.fromChars . Pkg.toChars) suggestions,
-          "But check <https://packages.gren-lang.org> to see all possibilities!"
+          "geng doc lists every package this project can reach."
         ]
     DiffUnknownVersion _pkg vsn realVersions ->
       Help.docReport
@@ -213,8 +213,10 @@ bumpToReport bump =
               "find",
               "that",
               "version",
-              "on",
-              "<https://packages.gren-lang.org>.",
+              "among",
+              "its",
+              "published",
+              "versions.",
               "That",
               "means",
               "there",
@@ -429,7 +431,7 @@ validateToReport validate =
               "version",
               "for",
               "all",
-              "Gren",
+              "Geng",
               "packages."
             ]
         ]
@@ -477,7 +479,7 @@ validateToReport validate =
               "From",
               "there,",
               "have",
-              "Gren",
+              "Geng",
               "bump",
               "the",
               "version",
@@ -486,7 +488,7 @@ validateToReport validate =
             ],
           D.indent 4 $ D.green "geng bump",
           D.reflow $
-            "If you want more insight on the API changes Gren detects, you\
+            "If you want more insight on the API changes Geng detects, you\
             \ can run `geng diff` at this point as well."
         ]
     ValidateBadBump old new magnitude realNew realMagnitude ->
@@ -610,7 +612,7 @@ validateToReport validate =
       Help.report
         "NO LICENSE FILE"
         (Just "LICENSE")
-        "By making a package available you are inviting the Gren community to build\
+        "By making a package available you are inviting the Geng community to build\
         \ upon your work. But without knowing your license, we have no idea if\
         \ that is legal!"
         [ D.reflow $
@@ -830,7 +832,11 @@ data DetailsBadDep
 -- | A package whose declared @target@ is not what its externs serve (D50,
 -- D318): the package, what it declares, what is derived, and for each target
 -- it declares and does not serve, the modules that are why.
-data TargetDrift = TargetDrift Pkg.Name (Set.Set Target.Target) (Set.Set Target.Target) [(Target.Target, [Target.Refusal])]
+data TargetDrift
+  = TargetDrift Pkg.Name (Set.Set Target.Target) (Set.Set Target.Target) [(Target.Target, [Target.Refusal])]
+  | -- | A package that declares no @target@ and whose externs serve less than
+    -- its runtime, named, implies (geng-lang @geng-doc.md@ Dgmk48).
+    TargetUndeclared Pkg.Name String (Set.Set Target.Target) (Set.Set Target.Target) [(Target.Target, [Target.Refusal])]
 
 toDetailsReport :: Details -> Help.Report
 toDetailsReport details =
@@ -849,8 +855,8 @@ toDetailsReport details =
                      \ trying to build again. That will work if some cached files got corrupted\
                      \ somehow.",
               D.reflow $
-                "If that does not work, go to https://gren-lang.org/community and ask for\
-                \ help. This is a weird case!"
+                "If that does not work, open an issue at https://github.com/geng-language/geng.\
+                \ This is a weird case!"
             ]
         d : _ ->
           case d of
@@ -877,9 +883,8 @@ toDetailsReport details =
                 "I ran into a compilation error when trying to build the following package:"
                 [ D.indent 4 $ D.red $ D.fromChars $ Pkg.toChars pkg ++ " " ++ V.toChars vsn,
                   D.reflow
-                    "This package contains kernel code which has not been signed by Gren's core\
-                    \ team. Kernel code can violate all the guarantees that Gren\
-                    \ provide, and is therefore carefully managed.",
+                    "This package contains kernel code, which Geng does not have: a package\
+                    \ reaches its platform through @extern.",
                   D.toSimpleNote $
                     "To help with the root problem, please report this to the package author."
                 ]
@@ -887,6 +892,36 @@ toDetailsReport details =
 -- TARGETS
 
 targetDriftReport :: TargetDrift -> Help.Report
+targetDriftReport (TargetUndeclared pkg runtime implied derived refused) =
+  Help.report
+    "TARGET NOT DECLARED"
+    Nothing
+    ( "The geng.toml of "
+        ++ Pkg.toChars pkg
+        ++ " says its runtime is "
+        ++ runtime
+        ++ ", which builds for "
+        ++ (if implied == Target.everything then "every target" else targetsToChars implied)
+        ++ ", and its externs serve "
+        ++ targetsToChars derived
+        ++ "."
+    )
+    ( [ D.indent 4 $
+          D.vcat $
+            concat
+              [ D.fromChars (Target.toChars target ++ " is not served by:") : map (D.indent 4 . refusalDoc) refusals
+              | (target, refusals) <- refused
+              ]
+      | not (null refused)
+      ]
+        ++ [ D.reflow $
+               "A reader of the manifest would take the package to build wherever its runtime does. Write\
+               \ target = "
+                 ++ targetsToToml derived
+                 ++ " under [platform], so that it says what the externs serve and has it checked\
+                    \ (geng-doc.md Dgmk48, packaging.md K3)."
+           ]
+    )
 targetDriftReport (TargetDrift pkg declared derived refused) =
   Help.report
     "TARGET DOES NOT MATCH THE EXTERNS"
@@ -1036,7 +1071,7 @@ makeToReport make =
       Help.report
         "NO geng.toml FILE"
         Nothing
-        "It looks like you are starting a new Gren project. Very exciting! Try running:"
+        "It looks like you are starting a new Geng project. Very exciting! Try running:"
         [ D.indent 4 $ D.green $ "geng init",
           D.reflow $
             "It will help you get set up. It is really simple!"
@@ -1068,7 +1103,7 @@ makeToReport make =
             \ from your `geng make` command.",
           D.reflow $
             "Your project is a `[package]` in your `geng.toml`. This means that your project\
-            \ is meant to be used as a Gren package and cannot be compiled to any kind of output. Instead, it's \
+            \ is meant to be used as a Geng package and cannot be compiled to any kind of output. Instead, it's \
             \ meant to be consumed in its source form by another package or application. If you want to test your \
             \ package with an application, simply create a separate project of type `application` and include this \
             \ project in the `source-directories` of the application's `geng.toml`."
@@ -1105,7 +1140,7 @@ makeToReport make =
             \ these modules from your `geng make` command or remove the main functions from the mentioned modules.",
           D.reflow $
             "Your project is a `[package]` in your `geng.toml`. This means that your project\
-            \ is meant to be used as a Gren package and cannot be compiled to any kind of output. Instead, it's \
+            \ is meant to be used as a Geng package and cannot be compiled to any kind of output. Instead, it's \
             \ meant to be consumed in its source form by another package or application. If you want to test your\
             \ package with an application, simply create a separate project of type `application` and include this\
             \ project in the `source-directories` of the application's `geng.toml`."
@@ -1122,8 +1157,7 @@ makeToReport make =
               D.indent 4 $ D.green "geng make This That"
             ],
           D.reflow $
-            "I recommend reading through https://gren-lang.org/learn for guidance on what to\
-            \ actually put in those files!"
+            "geng help language shows what to actually put in those files."
         ]
     MakePkgNeedsExposing ->
       Help.report
@@ -1248,7 +1282,7 @@ makeToReport make =
               "that",
               "embeds",
               "multiple",
-              "Gren",
+              "Geng",
               "nodes.",
               "The",
               "generated",
@@ -1299,7 +1333,7 @@ makeToReport make =
             "NO MAIN"
             Nothing
             ( "When producing a JS file, I require that the given file has a `main` value. That\
-              \ way Gren."
+              \ way Geng."
                 ++ ModuleName.toChars m
                 ++ ".init() is definitely defined in the\
                    \ resulting file!"
@@ -1324,7 +1358,7 @@ makeToReport make =
             "NO MAIN"
             Nothing
             ( "When producing a JS file, I require that given files all have `main` values.\
-              \ That way functions like Gren."
+              \ That way functions like Geng."
                 ++ ModuleName.toChars m
                 ++ ".init() are\
                    \ definitely defined in the resulting file. I am missing `main` values in:"
@@ -1407,8 +1441,7 @@ toProjectProblemReport projectProblem =
         [ D.indent 4 $ D.red $ D.fromChars path,
           D.reflow $ "Is there a typo?",
           D.toSimpleNote $
-            "If you are just getting started, try working through the examples in the\
-            \ official guide https://gren-lang.org/learn to get an idea of the kinds of things\
+            "If you are just getting started, geng help language shows the kinds of things\
             \ that typically go in a src/Main.geng file."
         ]
     BP_WithBadExtension path ->
@@ -1724,22 +1757,12 @@ toGenerateReport problem =
         [ D.indent 4 $ D.red $ D.vcat $ map (D.fromChars . ModuleName.toChars) (m : ms),
           D.reflow "But the --optimize flag only works if all `Debug` functions are removed!",
           D.toSimpleNote $
-            "The issue is that --optimize strips out info needed by `Debug` functions.\
-            \ Here are two examples:",
-          D.indent 4 $
-            D.reflow $
-              "(1) It shortens record field names. This makes the generated JavaScript\
-              \ smaller, but `Debug.toString` cannot know the real field names anymore.",
-          D.indent 4 $
-            D.reflow $
-              "(2) Values like `type Height = Height Float` are unboxed. This reduces\
-              \ allocation, but it also means that `Debug.toString` cannot tell if it is\
-              \ looking at a `Height` or `Float` value.",
-          D.reflow $
-            "There are a few other cases like that, and it will be much worse once we start\
-            \ inlining code. That optimization could move `Debug.log` and `Debug.todo` calls,\
-            \ resulting in unpredictable behavior. I hope that clarifies why this restriction\
-            \ exists!"
+            "`Debug.log` and `Debug.todo` are impure functions typed as pure ones. An\
+            \ optimized build is free to move a pure call out of a loop, run it once\
+            \ instead of many times, or delete it, so in an optimized build they would\
+            \ stop working in exactly the places you reach for them. Remove them, or use\
+            \ `inspect`, which is pure and works everywhere.",
+          D.link "Hint" "Read" "optimize" "for more."
         ]
 
 -- CORRUPT CACHE

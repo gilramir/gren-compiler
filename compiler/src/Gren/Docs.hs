@@ -9,10 +9,17 @@ module Gren.Docs
   ( Documentation,
     Module (..),
     fromModule,
+    fromModuleLenient,
     Union (..),
     Alias (..),
     Value (..),
     Named (..),
+    Class (..),
+    Instance (..),
+    Origin (..),
+    Context,
+    Targets (..),
+    withTargets,
     Fact (..),
     factFromToken,
     factKey,
@@ -30,6 +37,8 @@ where
 import AST.Canonical qualified as Can
 import AST.Source qualified as Src
 import AST.Utils.Binop qualified as Binop
+import Core.AST qualified as Core
+import Core.Target qualified as Target
 import Data.Coerce qualified as Coerce
 import Data.List qualified as List
 import Data.Map ((!))
@@ -45,6 +54,7 @@ import Foreign.Ptr (Ptr, plusPtr)
 import Gren.Compiler.Type qualified as Type
 import Gren.Compiler.Type.Extract qualified as Extract
 import Gren.ModuleName qualified as ModuleName
+import Gren.Package qualified as Pkg
 import Json.Decode qualified as D
 import Json.Encode ((==>))
 import Json.Encode qualified as E
@@ -75,10 +85,84 @@ data Module = Module
     -- its text, so @geng package diff@ holds the measure's own text to the
     -- old version's, a change to which changes what the refinement means
     -- (review-2026-11-21 R17).
-    _measures :: Map.Map Name.Name String
+    _measures :: Map.Map Name.Name String,
+    -- | Each exposed class (geng-lang @geng-doc.md@ Dgmk43).
+    _classes :: Map.Map Name.Name Class,
+    -- | The instances this module declares that a reader of the package can
+    -- meet: each one whose type another module declares, or this module
+    -- exposes, and whose class is not one this module keeps to itself
+    -- (Dgmk43, Dgmk46). In 'Can.InstanceKey' order.
+    _instances :: [Instance],
+    -- | The targets a program that uses this module can be built for, and the
+    -- modules that limit them (geng-lang @geng-doc.md@ §DC13, Dgmk47).
+    -- 'Nothing' until the build fills it in from Core ('withTargets'), and in
+    -- a @docs.json@ written before there was the field.
+    _targets :: Maybe Targets
   }
 
+-- | What 'Target.refusals' would say of a build that names this module: the
+-- targets every module it reaches serves (F1, D320: the module, not the
+-- value, is what a build is refused for), and the modules other than itself
+-- that serve fewer than every target, which are why when it serves fewer
+-- than its own externs do.
+data Targets = Targets
+  { _served :: [Target.Target],
+    _limitedBy :: [ModuleName.Canonical]
+  }
+  deriving (Eq)
+
+-- | Each module's targets, from the Core of the package's own modules and of
+-- its dependencies (Dgmk47): a module serves what every module
+-- 'Target.reached' from it serves.
+withTargets :: Pkg.Name -> Map.Map ModuleName.Canonical Core.Module -> Documentation -> Documentation
+withTargets pkg cores =
+  Map.mapWithKey $ \name modul ->
+    let home = ModuleName.Canonical pkg name
+        reached = Target.reached cores [home]
+        served = Target.packageTargets reached
+        limiting =
+          [ other
+          | (other, core) <- Map.toAscList reached,
+            other /= home,
+            Target.moduleTargets core /= Target.everything
+          ]
+     in if Map.member home cores
+          then modul {_targets = Just (Targets (Set.toAscList served) limiting)}
+          else modul
+
 type Comment = Json.String
+
+-- | A signature's or an instance's class constraints, each a class by its
+-- public name and the variable it constrains: @[("Basics.Ord", "a")]@ for
+-- @Ord a =>@ (geng-lang @geng-doc.md@ §DC4).
+type Context = [(Name.Name, Name.Name)]
+
+-- | An exposed class: its comment, its parameter, and each method with its
+-- signature (Dgmk43). A method has no comment of its own; the class's
+-- describes them.
+data Class = Class Comment Name.Name [(Name.Name, Type.Type)]
+
+-- | An instance a reader can meet: its class by public name, the type it is
+-- for, its context, how it came to be, and its words (Dgmk46). A written
+-- instance's are its doc comment; a @\@derive(Ord)@ instance's are its
+-- type's @Ordering:@ line; the others have none.
+data Instance = Instance
+  { _instClass :: Name.Name,
+    _instType :: Type.Type,
+    _instContext :: Context,
+    _instOrigin :: Origin,
+    _instComment :: Maybe Comment
+  }
+
+-- | How an instance came to be (Dgmk46): a transparent type's structural one
+-- (D139), which says nothing the type's structure does not; one @\@derive@
+-- asked for on an abstract type, structural over what the reader cannot see;
+-- or one its author wrote.
+data Origin
+  = Implicit
+  | Derive
+  | Written
+  deriving (Eq)
 
 -- | A type alias: its comment, variables and body with any name taken off,
 -- and the name and predicate of a refined alias (geng-lang @m4-refine.md@
@@ -98,8 +182,9 @@ data Union = Union Comment [Name.Name] [(Name.Name, [Type.Type])] Bool [(Name.Na
 
 -- | An exposed value: its comment, its type with every refinement erased, and
 -- the names its signature gives, each with its predicate as written, empty when
--- it names nothing (geng-lang @m4-refine.md@ §RF29, D854).
-data Value = Value Comment Type.Type [Named] [Fact]
+-- it names nothing (geng-lang @m4-refine.md@ §RF29, D854), its ownership facts,
+-- and its signature's class constraints (geng-lang @geng-doc.md@ §DC4).
+data Value = Value Comment Type.Type [Named] [Fact] Context
 
 -- | What an exposed function's callers' checks read of it (geng-lang
 -- @m4-own.md@ §OW33, D970–D974): the ownership checker's @I@ line, each fact
@@ -213,7 +298,7 @@ withFacts package lns docs =
             pkg == package
           ]
       addTo home m =
-        m {_values = Map.mapWithKey (\name (Value c t n f) -> Value c t n (Map.findWithDefault f (home, name) facts)) (_values m)}
+        m {_values = Map.mapWithKey (\name (Value c t n f x) -> Value c t n (Map.findWithDefault f (home, name) facts) x) (_values m)}
    in Map.mapWithKey addTo docs
 
 -- | A name a signature gives an argument or its result, where in the type it is
@@ -228,7 +313,11 @@ data Named = Named
     _namedTaken :: Bool
   }
 
-data Binop = Binop Comment Type.Type Binop.Associativity Binop.Precedence
+-- | An operator: its comment, type, associativity and precedence, its type's
+-- class constraints, and the class method it names, by the class's public
+-- name and the method's, when it names one (geng-lang @geng-doc.md@ §DC3):
+-- @(+)@ is @Basics.Num@'s @add@, whose words are the class's.
+data Binop = Binop Comment Type.Type Binop.Associativity Binop.Precedence Context (Maybe (Name.Name, Name.Name))
 
 -- JSON
 
@@ -240,7 +329,7 @@ encode docs =
    in E.object $ Map.foldrWithKey moduleFolder [] docs
 
 encodeModule :: Module -> E.Value
-encodeModule (Module name comment unions aliases values binops measures) =
+encodeModule (Module name comment unions aliases values binops measures classes instances targets) =
   E.object $
     [ "name" ==> ModuleName.encode name,
       "comment" ==> E.string comment,
@@ -250,6 +339,9 @@ encodeModule (Module name comment unions aliases values binops measures) =
       "binops" ==> E.list encodeBinop (Map.toList binops)
     ]
       ++ ["measures" ==> E.list encodeMeasure (Map.toList measures) | not (Map.null measures)]
+      ++ ["classes" ==> E.list encodeClass (Map.toList classes) | not (Map.null classes)]
+      ++ ["instances" ==> E.list encodeInstance instances | not (null instances)]
+      ++ maybe [] encodeTargets targets
   where
     encodeMeasure (measure, source) =
       E.object ["name" ==> E.name measure, "source" ==> E.chars source]
@@ -279,9 +371,103 @@ moduleDecoder =
     <*> D.field "values" (dictDecoder value)
     <*> D.field "binops" (dictDecoder binop)
     <*> D.oneOf [D.field "measures" (Map.fromList <$> D.list measureDecoder), pure Map.empty]
+    <*> D.oneOf [D.field "classes" (dictDecoder classDecoder), pure Map.empty]
+    <*> D.oneOf [D.field "instances" (D.list instanceDecoder), pure []]
+    <*> D.oneOf [Just <$> targetsDecoder, pure Nothing]
   where
     measureDecoder =
       (,) <$> D.field "name" nameDecoder <*> D.field "source" (Json.toChars <$> D.string)
+
+-- TARGETS JSON
+
+-- | @"targets": ["js", "wasm"]@, and @"limitedBy"@ only when another module
+-- limits them: each by its package and its name, since two packages can
+-- expose one name (§DC8).
+encodeTargets :: Targets -> [(Json.String, E.Value)]
+encodeTargets (Targets served limiting) =
+  ("targets" ==> E.list (E.chars . Target.toChars) served)
+    : ["limitedBy" ==> E.list encodeCanonical limiting | not (null limiting)]
+  where
+    encodeCanonical (ModuleName.Canonical pkg name) =
+      E.object ["package" ==> Pkg.encode pkg, "module" ==> ModuleName.encode name]
+
+targetsDecoder :: D.Decoder Error Targets
+targetsDecoder =
+  Targets
+    <$> D.field "targets" (D.list targetDecoder)
+    <*> D.oneOf [D.field "limitedBy" (D.list canonicalDecoder), pure []]
+  where
+    targetDecoder =
+      do
+        chars <- Json.toChars <$> D.string
+        maybe (D.failure BadModuleName) pure (Target.fromChars chars)
+    canonicalDecoder =
+      ModuleName.Canonical
+        <$> D.field "package" (D.mapError (const BadModuleName) Pkg.decoder)
+        <*> D.field "module" moduleNameDecoder
+
+-- CLASS AND INSTANCE JSON
+
+encodeClass :: (Name.Name, Class) -> E.Value
+encodeClass (name, Class comment param methods) =
+  E.object
+    [ "name" ==> E.name name,
+      "comment" ==> E.string comment,
+      "param" ==> E.name param,
+      "methods" ==> E.list (\(m, t) -> E.object ["name" ==> E.name m, "type" ==> Type.encode t]) methods
+    ]
+
+classDecoder :: D.Decoder Error Class
+classDecoder =
+  Class
+    <$> D.field "comment" D.string
+    <*> D.field "param" nameDecoder
+    <*> D.field "methods" (D.list ((,) <$> D.field "name" nameDecoder <*> D.field "type" typeDecoder))
+
+encodeInstance :: Instance -> E.Value
+encodeInstance (Instance cls tipe context origin comment) =
+  E.object $
+    [ "class" ==> E.name cls,
+      "type" ==> Type.encode tipe,
+      "origin" ==> E.chars (originText origin)
+    ]
+      ++ ["context" ==> encodeContext context | not (null context)]
+      ++ ["comment" ==> E.string c | Just c <- [comment]]
+
+instanceDecoder :: D.Decoder Error Instance
+instanceDecoder =
+  Instance
+    <$> D.field "class" nameDecoder
+    <*> D.field "type" typeDecoder
+    <*> D.oneOf [D.field "context" contextDecoder, pure []]
+    <*> D.field "origin" originDecoder
+    <*> D.oneOf [Just <$> D.field "comment" D.string, pure Nothing]
+
+originText :: Origin -> String
+originText origin =
+  case origin of
+    Implicit -> "implicit"
+    Derive -> "derive"
+    Written -> "written"
+
+originDecoder :: D.Decoder Error Origin
+originDecoder =
+  do
+    text <- Json.toChars <$> D.string
+    case text of
+      "implicit" -> return Implicit
+      "derive" -> return Derive
+      "written" -> return Written
+      _ -> D.failure BadType
+
+-- | A context as @{"class": "Basics.Ord", "var": "a"}@ objects, in order.
+encodeContext :: Context -> E.Value
+encodeContext =
+  E.list (\(cls, var) -> E.object ["class" ==> E.name cls, "var" ==> E.name var])
+
+contextDecoder :: D.Decoder Error Context
+contextDecoder =
+  D.list ((,) <$> D.field "class" nameDecoder <*> D.field "var" nameDecoder)
 
 dictDecoder :: D.Decoder Error a -> D.Decoder Error (Map.Map Name.Name a)
 dictDecoder entryDecoder =
@@ -371,12 +557,13 @@ alias =
 -- VALUE JSON
 
 encodeValue :: (Name.Name, Value) -> E.Value
-encodeValue (name, Value comment tipe names facts) =
+encodeValue (name, Value comment tipe names facts context) =
   E.object $
     [ "name" ==> E.name name,
       "comment" ==> E.string comment,
       "type" ==> Type.encode tipe
     ]
+      ++ ["context" ==> encodeContext context | not (null context)]
       ++ ["named" ==> E.list encodeNamed names | not (null names)]
       ++ ["ownership" ==> E.list encodeFact facts | not (null facts)]
 
@@ -387,6 +574,7 @@ value =
     <*> D.field "type" typeDecoder
     <*> D.oneOf [D.field "named" (D.list namedDecoder), pure []]
     <*> D.oneOf [D.field "ownership" (D.list factDecoder), pure []]
+    <*> D.oneOf [D.field "context" contextDecoder, pure []]
 
 -- | A fact by its parameter's index, @arg@, counted from 0, and the
 -- parameter's name; a lent argument's index is @lent@ (D973).
@@ -460,14 +648,16 @@ stepDecoder =
 -- BINOP JSON
 
 encodeBinop :: (Name.Name, Binop) -> E.Value
-encodeBinop (name, Binop comment tipe assoc prec) =
-  E.object
+encodeBinop (name, Binop comment tipe assoc prec context method) =
+  E.object $
     [ "name" ==> E.name name,
       "comment" ==> E.string comment,
       "type" ==> Type.encode tipe,
       "associativity" ==> encodeAssoc assoc,
       "precedence" ==> encodePrec prec
     ]
+      ++ ["context" ==> encodeContext context | not (null context)]
+      ++ ["method" ==> E.object ["class" ==> E.name cls, "name" ==> E.name m] | Just (cls, m) <- [method]]
 
 binop :: D.Decoder Error Binop
 binop =
@@ -476,6 +666,8 @@ binop =
     <*> D.field "type" typeDecoder
     <*> D.field "associativity" assocDecoder
     <*> D.field "precedence" precDecoder
+    <*> D.oneOf [D.field "context" contextDecoder, pure []]
+    <*> D.oneOf [Just <$> D.field "method" ((,) <$> D.field "class" nameDecoder <*> D.field "name" nameDecoder), pure Nothing]
 
 -- ASSOCIATIVITY JSON
 
@@ -511,6 +703,36 @@ precDecoder =
 
 -- FROM MODULE
 
+-- | A module's documentation as @geng doc@ reads it (geng-lang @geng-doc.md@
+-- §DC15.3): never refused. A missing module or value comment is empty, a
+-- written instance without words or an abstract @Ord@ without an @Ordering:@
+-- line is kept without them, @module M exposing (..)@ documents everything it
+-- declares, and the @\@docs@ lines are not checked against the exports. An
+-- exposed value with no annotation has no type to show, and is left out.
+-- 'fromModule', which publishing runs, keeps every refusal.
+fromModuleLenient :: Can.Module -> Module
+fromModuleLenient modul@(Can.Module name exports docs decls unions aliases classes _ binops _ _ _ _ _ _ _ _ _ _) =
+  let exportDict =
+        case exports of
+          Can.Export dict -> dict
+          Can.ExportEverything region ->
+            let at k = A.At region k
+             in Map.unions
+                  [ Map.map (const (at Can.ExportValue)) (gatherTypes decls Map.empty),
+                    Map.map (const (at Can.ExportUnionOpen)) unions,
+                    Map.map (const (at Can.ExportAlias)) aliases,
+                    Map.map (const (at Can.ExportClass)) classes,
+                    Map.map (const (at Can.ExportBinop)) binops
+                  ]
+      (overview, comments, instanceComments) =
+        case docs of
+          Src.YesDocs (Src.DocComment snippet) cs ics -> (Json.fromComment snippet, Map.fromList cs, ics)
+          Src.NoDocs _ -> (Json.fromChars "", Map.empty, [])
+   in buildModule True exportDict overview comments instanceComments modul `orElse` emptyModule name overview
+  where
+    orElse (Right m) _ = m
+    orElse (Left _) m = m
+
 fromModule :: Can.Module -> Either E.Error Module
 fromModule modul@(Can.Module _ exports docs _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) =
   case exports of
@@ -520,11 +742,12 @@ fromModule modul@(Can.Module _ exports docs _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) =
       case docs of
         Src.NoDocs region ->
           Left (E.NoDocs region)
-        Src.YesDocs overview comments ->
+        Src.YesDocs overview comments instanceComments ->
           do
             names <- parseOverview overview
             checkNames exportDict names
-            checkDefs exportDict overview (Map.fromList comments) modul
+            let Src.DocComment snippet = overview
+            buildModule False exportDict (Json.fromComment snippet) (Map.fromList comments) instanceComments modul
 
 -- PARSE OVERVIEW
 
@@ -650,29 +873,48 @@ onlyInExports name (A.At region _) =
 
 -- CHECK DEFS
 
-checkDefs :: Map.Map Name.Name (A.Located Can.Export) -> Src.DocComment -> Map.Map Name.Name Src.DocComment -> Can.Module -> Either E.Error Module
-checkDefs exportDict overview comments (Can.Module name _ _ decls unions aliases _ _ infixes _ _ _ affines ctorRefinements measures _ _ _ ctorElements) =
+-- | The module's entries, strictly ('fromModule': any gap refuses the
+-- module) or leniently ('fromModuleLenient': a gap is left empty, and an
+-- export that cannot be documented at all is left out).
+buildModule :: Bool -> Map.Map Name.Name (A.Located Can.Export) -> Comment -> Map.Map Name.Name Src.DocComment -> [(A.Region, Src.DocComment)] -> Can.Module -> Either E.Error Module
+buildModule lenient exportDict overview comments instanceComments (Can.Module name _ _ decls unions aliases classes instances infixes _ _ _ affines ctorRefinements measures _ _ _ ctorElements) =
   let types = gatherTypes decls Map.empty
-      info = Info comments types unions aliases infixes affines ctorRefinements ctorElements
-   in case Result.run (Map.traverseWithKey (checkExport info) exportDict) of
+      info = Info comments types unions aliases infixes affines ctorRefinements ctorElements classes name lenient
+      exportsChecked
+        | lenient =
+            Result.ok
+              [ inserter
+              | (n, e) <- Map.toList exportDict,
+                (_, Right inserter) <- [Result.run (checkExport info n e)]
+              ]
+        | otherwise = Map.elems <$> Map.traverseWithKey (checkExport info) exportDict
+      checked =
+        (,)
+          <$> exportsChecked
+          <*> traverse (checkInstance info exportDict instanceComments) (Map.elems instances)
+   in case Result.run checked of
         (_, Left problems) -> Left $ E.DefProblems (OneOrMore.destruct NE.List problems)
-        (_, Right inserters) ->
+        (_, Right (inserters, found)) ->
           let m = foldr ($) (emptyModule name overview) inserters
-           in Right m {_measures = Map.intersection measures (_values m)}
+           in Right m {_measures = Map.intersection measures (_values m), _instances = Maybe.catMaybes found}
 
-emptyModule :: ModuleName.Canonical -> Src.DocComment -> Module
-emptyModule (ModuleName.Canonical _ name) (Src.DocComment overview) =
-  Module name (Json.fromComment overview) Map.empty Map.empty Map.empty Map.empty Map.empty
+emptyModule :: ModuleName.Canonical -> Comment -> Module
+emptyModule (ModuleName.Canonical _ name) overview =
+  Module name overview Map.empty Map.empty Map.empty Map.empty Map.empty Map.empty [] Nothing
 
 data Info = Info
   { _iComments :: Map.Map Name.Name Src.DocComment,
-    _iValues :: Map.Map Name.Name (Either A.Region (Can.Type, [Can.Refinement])),
+    _iValues :: Map.Map Name.Name (Either A.Region (Can.Type, [Can.Refinement], Can.FreeVars)),
     _iUnions :: Map.Map Name.Name Can.Union,
     _iAliases :: Map.Map Name.Name Can.Alias,
     _iBinops :: Map.Map Name.Name Can.Binop,
     _iAffines :: Set.Set Name.Name,
     _iCtorRefinements :: Map.Map Name.Name Can.AliasRefinement,
-    _iCtorElements :: Map.Map Name.Name [Can.Refinement]
+    _iCtorElements :: Map.Map Name.Name [Can.Refinement],
+    _iClasses :: Map.Map Name.Name Can.ClassDecl,
+    _iHome :: ModuleName.Canonical,
+    -- | 'fromModuleLenient's: a missing comment is empty, not a refusal.
+    _iLenient :: Bool
   }
 
 checkExport :: Info -> Name.Name -> A.Located Can.Export -> Result.Result i w E.DefProblem (Module -> Module)
@@ -680,19 +922,37 @@ checkExport info name (A.At region export) =
   case export of
     Can.ExportValue ->
       do
-        (tipe, names) <- getType name info
+        (tipe, names, context) <- getType region name info
         comment <- getComment region name info
         Result.ok $ \m ->
-          m {_values = Map.insert name (Value comment tipe names []) (_values m)}
+          m {_values = Map.insert name (Value comment tipe names [] context) (_values m)}
     Can.ExportBinop ->
-      do
-        let (Can.Binop_ assoc prec realName) = _iBinops info ! name
-        (tipe, _) <- getType realName info
-        comment <- getComment region realName info
-        Result.ok $ \m ->
-          m {_binops = Map.insert name (Binop comment tipe assoc prec) (_binops m)}
+      case Map.lookup name (_iBinops info) of
+        Nothing ->
+          Result.throw (E.NoAnnotation name region)
+        Just (Can.Binop_ assoc prec realName) ->
+          case methodOf info realName of
+            -- An operator that names a class method (geng-lang @geng-doc.md@
+            -- §DC3): the method's signature, under its class's constraint,
+            -- and the class's words, which describe its methods.
+            Just (cls, tipe, context) ->
+              Result.ok $ \m ->
+                m {_binops = Map.insert name (Binop (Json.fromChars "") tipe assoc prec context (Just (cls, realName))) (_binops m)}
+            Nothing ->
+              do
+                (tipe, _, context) <- getType region realName info
+                comment <- getComment region realName info
+                Result.ok $ \m ->
+                  m {_binops = Map.insert name (Binop comment tipe assoc prec context Nothing) (_binops m)}
     Can.ExportClass ->
-      Result.throw (E.ClassNotDocumentable name region)
+      case Map.lookup name (_iClasses info) of
+        Nothing ->
+          Result.throw (E.NoComment name region)
+        Just (Can.ClassDecl param methods) ->
+          do
+            comment <- getComment region name info
+            Result.ok $ \m ->
+              m {_classes = Map.insert name (Class comment param [(n, Extract.fromAnnotation a) | (n, a) <- Map.toList methods]) (_classes m)}
     Can.ExportAlias ->
       do
         let (Can.Alias tvars tipe refinement fieldElements) = _iAliases info ! name
@@ -714,6 +974,91 @@ checkExport info name (A.At region export) =
         Result.ok $ \m ->
           m {_unions = Map.insert name (Union comment tvars [] (Set.member name (_iAffines info)) []) (_unions m)}
 
+-- | The class a method of this module's belongs to, by public name, with the
+-- method's signature and context: the class's constraint on its parameter,
+-- then any the method's own signature adds.
+methodOf :: Info -> Name.Name -> Maybe (Name.Name, Type.Type, Context)
+methodOf info method =
+  case [(cls, param, a) | (cls, Can.ClassDecl param methods) <- Map.toList (_iClasses info), Just a <- [Map.lookup method methods]] of
+    (cls, param, a@(Can.Forall freeVars _)) : _ ->
+      let public = Extract.toPublicName (_iHome info) cls
+       in Just (public, Extract.fromAnnotation a, List.nub ((public, param) : contextOf freeVars))
+    [] ->
+      Nothing
+
+-- | A signature's constraints, by each class's public name, in variable order.
+contextOf :: Can.FreeVars -> Context
+contextOf freeVars =
+  [ (Extract.toPublicName home cls, var)
+  | (var, classes) <- Map.toList freeVars,
+    Can.Class home cls <- classes
+  ]
+
+-- | An instance as the documentation shows it, or Nothing when no reader of
+-- the package can meet it: its type is this module's and not exposed, or its
+-- class is this module's and not exposed (geng-lang @geng-doc.md@ Dgmk46). A
+-- written instance needs a doc comment, and a type that is abstract and
+-- derives @Ord@ needs an @Ordering:@ line in its own, since its order follows
+-- a representation the reader cannot see.
+checkInstance :: Info -> Map.Map Name.Name (A.Located Can.Export) -> [(A.Region, Src.DocComment)] -> Can.Instance -> Result.Result i w E.DefProblem (Maybe Instance)
+checkInstance info exportDict instanceComments (Can.Instance head_ origin _ region) =
+  let home = _iHome info
+      Can.Class classHome className = Can._ih_class head_
+      typeHome = Can._ih_con head_
+      typeName = Can._ih_conName head_
+      exported n = Map.member n exportDict
+      visible =
+        (typeHome /= home || exported typeName)
+          && (classHome /= home || exported className)
+      abstract =
+        typeHome == home
+          && case Map.lookup typeName exportDict of
+            Just (A.At _ Can.ExportUnionClosed) -> True
+            _ -> False
+      publicClass = Extract.toPublicName classHome className
+      entry o c =
+        Instance publicClass (Extract.fromType (Can.instanceType head_)) (contextOf (Can._ih_context head_)) o c
+   in if not visible
+        then Result.ok Nothing
+        else case origin of
+          Can.Written ->
+            case lookup region instanceComments of
+              Nothing
+                | _iLenient info -> Result.ok (Just (entry Written Nothing))
+                | otherwise -> Result.throw (E.InstanceNoComment className typeName region)
+              Just (Src.DocComment snippet) ->
+                Result.ok (Just (entry Written (Just (Json.fromComment snippet))))
+          Can.Derived
+            | not abstract ->
+                Result.ok (Just (entry Implicit Nothing))
+            | classHome == ModuleName.basics && className == Name.fromChars "Ord" ->
+                case orderingLine =<< Map.lookup typeName (_iComments info) of
+                  Nothing
+                    | _iLenient info -> Result.ok (Just (entry Derive Nothing))
+                    | otherwise -> Result.throw (E.NoOrdering typeName region)
+                  Just line ->
+                    Result.ok (Just (entry Derive (Just (Json.fromChars line))))
+            | otherwise ->
+                Result.ok (Just (entry Derive Nothing))
+
+-- | The line of a doc comment that starts @Ordering:@, trimmed (Dgmk46). The
+-- comment is held as JSON string text, so a line ends at an escaped @\\n@.
+orderingLine :: Src.DocComment -> Maybe String
+orderingLine (Src.DocComment snippet) =
+  List.find (List.isPrefixOf "Ordering:") (map (dropWhile (== ' ')) (escapedLines (Json.toChars (Json.fromComment snippet))))
+  where
+    escapedLines text =
+      case breakOnNewline text of
+        (line, Nothing) -> [line]
+        (line, Just rest) -> line : escapedLines rest
+
+    breakOnNewline text =
+      case text of
+        [] -> ([], Nothing)
+        '\\' : 'n' : rest -> ([], Just rest)
+        '\\' : c : rest -> let (line, more) = breakOnNewline rest in ('\\' : c : line, more)
+        c : rest -> let (line, more) = breakOnNewline rest in (c : line, more)
+
 -- | Each of an open type's constructors' contracts, in the constructors'
 -- order: its argument's refinement, at @[Arg 0]@, and the elements its
 -- record's fields name, at their own paths.
@@ -730,18 +1075,21 @@ contractsOf info ctors =
 getComment :: A.Region -> Name.Name -> Info -> Result.Result i w E.DefProblem Comment
 getComment region name info =
   case Map.lookup name (_iComments info) of
-    Nothing ->
-      Result.throw (E.NoComment name region)
+    Nothing
+      | _iLenient info -> Result.ok (Json.fromChars "")
+      | otherwise -> Result.throw (E.NoComment name region)
     Just (Src.DocComment snippet) ->
       Result.ok (Json.fromComment snippet)
 
-getType :: Name.Name -> Info -> Result.Result i w E.DefProblem (Type.Type, [Named])
-getType name info =
-  case _iValues info ! name of
-    Left region ->
+getType :: A.Region -> Name.Name -> Info -> Result.Result i w E.DefProblem (Type.Type, [Named], Context)
+getType exportRegion name info =
+  case Map.lookup name (_iValues info) of
+    Nothing ->
+      Result.throw (E.NoAnnotation name exportRegion)
+    Just (Left region) ->
       Result.throw (E.NoAnnotation name region)
-    Right (tipe, refinements) ->
-      Result.ok (Extract.fromType tipe, map toNamed refinements)
+    Just (Right (tipe, refinements, freeVars)) ->
+      Result.ok (Extract.fromType tipe, map toNamed refinements, contextOf freeVars)
 
 -- | A refinement as the documentation names it.
 toNamed :: Can.Refinement -> Named
@@ -755,7 +1103,7 @@ dector (Can.Ctor name _ _ args) =
 -- GATHER TYPES
 
 type Types =
-  Map.Map Name.Name (Either A.Region (Can.Type, [Can.Refinement]))
+  Map.Map Name.Name (Either A.Region (Can.Type, [Can.Refinement], Can.FreeVars))
 
 gatherTypes :: Can.Decls -> Types -> Types
 gatherTypes decls types =
@@ -772,6 +1120,6 @@ addDef types def =
   case def of
     Can.Def _ (A.At region name) _ _ ->
       Map.insert name (Left region) types
-    Can.TypedDef (A.At _ name) _ typedArgs _ resultType refinements ->
+    Can.TypedDef (A.At _ name) freeVars typedArgs _ resultType refinements ->
       let tipe = foldr Can.TLambda resultType (map snd typedArgs)
-       in Map.insert name (Right (tipe, refinements)) types
+       in Map.insert name (Right (tipe, refinements, freeVars)) types
