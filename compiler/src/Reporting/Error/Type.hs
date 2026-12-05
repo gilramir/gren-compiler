@@ -369,7 +369,7 @@ problemToHint problem =
           [ "to",
             "learn",
             "why",
-            "Gren",
+            "Geng",
             "does",
             "not",
             "implicitly",
@@ -380,7 +380,7 @@ problemToHint problem =
             "Use",
             D.green "toFloat",
             "and",
-            D.green "round",
+            D.green "Math.round",
             "to",
             "do",
             "explicit",
@@ -453,7 +453,7 @@ problemToHint problem =
       ]
     T.AnythingToBool ->
       [ D.toSimpleHint $
-          "Gren does not have “truthiness” such that ints and strings and arrays\
+          "Geng does not have “truthiness” such that ints and strings and arrays\
           \ are automatically converted to booleans. Do that conversion explicitly!"
       ]
     T.AnythingFromMaybe ->
@@ -1445,7 +1445,7 @@ badCast op thisThenThat =
       let anInt = ["an", D.dullyellow "Int"]
           aFloat = ["a", D.dullyellow "Float"]
           toFloat = D.green "toFloat"
-          round = D.green "round"
+          round = D.green "Math.round"
        in case thisThenThat of
             FloatInt ->
               badCastHelp aFloat anInt round toFloat
@@ -1479,7 +1479,7 @@ badCastHelp anInt aFloat toFloat round =
           "sides",
           "match!"
         ],
-      D.link "Note" "Read" "implicit-casts" "to learn why Gren does not implicitly convert Ints to Floats."
+      D.link "Note" "Read" "implicit-casts" "to learn why Geng does not implicitly convert Ints to Floats."
     ]
 
 badStringAdd :: (D.Doc, D.Doc)
@@ -1586,7 +1586,7 @@ badMath localizer category operation direction op tipe expected otherHints
           (addCategory ("The " <> direction <> " side of (" <> op <> ") is") category)
           "But the other side is:"
           [ D.reflow $
-              "Arithmetic needs both sides to be the same type, and Gren never converts\
+              "Arithmetic needs both sides to be the same type, and Geng never converts\
               \ between numeric types for you. A value defined without an annotation and\
               \ without arguments has one numeric type, the one its first use gives it.",
             D.toSimpleHint $
@@ -1655,7 +1655,7 @@ badFDiv localizer direction tipe expected =
               [ D.green "toFloat" <> " for explicit conversions     " <> D.black "(toFloat 5 / 2) == 2.5",
                 D.green "(//)   " <> " for integer division         " <> D.black "(5 // 2)        == 2"
               ],
-            D.link "Note" "Read" "implicit-casts" "to learn why Gren does not implicitly convert Ints to Floats."
+            D.link "Note" "Read" "implicit-casts" "to learn why Geng does not implicitly convert Ints to Floats."
           ]
       else
         loneType
@@ -1718,12 +1718,12 @@ badIDiv localizer direction tipe expected =
                 "functions:"
               ],
             D.vcat
-              [ D.green "round" <> " 3.5     == 4",
-                D.green "floor" <> " 3.5     == 3",
-                D.green "ceiling" <> " 3.5   == 4",
-                D.green "truncate" <> " 3.5  == 3"
+              [ D.green "Math.round" <> " 3.5     == 4",
+                D.green "Math.floor" <> " 3.5     == 3",
+                D.green "Math.ceiling" <> " 3.5   == 4",
+                D.green "Math.truncate" <> " 3.5  == 3"
               ],
-            D.link "Note" "Read" "implicit-casts" "to learn why Gren does not implicitly convert Ints to Floats."
+            D.link "Note" "Read" "implicit-casts" "to learn why Geng does not implicitly convert Ints to Floats."
           ]
       else
         loneType

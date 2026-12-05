@@ -371,7 +371,7 @@ prettifyError error =
                 ( PP.verticalBlock
                     [ PP.words
                         """
-                        By making a package available you are inviting the Gren community to build
+                        By making a package available you are inviting the Geng community to build
                         upon your work. But without knowing your license, we have no idea if that
                         is legal!                    
                         """
@@ -446,7 +446,7 @@ prettifyError error =
                     , PP.words
                         """
                         If the previous version of this package was built with an incompatible
-                        version of the Gren compiler, then this isn't really a problem. Simply
+                        version of the Geng compiler, then this isn't really a problem. Simply
                         bump the version to a new major version number and push the tag.
                         """
                     ]

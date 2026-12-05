@@ -1,0 +1,160 @@
+module Terminal.Guide exposing (answer, llm)
+
+{-| `geng help` (geng-lang `geng-doc.md` §DC17, Dgmk53–Dgmk56): the pages of
+the built-in guide, which `scripts/help-pages.js` makes into `Help.Pages` from
+the fork's `help/` when the compiler is built.
+
+`geng help` lists the topics, `geng help TOPIC` prints one, and
+`geng help hint NAME` prints a page an error message names. A page is
+markdown; on a terminal its headings and code are coloured and its fences
+dropped. A topic that does not exist lists the topics and exits 1.
+
+`geng help --llm` is the syntax summary (`help/llm.md`) with the index of
+the packages the project can reach put where it says `{{index}}`, as
+`geng doc` lists them, and after it the standard packages the project does
+not reach, with their summaries.
+
+-}
+
+import Help.Pages as Pages exposing (Page)
+import Json.Decode as Decode
+import Terminal.Doc as Doc exposing (Answer, Style(..))
+
+
+answer : Style -> Array String -> Answer
+answer style topic =
+    when topic is
+        [] ->
+            { output = render style topicList, status = 0 }
+
+        [ "hint" ] ->
+            { output = render style hintList, status = 0 }
+
+        [ "hint", name ] ->
+            when Array.findFirst (\p -> p.name == name) Pages.hints is
+                Just found ->
+                    { output = render style found.value.text, status = 0 }
+
+                Nothing ->
+                    { output = render style ("There is no hint named `" ++ name ++ "`.\n\n" ++ hintList), status = 1 }
+
+        [ name ] ->
+            when Array.findFirst (\p -> p.name == name) Pages.topics is
+                Just found ->
+                    { output = render style found.value.text, status = 0 }
+
+                Nothing ->
+                    { output = render style ("There is no help topic `" ++ name ++ "`.\n\n" ++ topicList), status = 1 }
+
+        _ ->
+            { output = render style ("geng help takes one topic, or `hint` and a hint's name.\n\n" ++ topicList), status = 1 }
+
+
+topicList : String
+topicList =
+    String.join ""
+        [ "# Geng help\n\n"
+        , "`geng help TOPIC` prints one of these:\n\n"
+        , String.join "" (Array.map item Pages.topics)
+        , "- `hint NAME`: a page an error message names: "
+        , String.join ", " (Array.map (\p -> p.name) Pages.hints)
+        , ".\n\n"
+        , "`geng help --llm` prints what a language model should read first: the syntax in brief, every package the project can reach and its modules, and how to find more.\n\n"
+        , "`geng doc NAME` shows a package's, a module's or a name's documentation, and `geng doc --search WORD` finds a name. Every command takes `--help`.\n"
+        ]
+
+
+hintList : String
+hintList =
+    String.join ""
+        [ "# Hints\n\n"
+        , "`geng help hint NAME` prints one of these:\n\n"
+        , String.join "" (Array.map item Pages.hints)
+        ]
+
+
+item : Page -> String
+item p =
+    "- `" ++ p.name ++ "`: " ++ p.summary ++ "\n"
+
+
+{-| `geng help --llm`, from the lookup `geng doc` reads: `scope` and `text` are
+what `Terminal.Doc.answer` takes. -}
+llm : Style -> { direct : Array String, inProject : Bool } -> String -> Answer
+llm style scope text =
+    let
+        index =
+            Doc.answer Markdown scope { names = [], search = Nothing } text
+
+        reached =
+            Decode.decodeString
+                (Decode.field "packages" (Decode.array (Decode.field "name" Decode.string)))
+                text
+                |> Result.withDefault []
+
+        others =
+            Array.keepIf (\p -> not (Array.member p.name reached)) Pages.standard
+
+        rest =
+            if Array.isEmpty others then
+                ""
+
+            else
+                String.join ""
+                    [ "\n## The standard packages this project does not reach\n\n"
+                    , if scope.inProject then
+                        "`geng package install NAME` adds one; `geng doc` can then show it.\n\n"
+
+                      else
+                        "Outside a project only `core` can be shown; in a project that depends on one, `geng doc` shows it.\n\n"
+                    , String.join "" (Array.map (\p -> "- " ++ p.name ++ ": " ++ p.summary ++ "\n") others)
+                    ]
+
+        whole =
+            String.replace "{{index}}" (String.trimRight index.output ++ "\n" ++ rest) Pages.llm
+    in
+    { output = render style whole, status = index.status }
+
+
+{-| A page of markdown as `style` shows it: as it is, or on a terminal with
+headings and code coloured and the code fences left out. -}
+render : Style -> String -> String
+render style text =
+    when style is
+        Terminal ->
+            String.lines text
+                |> Array.foldl
+                    (\line acc ->
+                        if String.startsWith "```" (String.trimLeft line) then
+                            { lines = acc.lines, inCode = not acc.inCode }
+
+                        else if acc.inCode then
+                            { lines = Array.pushLast ("    \u{001B}[36m" ++ line ++ "\u{001B}[0m") acc.lines, inCode = True }
+
+                        else if String.startsWith "#" line then
+                            { lines = Array.pushLast ("\u{001B}[1;32m" ++ String.trimLeft (String.dropFirst (headingDepth line) line) ++ "\u{001B}[0m") acc.lines, inCode = False }
+
+                        else
+                            { lines = Array.pushLast line acc.lines, inCode = False }
+                    )
+                    { lines = [], inCode = False }
+                |> (\done -> String.join "\n" done.lines)
+                |> (\shown -> String.trimRight shown ++ "\n")
+
+        _ ->
+            String.trimRight text ++ "\n"
+
+
+headingDepth : String -> Int
+headingDepth line =
+    String.foldl
+        (\c acc ->
+            if acc.counting && c == '#' then
+                { n = acc.n + 1, counting = True }
+
+            else
+                { n = acc.n, counting = False }
+        )
+        { n = 0, counting = True }
+        line
+        |> (\r -> r.n)

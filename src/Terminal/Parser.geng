@@ -7,6 +7,7 @@ module Terminal.Parser exposing
     , ChecksOptions
     , DocsFlags
     , DocOptions
+    , HelpOptions
     , ProfileOptions
     , RunOptions
     , TestOptions
@@ -34,6 +35,7 @@ type Command
     | Release ReleaseFlags
     | Docs DocsFlags
     | Doc DocOptions
+    | Help HelpOptions
     | PackageInstall (Maybe PackageName)
     | PackageUninstall PackageName
     | PackageOutdated
@@ -145,6 +147,15 @@ type alias DocOptions =
     }
 
 
+{-| `geng help` (geng-lang `geng-doc.md` §DC17, Dgmk53–Dgmk56): a topic, or
+`hint` and a hint's name, or nothing for the list; `--llm` for the syntax
+summary and the index a language model reads first. -}
+type alias HelpOptions =
+    { topic : Array String
+    , llm : Bool
+    }
+
+
 {-| `geng decisions OLD NEW` (geng-lang `m4-investigate.md` I3): two builds'
 kept directories, and how many functions and callees each table lists. -}
 type alias DecisionsOptions =
@@ -183,26 +194,20 @@ parser =
     , intro = 
         PP.verticalBlock
             [ PP.block
-                [ PP.text "Hi, thank you for trying out "
-                , PP.intenseColor PP.Green <| PP.text ("Gren " ++ versionString)
-                , PP.text ". I hope you like it!"
+                [ PP.text "This is "
+                , PP.intenseColor PP.Green <| PP.text ("Geng " ++ versionString)
+                , PP.text "."
                 ]
             , PP.empty
-            , PP.intenseColor PP.Black <|
-                PP.text
-                    """
-                    -------------------------------------------------------------------------------
-                    I highly recommend working through <https://gren-lang.org/learn> to get started
-                    It teaches the important concepts. Where it says `gren`, this compiler is `geng`
-                    -------------------------------------------------------------------------------
-                    """
+            , PP.words
+                """
+                geng help lists the topics of the built-in guide, starting with geng help language, Geng for Elm and Gren programmers. geng doc shows a package's, a module's or a name's documentation. A language model should read geng help --llm first.
+                """
             ]
     , outro = 
         PP.words
             """
-            Be sure to ask on the Gren Discord (https://discord.gg/Chb9YB9Vmh) if you run into trouble!
-            Folks are friendly and happy to help out. They hang out there because it is fun, so be kind
-            to get the best results!
+            When something goes wrong that the error message does not explain, the issues of https://github.com/geng-language/geng are the place to ask.
             """
     , commands =
         Cli.Parser.defineGroup
@@ -227,12 +232,12 @@ parser =
                 , commonDescription =
                     Just "Start a Geng project. It creates a starter geng.toml file."
                 , summary =
-                    "The `init` command helps start Gren project:"
+                    "The `init` command helps start Geng project:"
                 , example = 
                     PP.words
                         """
                         It will ask permission to create a geng.toml file, the one thing
-                        common to all Gren project.
+                        common to all Geng project.
                         """
                 , builder =
                     \_args flags -> Init flags
@@ -287,7 +292,7 @@ parser =
                         |> Cli.Parser.toggle "check" "Do not write anything. Exit with an error listing the files that are not formatted, which is what CI wants."
                 , commonDescription = Nothing
                 , summary =
-                    "Format Gren source code."
+                    "Format Geng source code."
                 , example =
                     PP.verticalBlock
                         [ PP.words
@@ -373,7 +378,7 @@ parser =
                             }
                         )
                         |> Cli.Parser.toggle "optimize" "Turn on optimizations to make code smaller and faster. For example, the compiler renames record fields to be as short as possible and unboxes values to reduce allocation."
-                        |> Cli.Parser.toggle "sourcemaps" "Add sourcemaps to the resulting JS file. This let's you debug Gren code in a JS debugger, at the cost of longer compile times and a bigger JS file."
+                        |> Cli.Parser.toggle "sourcemaps" "Add sourcemaps to the resulting JS file. This let's you debug Geng code in a JS debugger, at the cost of longer compile times and a bigger JS file."
                         |> Cli.Parser.flag "output" outputParser "Specify the name of the file to write. For example --output=assets/gren.js to generate the JS at assets/gren.js. You can also use --output=/dev/stdout to output the JS to the terminal, or --output=/dev/null to generate no output at all! For a project built for the beam target this names the program you run, and the modules go in a directory beside it named after it."
                         |> Cli.Parser.flag "report" reportParser "You can say --report=json to get error messages as JSON. This is only really useful if you are an editor plugin. Humans should avoid it!"
                         |> Cli.Parser.flag "erlc" programParser "The Erlang compiler a beam build runs. Without this I look for GENG_ERLC, and then for erlc on your PATH."
@@ -534,6 +539,37 @@ parser =
                             { names = args
                             , json = flags.json
                             , search = flags.search
+                            }
+                }
+            |> Cli.Parser.withCommand
+                { word = "help"
+                , arguments =
+                    Cli.Parser.zeroOrMoreArgs topicParser
+                , flags =
+                    Cli.Parser.initFlags (\llm -> { llm = llm })
+                        |> Cli.Parser.toggle "llm" "Print what a language model should read first: the syntax summary, the packages this project can reach and their modules, and how to find more."
+                , commonDescription =
+                    Nothing
+                , summary =
+                    "The `help` command prints a page of Geng's built-in guide:"
+                , example =
+                    PP.verticalBlock
+                        [ PP.words "For example:"
+                        , PP.empty
+                        , PP.words "geng help language"
+                            |> PP.indent
+                            |> PP.color PP.Green
+                        , PP.empty
+                        , PP.words
+                            """
+                            This prints Geng for Elm and Gren programmers. With no topic, geng help lists the topics; geng help hint NAME prints a page an error message points to. The page is coloured on a terminal and markdown otherwise.
+                            """
+                        ]
+                , builder =
+                    \args flags ->
+                        Help
+                            { topic = args
+                            , llm = flags.llm
                             }
                 }
             |> Cli.Parser.withCommand
@@ -816,12 +852,12 @@ packageCommands =
                 Nothing
             , summary =
                 "The `validate` command checks that you've done everything necessary for"
-                    ++ " others in the Gren community to use your package as a dependency:"
+                    ++ " others in the Geng community to use your package as a dependency:"
             , example = 
                 PP.verticalBlock
                     [ PP.words 
                         """
-                        Gren packages are \"just\" git repositories hosted on github. As
+                        Geng packages are \"just\" git repositories. As
                         long as you've tagged your repository with semver formatted tags,
                         anyone can add your package as a dependency.
                         """
@@ -843,9 +879,8 @@ packageCommands =
                     , PP.empty
                     , PP.words
                         """
-                        Once this command passes, you may want to add your repo to
-                        <https://packages.gren-lang.org> so it becomes easier for the Gren
-                        community to find your package, and its documentation.
+                        Once this command passes, geng package docs writes the package's
+                        documentation, and geng doc reads it.
                         """
                     ]
             , builder =
@@ -902,7 +937,7 @@ packageCommands =
                     Say you just published version 1.0.0, but then decided to remove a function.
                     I will compare the published API to what you have locally, figure out that
                     it is a MAJOR change, and bump your version number to 2.0.0. I do this with
-                    all packages, so there cannot be MAJOR changes hiding in PATCH releases in Gren!
+                    all packages, so there cannot be MAJOR changes hiding in PATCH releases in Geng!
                     """
             , builder =
                 \_args _flags -> PackageBump
@@ -1035,6 +1070,17 @@ docNameParser =
     , fn = \s -> if String.isEmpty s then Nothing else Just s
     , examples =
         [ "Array.map"
+        ]
+    }
+
+
+topicParser : Cli.Parser.ValueParser String
+topicParser =
+    { singular = "topic"
+    , plural = "topics"
+    , fn = \s -> if String.isEmpty s then Nothing else Just s
+    , examples =
+        [ "language"
         ]
     }
 

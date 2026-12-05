@@ -1363,7 +1363,7 @@ toReport source err =
               source
               region
               Nothing
-              ( "Gren does not have a (===) operator like JavaScript.",
+              ( "Geng does not have a (===) operator like JavaScript.",
                 "Switch to (==) instead."
               )
         else
@@ -1375,7 +1375,7 @@ toReport source err =
                   region
                   Nothing
                   ( D.reflow $
-                      "Gren uses a different name for the “not equal” operator:",
+                      "Geng uses a different name for the “not equal” operator:",
                     D.stack
                       [ D.reflow "Switch to (/=) instead.",
                         D.toSimpleNote $
@@ -1406,14 +1406,14 @@ toReport source err =
                           region
                           Nothing
                           ( D.reflow $
-                              "Gren does not use (%) as the remainder operator:",
+                              "Geng does not use (%) as the remainder operator:",
                             D.stack
                               [ D.reflow $
-                                  "If you want the behavior of (%) like in JavaScript, switch to:\
-                                  \ <https://packages.gren-lang.org/package/gren-lang/core/latest/module/Math#remainderBy>",
+                                  "If you want the behavior of (%) like in JavaScript, switch to remainderBy.",
                                 D.reflow $
-                                  "If you want modular arithmetic like in math, switch to:\
-                                  \ <https://packages.gren-lang.org/package/gren-lang/core/latest/module/Math#modBy>",
+                                  "If you want modular arithmetic like in math, switch to modBy.",
+                                D.reflow $
+                                  "Both are methods of the Integral class: geng doc Basics.Integral shows them.",
                                 D.reflow $
                                   "The difference is how things work when negative numbers are involved."
                               ]
@@ -1491,10 +1491,10 @@ toReport source err =
           region
           Nothing
           ( D.reflow $
-              "`" ++ Name.toChars name ++ "` is a real primitive, but I do not know what its Gren type is yet:",
+              "`" ++ Name.toChars name ++ "` is a real primitive, but I do not know what its Geng type is yet:",
             D.reflow
               "The compiler checks a `@prim` declaration against its own table of types, and\
-              \ that table is filled in group by group as the Gren types each group names\
+              \ that table is filled in group by group as the Geng types each group names\
               \ come to exist. This primitive's group is not in it yet."
           )
     ExternUnknownLanguage region language ->
@@ -1694,7 +1694,7 @@ toReport source err =
                       "The `" <> Name.toChars name <> "` value is defined directly in terms of itself, causing an infinite loop.",
                     D.stack
                       [ makeTheory "Are you trying to mutate a variable?" $
-                          "Gren does not have mutation, so when I see "
+                          "Geng does not have mutation, so when I see "
                             ++ Name.toChars name
                             ++ " defined in terms of "
                             ++ Name.toChars name
@@ -1741,7 +1741,7 @@ toReport source err =
                       "The `" <> Name.toChars name <> "` value is defined directly in terms of itself, causing an infinite loop.",
                     D.stack
                       [ makeTheory "Are you trying to mutate a variable?" $
-                          "Gren does not have mutation, so when I see "
+                          "Geng does not have mutation, so when I see "
                             ++ Name.toChars name
                             ++ " defined in terms of "
                             ++ Name.toChars name
@@ -1797,7 +1797,7 @@ toReport source err =
                 "Think of a more helpful name for one of them and you should be all set!",
               D.link
                 "Note"
-                "Linters advise against shadowing, so Gren makes “best practices” the default. Read"
+                "Linters advise against shadowing, so Geng makes “best practices” the default. Read"
                 "shadowing"
                 "for more details on this choice."
             ]
@@ -2059,13 +2059,13 @@ notFound source region maybePrefix name thing (PossibleNames locals quals) =
           [] ->
             D.stack
               [ D.reflow noSuggestionDetails,
-                D.link "Hint" "Read" "imports" "to see how `import` declarations work in Gren."
+                D.link "Hint" "Read" "imports" "to see how `import` declarations work in Geng."
               ]
           suggestions ->
             D.stack
               [ D.reflow yesSuggestionDetails,
                 D.indent 4 $ D.vcat $ map D.dullyellow $ map D.fromChars suggestions,
-                D.link "Hint" "Read" "imports" "to see how `import` declarations work in Gren."
+                D.link "Hint" "Read" "imports" "to see how `import` declarations work in Geng."
               ]
    in Report.Report "NAMING ERROR" region nearbyNames $
         Code.toSnippet

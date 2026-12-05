@@ -567,7 +567,7 @@ parenthesized tipe =
 (Dgmk50). -}
 noProject : String
 noProject =
-    "Outside a project I can show `core` alone. The rest of the standard library needs a project until the toolchain carries it (geng-lang releasing.md §RL8 step 2): run geng doc inside one, or geng init to make one."
+    "Outside a project I can show `core` alone. The rest of the standard library needs a project until the toolchain carries it: run geng doc inside one, or geng init to make one."
 
 
 {-| The answer to a request, from the lookup's JSON. `direct` is the
@@ -696,7 +696,7 @@ lookup style scope packages name =
                                     if m.name == home then
                                         Array.mapAndKeepJust
                                             (\e ->
-                                                if e.name == short then
+                                                if e.name == short || Array.member short (Array.map (\x -> x.name) (methodsOf e)) then
                                                     Just { package = p, module_ = m, entry = Just e }
 
                                                 else
@@ -738,6 +738,28 @@ lookup style scope packages name =
 
         many ->
             ambiguous style name many
+
+
+{-| A class's methods, each by its name and its line, read back from the
+class's signature (`class Integral a where` and a line per method): a method
+is found by its name, and is shown with its class. -}
+methodsOf : Entry -> Array { name : String, line : String }
+methodsOf e =
+    when e.kind is
+        Class ->
+            Array.dropFirst 1 e.signature
+                |> Array.mapAndKeepJust
+                    (\l ->
+                        let
+                            t =
+                                String.trim l
+                        in
+                        String.firstIndexOf " : " t
+                            |> Maybe.map (\i -> { name = String.takeFirst i t, line = t ++ "    (a method of " ++ e.name ++ ")" })
+                    )
+
+        _ ->
+            []
 
 
 -- RENDERING
@@ -1056,10 +1078,22 @@ moduleBlocks m =
 firstSentence : String -> String
 firstSentence comment =
     let
+        -- the first paragraph only: a heading or an example after it is not
+        -- part of the sentence
         flat =
             String.trim comment
                 |> String.lines
                 |> Array.map String.trim
+                |> Array.foldl
+                    (\line acc ->
+                        if acc.done || line == "" then
+                            { lines = acc.lines, done = acc.done || not (Array.isEmpty acc.lines) }
+
+                        else
+                            { lines = Array.pushLast line acc.lines, done = False }
+                    )
+                    { lines = [], done = False }
+                |> (\paragraph -> paragraph.lines)
                 |> Array.takeFirst 4
                 |> String.join " "
     in
@@ -1238,6 +1272,16 @@ search style packages word =
                                                     , rank = r
                                                     }
                                                 )
+                                    )
+                                    m.entries
+                                ++ Array.mapAndFlatten
+                                    (\e ->
+                                        Array.mapAndKeepJust
+                                            (\method ->
+                                                rankOf method.name
+                                                    |> Maybe.map (\r -> { package = p.name, module_ = m.name, name = method.name, line = method.line, rank = r })
+                                            )
+                                            (methodsOf e)
                                     )
                                     m.entries
                         )

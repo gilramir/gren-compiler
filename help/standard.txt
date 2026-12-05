@@ -1,0 +1,18 @@
+# The standard packages, whose names and summaries `geng help --llm` lists:
+# a checkout per line, relative to the fork (geng-lang releasing.md §RL3.1).
+../core
+../node
+../../../packages/browser
+../../../packages/beam
+../../../packages/os
+../../../packages/stream
+../../../packages/url
+../../../packages/log
+../../../packages/crypto
+../../../packages/protobuf
+../test
+../../../packages/test-tasks
+../test-runner-node
+../../../packages/test-runner-beam
+../../../packages/test-runner-os
+../../../packages/test-tasks-node

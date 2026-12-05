@@ -256,7 +256,7 @@ parseErrorToReport path source parseError reason =
             ( "I got stuck while trying to parse this number:",
               D.reflow $
                 "I do not accept floating point numbers like 3.1415 right now. That kind\
-                \ of JSON value is not needed for any of the uses that Gren has for now."
+                \ of JSON value is not needed for any of the uses that Geng has for now."
             )
         BadEnd row col ->
           toSnippet

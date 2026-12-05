@@ -30,6 +30,7 @@ import Terminal.Beam
 import Terminal.Checks
 import Terminal.Decisions
 import Terminal.Doc
+import Terminal.Guide
 import Terminal.Format
 import Terminal.Help
 import Terminal.Init
@@ -362,6 +363,9 @@ parseUserArgs context compilerPath =
 
                 CliParser.Doc opts ->
                     commandDoc context compilerPath opts
+
+                CliParser.Help opts ->
+                    commandHelp context compilerPath opts
 
                 CliParser.PackageInstall Nothing ->
                     resolveProject context
@@ -1337,9 +1341,44 @@ commandDoc context compilerPath opts =
 
             else
                 Terminal.Doc.Markdown
+    in
+    withLookup context compilerPath opts.json
+        (\scope text -> Terminal.Doc.answer style scope { names = opts.names, search = opts.search } text)
 
+
+{-| `geng help` (geng-lang `geng-doc.md` §DC17, Dgmk53–Dgmk56): a page of the
+built-in guide, or with `--llm` the syntax summary and the index `geng doc`
+reads, from the same lookup. -}
+commandHelp : Context -> Path -> CliParser.HelpOptions -> Task x Int
+commandHelp context compilerPath opts =
+    let
+        style =
+            if context.useColor then
+                Terminal.Doc.Terminal
+
+            else
+                Terminal.Doc.Markdown
+    in
+    if opts.llm then
+        withLookup context compilerPath False (Terminal.Guide.llm style)
+
+    else
+        let
+            answered =
+                Terminal.Guide.answer style opts.topic
+        in
+        Stream.Log.string context.stdout answered.output
+            |> Task.map (\_ -> answered.status)
+            |> Task.onError (\_ -> Task.succeed 1)
+
+
+{-| The lookup `geng doc` and `geng help --llm` read, answered by `respond`
+from the project's scope and the JSON the binary wrote. -}
+withLookup : Context -> Path -> Bool -> ({ direct : Array String, inProject : Bool } -> String -> Terminal.Doc.Answer) -> Task x Int
+withLookup context compilerPath json respond =
+    let
         reportType =
-            if opts.json then
+            if json then
                 Report.Json
 
             else
@@ -1443,7 +1482,7 @@ commandDoc context compilerPath opts =
                         backendIn context compilerPath
                             (Compiler.Backend.Docs
                                 { output = Just (Compiler.Backend.DocsLookup (context.pathToString file))
-                                , report = if opts.json then Just {} else Nothing
+                                , report = if json then Just {} else Nothing
                                 , projectPath = found.resolution.projectPath
                                 , outline = found.resolution.outline
                                 , rootSources = found.resolution.rootSources
@@ -1462,9 +1501,8 @@ commandDoc context compilerPath opts =
                                                 (\bytes ->
                                                     let
                                                         answered =
-                                                            Terminal.Doc.answer style
+                                                            respond
                                                                 { direct = directOf found.resolution.outline, inProject = found.inProject }
-                                                                { names = opts.names, search = opts.search }
                                                                 (Bytes.toString bytes |> Maybe.withDefault "")
                                                     in
                                                     Stream.Log.string context.stdout answered.output

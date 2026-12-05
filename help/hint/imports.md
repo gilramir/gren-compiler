@@ -1,0 +1,92 @@
+# Imports
+
+How `import` works in Geng: qualified names, `as`, and an `exposing` list
+that names what it brings in.
+
+## `import`
+
+A Geng file is a module. To use another module's values and types, import it
+and refer to them by the module's name:
+
+```geng
+import Dict
+
+counts : Dict.Dict String Int
+counts =
+    Dict.singleton "apples" 3
+```
+
+A module does not contain other modules. `Json.Decode` is not inside `Json`:
+`import Json` gives you nothing of `Json.Decode`, which you import on its
+own.
+
+## `as`
+
+A long module name can be shortened:
+
+```geng
+import Json.Decode as Decode
+
+name : Decode.Decoder String
+name =
+    Decode.field "name" Decode.string
+```
+
+## `exposing`
+
+An `exposing` list brings names in unqualified. It must name each one:
+
+```geng
+import Json.Decode as Decode exposing (Decoder, field)
+
+name : Decoder String
+name =
+    field "name" Decode.string
+```
+
+Do not write `exposing (..)` on an import. With it, the names in your module
+depend on the version of a dependency: a package adding a function in a minor
+release can make a name of yours ambiguous and break your build without you
+or its author doing anything wrong. Geng's rule is that an import names what
+it brings in; this compiler does not refuse `exposing (..)` yet, and a later
+one will. `exposing (Type(..))` stays allowed, since a type's constructors
+change only in a major release:
+
+```geng
+import Maybe exposing (Maybe(..))
+```
+
+A module's own header lists what it exposes too, by the same rule:
+`module Main exposing (main)`, not `module Main exposing (..)`.
+
+## Names that are not found
+
+When a name is not found, check that its module is imported, that it is
+spelled as the module spells it, and that the module exposes it.
+`geng doc Module` shows what a module exposes, and `geng doc --search word`
+finds a name in every package the project can reach.
+
+## Default imports
+
+Every module starts with these, written or not:
+
+```
+import Basics exposing (..)
+import Debug
+import Inspect exposing (Inspect)
+import Array exposing (Array)
+import Maybe exposing (Maybe(..))
+import Result exposing (Result(..))
+import String exposing (String)
+import Char exposing (Char)
+```
+
+`Basics` holds the operators and the number classes. `Inspect` brings the
+`inspect` method with its class. `Debug` is for development only
+(`geng help hint optimize`).
+
+## Ambiguous names
+
+Two imports that expose the same name make it ambiguous wherever it is used
+unqualified. Use the qualified name, `Dict.get` or `Array.get`, or expose it
+from one import only.

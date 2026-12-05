@@ -11,8 +11,6 @@ import Stream
 import Stream.Log
 import Task exposing (Task)
 import FileSystem.Path as Path exposing (Path)
-import Meta
-import SemanticVersion
 
 
 type alias ConfirmConfig =
@@ -57,22 +55,11 @@ confirm { stdout, stdin, useColor, interactive, question, defaultValue } =
                 )
 
 
+{-| The command that prints a hint page of the binary's own help (geng-lang
+`geng-doc.md` §DC17, Dgmk55). -}
 makeLink : String -> PP.Document
 makeLink filename =
-    PP.block
-        [ PP.text "<"
-        , makeNakedLink filename
-        , PP.text ">"
-        ]
-
-
-makeNakedLink : String -> PP.Document
-makeNakedLink filename =
-    PP.block
-        [ PP.text "https://github.com/gren-lang/compiler/blob/"
-        , PP.text (SemanticVersion.toString Meta.version)
-        , PP.text ("/hints/" ++ filename ++ ".md")
-        ]
+    PP.text ("`geng help hint " ++ filename ++ "`")
 
 
 getNullStream : Task x (Stream.Transformation Bytes Bytes)
