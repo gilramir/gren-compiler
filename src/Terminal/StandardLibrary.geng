@@ -1,0 +1,499 @@
+module Terminal.StandardLibrary exposing
+    ( Dependency
+    , Error(..)
+    , Index
+    , Refused
+    , importsOf
+    , include
+    , load
+    , reachable
+    )
+
+{-| The standard library: the packages that come with the toolchain, in the
+directory that holds `core` (geng-lang `releasing.md` §RL15, Dnene106).
+
+No manifest lists a standard package. A build includes one when a module
+imports a module it exposes, and that no module of the importer's own and no
+dependency the importer lists provides. So a build pays only for the standard
+packages it uses, and a module added to the standard library never takes a
+name from a project that already has a module by it: the project's own module
+wins.
+
+-}
+
+import Compiler.ModuleName as ModuleName
+import Compiler.Outline as Outline
+import Compiler.PackageName as PackageName exposing (PackageName)
+import Compiler.Runtime exposing (Runtime)
+import Dict exposing (Dict)
+import FileSystem
+import FileSystem.Path as Path exposing (Path)
+import SemanticVersionRange
+import Set exposing (Set)
+import Task exposing (Task)
+
+
+{-| What a build is handed for each package: where it is, its manifest and its
+sources by module name.
+-}
+type alias Dependency =
+    { path : Path
+    , outline : Outline.PkgOutline
+    , sources : Dict String String
+    }
+
+
+{-| Every standard package but `core`, which every build has anyway, by its
+manifest alone: its sources are read only when a build includes it.
+-}
+type alias Index =
+    { packages : Dict String { path : Path, outline : Outline.PkgOutline }
+    , modules : Dict String String
+    }
+
+
+type Error
+    = CannotList { path : Path, error : FileSystem.Error }
+    | CannotRead { path : Path, message : String }
+    | NotAPackage { path : Path }
+    | CannotLoad { package : PackageName, path : Path }
+    | WrongRuntime { package : PackageName, packageRuntime : Runtime }
+    | DependsOutside { package : PackageName, dependency : String }
+
+
+{-| A standard module one of the project's own modules imports, whose package's
+runtime does not fit the project's. It is not an error yet: the module that
+imports it may be one no entry point reaches, as a runner for another runtime
+sharing a source directory is (Dnene108). -}
+type alias Refused =
+    { importer : String
+    , imported : String
+    , package : PackageName
+    , packageRuntime : Runtime
+    }
+
+
+{-| Read the manifest of every package in the standard library's directory.
+-}
+load : FileSystem.Permission -> Path -> Task Error Index
+load fs stdPath =
+    FileSystem.listDirectory fs stdPath
+        |> Task.mapError (\error -> CannotList { path = stdPath, error = error })
+        |> Task.andThen
+            (\entries ->
+                entries
+                    |> Array.map .path
+                    |> Array.keepIf (\name -> Path.toPosixString name /= "core" && not (String.startsWith "." (Path.toPosixString name)))
+                    |> Array.map (\name -> readOne fs (Path.append name stdPath))
+                    |> Task.sequence
+            )
+        |> Task.map
+            (\packages ->
+                Array.foldl
+                    (\pkg index ->
+                        let
+                            name =
+                                PackageName.toString pkg.outline.name
+                        in
+                        { packages = Dict.set name pkg index.packages
+                        , modules =
+                            Array.foldl
+                                (\moduleName acc -> Dict.set (ModuleName.toString moduleName) name acc)
+                                index.modules
+                                (exposed pkg.outline)
+                        }
+                    )
+                    { packages = Dict.empty, modules = Dict.empty }
+                    packages
+            )
+
+
+readOne : FileSystem.Permission -> Path -> Task Error { path : Path, outline : Outline.PkgOutline }
+readOne fs dir =
+    let
+        manifest =
+            Path.append (Path.fromPosixString Outline.fileName) dir
+    in
+    FileSystem.realPath fs dir
+        |> Task.onError (\_ -> Task.succeed dir)
+        |> Task.andThen
+            (\realDir ->
+                Outline.readFromPath fs manifest
+                    |> Task.mapError
+                        (\err ->
+                            when err is
+                                Outline.FromPathFileSystemError fsErr ->
+                                    CannotRead { path = manifest, message = FileSystem.errorToString fsErr }
+
+                                Outline.FromPathInvalidToml tomlErr ->
+                                    CannotRead { path = manifest, message = Outline.readErrorToString tomlErr }
+                        )
+                    |> Task.andThen
+                        (\outline ->
+                            when outline is
+                                Outline.Pkg pkg ->
+                                    Task.succeed { path = realDir, outline = pkg }
+
+                                Outline.App _ ->
+                                    Task.fail (NotAPackage { path = manifest })
+                        )
+            )
+
+
+exposed : Outline.PkgOutline -> Array ModuleName.ModuleName
+exposed outline =
+    when outline.exposedModules is
+        Outline.ExposedArray modules ->
+            modules
+
+        Outline.ExposedDict groups ->
+            Dict.foldl (\_ modules acc -> acc ++ modules) [] groups
+
+
+{-| The project's own modules an entry point reaches, itself among them, by
+their imports. No entry point means every module, as a package builds them
+all.
+-}
+reachable : Dict String String -> Array String -> Set String
+reachable rootModules entries =
+    let
+        walk pending seen =
+            when Array.popFirst pending is
+                Nothing ->
+                    seen
+
+                Just { first, rest } ->
+                    if Set.member first seen || not (Dict.member first rootModules) then
+                        walk rest seen
+
+                    else
+                        walk (rest ++ (Dict.get first rootModules |> Maybe.map importsOf |> Maybe.withDefault [])) (Set.set first seen)
+    in
+    if Array.isEmpty entries then
+        Set.fromArray (Dict.keys rootModules)
+
+    else
+        walk entries Set.empty
+
+
+{-| The modules a source file imports, read from its header: the `import` lines
+between `module` and the first declaration, outside comments. A file without a
+`module` line (an extern's implementation, say) imports nothing.
+-}
+importsOf : String -> Array String
+importsOf source =
+    let
+        count needle line =
+            Array.length (String.split needle line) - 1
+
+        step line state =
+            if state.done then
+                state
+
+            else
+                let
+                    depthAfter =
+                        max 0 (state.depth + count "{-" line - count "-}" line)
+
+                    atColumnZero =
+                        not (String.isEmpty line)
+                            && not (String.startsWith " " line)
+                            && not (String.startsWith "\t" line)
+                            && not (String.startsWith "\u{000D}" line)
+                in
+                if state.depth > 0 || not atColumnZero || String.startsWith "--" line || String.startsWith "{-" line then
+                    { state | depth = depthAfter }
+
+                else if String.startsWith "module " line || String.startsWith "port module " line || String.startsWith "effect module " line then
+                    { state | depth = depthAfter, header = True }
+
+                else if String.startsWith "import " line then
+                    if state.header then
+                        { state
+                            | depth = depthAfter
+                            , imports =
+                                when Array.first (Array.keepIf (\word -> not (String.isEmpty word)) (String.split " " (String.dropFirst 7 line))) is
+                                    Just name ->
+                                        Array.pushLast (String.trim name) state.imports
+
+                                    Nothing ->
+                                        state.imports
+                        }
+
+                    else
+                        { state | depth = depthAfter }
+
+                else if state.header then
+                    { state | done = True }
+
+                else
+                    { state | depth = depthAfter }
+    in
+    String.split "\n" source
+        |> Array.foldl step { depth = 0, header = False, done = False, imports = [] }
+        |> .imports
+
+
+{-| Add to a build the standard packages its modules import.
+
+`deps` is what resolution chose, `core` among them, and `rootModules` and
+`rootDeps` are the project's own modules and the dependencies it lists. Each
+package the build has, the project included, gets the standard packages its own
+modules import as dependencies; and `addRoot` puts the project's on its
+manifest. `usable` says whether a package's runtime fits the project's.
+
+A standard package already in `deps`, because a manifest still names it and
+`[sources]` says where it is, is used as it is and not loaded again.
+
+With `everyUsable`, the project gets every standard package its runtime can
+use, imported or not: what `geng doc` and `geng help --llm` read, since a
+module of any of them is one `import` away (Dnene107).
+-}
+include :
+    { fs : FileSystem.Permission
+    , index : Index
+    , usable : Runtime -> Bool
+    , rootModules : Dict String String
+    , rootDeps : Array String
+    , deps : Dict String Dependency
+    , everyUsable : Bool
+    }
+    -> Task Error { deps : Dict String Dependency, rootAdded : Array String, refused : Array Refused }
+include config =
+    let
+        ownModules =
+            Dict.keys config.rootModules
+
+        -- What each of the project's own modules imports from the standard
+        -- library, by module: one that does not fit the runtime is set aside
+        -- for the entry points to judge (Dnene108).
+        perModule =
+            Dict.foldl
+                (\importer source acc ->
+                    Array.foldl
+                        (\stdModule inner ->
+                            when Dict.get stdModule config.index.modules is
+                                Nothing ->
+                                    inner
+
+                                Just pkgName ->
+                                    when Dict.get pkgName config.index.packages is
+                                        Nothing ->
+                                            inner
+
+                                        Just entry ->
+                                            if config.usable entry.outline.runtime then
+                                                { inner | usable = Array.pushLast pkgName inner.usable }
+
+                                            else
+                                                { inner
+                                                    | refused =
+                                                        Array.pushLast
+                                                            { importer = importer
+                                                            , imported = stdModule
+                                                            , package = entry.outline.name
+                                                            , packageRuntime = entry.outline.runtime
+                                                            }
+                                                            inner.refused
+                                                }
+                        )
+                        acc
+                        (needsModules config.index config.deps ownModules config.rootDeps [ source ])
+                )
+                { usable = [], refused = [] }
+                config.rootModules
+
+        imported =
+            unique perModule.usable
+
+        rootNeeds =
+            if config.everyUsable then
+                Dict.foldl
+                    (\name entry acc ->
+                        if config.usable entry.outline.runtime then
+                            Array.pushLast name acc
+
+                        else
+                            acc
+                    )
+                    imported
+                    config.index.packages
+                    |> unique
+
+            else
+                imported
+
+        depsNeeds =
+            Dict.foldl
+                (\name dep acc ->
+                    let
+                        wanted =
+                            needs config.index config.deps (Dict.keys dep.sources) (Dict.keys dep.outline.dependencies) (Dict.values dep.sources)
+                    in
+                    if Array.isEmpty wanted then
+                        acc
+
+                    else
+                        Dict.set name wanted acc
+                )
+                Dict.empty
+                config.deps
+    in
+    addAll config { deps = config.deps, pending = depsNeeds } (unique (rootNeeds ++ Array.flatten (Dict.values depsNeeds)))
+        |> Task.map (\deps -> { deps = deps, rootAdded = rootNeeds, refused = perModule.refused })
+
+
+{-| The standard packages a set of modules imports that its own modules and its
+listed dependencies do not provide.
+-}
+needs : Index -> Dict String Dependency -> Array String -> Array String -> Array String -> Array String
+needs index deps ownModules listed sources =
+    needsModules index deps ownModules listed sources
+        |> Array.mapAndKeepJust (\moduleName -> Dict.get moduleName index.modules)
+        |> unique
+
+
+{-| The standard modules a set of modules imports that its own modules and its
+listed dependencies do not provide.
+-}
+needsModules : Index -> Dict String Dependency -> Array String -> Array String -> Array String -> Array String
+needsModules index deps ownModules listed sources =
+    let
+        provided =
+            Array.foldl
+                (\depName acc ->
+                    when Dict.get depName deps is
+                        Just dep ->
+                            Set.union acc (Set.fromArray (Array.map ModuleName.toString (exposed dep.outline)))
+
+                        Nothing ->
+                            acc
+                )
+                (Set.fromArray ownModules)
+                (Array.pushLast (PackageName.toString PackageName.core) listed)
+    in
+    sources
+        |> Array.mapAndFlatten importsOf
+        |> Array.keepIf (\moduleName -> not (Set.member moduleName provided) && Dict.member moduleName index.modules)
+        |> unique
+
+
+unique : Array String -> Array String
+unique names =
+    Set.toArray (Set.fromArray names)
+
+
+{-| Load each standard package named, and the standard packages it needs in
+turn, then give every package its standard dependencies.
+-}
+addAll : { fs : FileSystem.Permission, index : Index, usable : Runtime -> Bool, rootModules : Dict String String, rootDeps : Array String, deps : Dict String Dependency, everyUsable : Bool } -> { deps : Dict String Dependency, pending : Dict String (Array String) } -> Array String -> Task Error (Dict String Dependency)
+addAll config state names =
+    when Array.popFirst names is
+        Nothing ->
+            Task.succeed
+                (Dict.map
+                    (\name dep ->
+                        when Dict.get name state.pending is
+                            Just wanted ->
+                                withDependencies state.deps wanted dep
+
+                            Nothing ->
+                                dep
+                    )
+                    state.deps
+                )
+
+        Just { first = name, rest } ->
+            if Dict.member name state.deps then
+                addAll config state rest
+
+            else
+                when Dict.get name config.index.packages is
+                    Nothing ->
+                        addAll config state rest
+
+                    Just entry ->
+                        if not (config.usable entry.outline.runtime) then
+                            Task.fail (WrongRuntime { package = entry.outline.name, packageRuntime = entry.outline.runtime })
+
+                        else
+                            loadSources config.fs entry
+                                |> Task.andThen
+                                    (\dep ->
+                                        let
+                                            -- A standard package depends on other
+                                            -- standard packages alone: the ones its
+                                            -- manifest lists and the ones it imports.
+                                            listed =
+                                                Dict.keys dep.outline.dependencies
+
+                                            outside =
+                                                Array.findFirst (\listedName -> not (Dict.member listedName config.index.packages)) listed
+
+                                            deps =
+                                                Dict.set name dep state.deps
+
+                                            wanted =
+                                                needs config.index deps (Dict.keys dep.sources) listed (Dict.values dep.sources)
+                                        in
+                                        when outside is
+                                            Just { value = dependency } ->
+                                                Task.fail (DependsOutside { package = dep.outline.name, dependency = dependency })
+
+                                            Nothing ->
+                                                addAll config
+                                                    { deps = deps
+                                                    , pending =
+                                                        if Array.isEmpty wanted then
+                                                            state.pending
+
+                                                        else
+                                                            Dict.set name wanted state.pending
+                                                    }
+                                                    (rest ++ listed ++ wanted)
+                                    )
+
+
+loadSources : FileSystem.Permission -> { path : Path, outline : Outline.PkgOutline } -> Task Error Dependency
+loadSources fs entry =
+    Outline.findSourceFiles fs (Outline.Pkg entry.outline) entry.path
+        |> Task.mapError (\_ -> CannotLoad { package = entry.outline.name, path = entry.path })
+        |> Task.map
+            (\files ->
+                { path = entry.path
+                , outline = entry.outline
+                , sources =
+                    Array.foldl
+                        (\{ moduleName, source } acc -> Dict.set (ModuleName.toString moduleName) source acc)
+                        Dict.empty
+                        files
+                }
+            )
+
+
+{-| A package's manifest with the standard packages it imports among its
+dependencies, each at a range holding the version the build has.
+-}
+withDependencies : Dict String Dependency -> Array String -> Dependency -> Dependency
+withDependencies deps wanted dep =
+    let
+        outline =
+            dep.outline
+    in
+    { dep
+        | outline =
+            { outline
+                | dependencies =
+                    Array.foldl
+                        (\name acc ->
+                            when Dict.get name deps is
+                                Just std ->
+                                    Dict.set name (SemanticVersionRange.compatibleWith std.outline.version) acc
+
+                                Nothing ->
+                                    acc
+                        )
+                        outline.dependencies
+                        wanted
+            }
+    }

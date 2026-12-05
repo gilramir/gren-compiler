@@ -32,6 +32,10 @@ fi
 # standard packages' names and summaries into src/Help/Standard.geng.
 node scripts/help-pages.js
 
+# The standard library, `core` among it, is the geng-lang tree's `std`
+# (geng-lang releasing.md §RL15).
+export GENG_STD="${GENG_STD:-$(realpath ../../../std)}"
+
 if [ ! -f app ]; then
   echo "build_front_end.sh: no ./app to bootstrap from; see the comment in this script" >&2
   exit 1

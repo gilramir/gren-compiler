@@ -21,9 +21,7 @@ module Gren.Package
     browser,
     node,
     beam,
-    url,
     --
-    suggestions,
     --
     decoder,
     encode,
@@ -38,8 +36,6 @@ import Data.Char qualified as Char
 import Data.Coerce qualified as Coerce
 import Data.Kind (Type)
 import Data.List qualified as List
-import Data.Map qualified as Map
-import Data.Name qualified as Name
 import Data.Utf8 qualified as Utf8
 import Data.Word (Word8)
 import Foreign.Ptr (Ptr, minusPtr, plusPtr)
@@ -79,8 +75,11 @@ isKernel name =
 
 -- | Whether a package may declare classes and instances (`classes.md` §8.3).
 --
--- @core@, and a package whose identifier begins with
--- @github.com/geng-language/@, the first-party prefix D289 settles. It is kept
+-- @core@ and the rest of the standard library, whose names are bare (geng-lang
+-- @releasing.md@ §RL15, Dnene106), and a package whose identifier begins with
+-- @github.com/geng-language/@, the first-party prefix D289 settles. The front
+-- end refuses a dependency with a bare name that is not in the toolchain's
+-- @std/@, so a bare name here is a standard package's. It is kept
 -- apart from 'isKernel' because the two mean different things: a first-party
 -- package is an ordinary hosted package that D59's class gate admits until D10
 -- opens, and it holds no kernel code.
@@ -89,7 +88,7 @@ isKernel name =
 -- opens rather than when any verb lands.
 isFirstParty :: Name -> Bool
 isFirstParty name =
-  name == core || List.isPrefixOf firstPartyPrefix (toChars name)
+  name == core || isStandardName (toChars name) || List.isPrefixOf firstPartyPrefix (toChars name)
 
 firstPartyPrefix :: String
 firstPartyPrefix =
@@ -145,19 +144,31 @@ splitSegments chars =
     (segment, []) -> [segment]
     (segment, _ : rest) -> segment : splitSegments rest
 
--- | Whether a string is an identifier a manifest may write (K7): @core@, or a
--- host with a dot in it, lower-case, then one or more path elements, with no
--- scheme, no empty element, no @.@ or @..@ element and no trailing slash.
+-- | Whether a string is an identifier a manifest may write (K7): a standard
+-- package's name (geng-lang @releasing.md@ §RL15), or a host with a dot in it,
+-- lower-case, then one or more path elements, with no scheme, no empty
+-- element, no @.@ or @..@ element and no trailing slash.
 --
 -- An element is ASCII letters, digits, @.@, @_@ and @-@, and does not begin or
 -- end with a dot, which is Go's module path rule less the tilde. Those are the
 -- characters 'escapedSegments' has an escape for.
 isValid :: String -> Bool
 isValid chars =
-  chars == "core"
+  isStandardName chars
     || case splitSegments chars of
       host : path@(_ : _) -> isHost host && all isElement path
       _ -> False
+
+-- | A standard package's name: one element of lower-case ASCII letters, digits
+-- and @-@, neither beginning nor ending with @-@. @app@ and @kernel@ are not,
+-- since they name an application's own modules and the kernel's below.
+isStandardName :: String -> Bool
+isStandardName chars =
+  not (null chars)
+    && all (\c -> Char.isAsciiLower c || Char.isDigit c || c == '-') chars
+    && notAtEitherEnd '-' chars
+    && chars /= "app"
+    && chars /= "kernel"
 
 isHost :: String -> Bool
 isHost host =
@@ -202,45 +213,17 @@ core =
 
 browser :: Name
 browser =
-  fromChars "github.com/geng-language/browser"
+  fromChars "browser"
 
 node :: Name
 node =
-  fromChars "github.com/geng-language/node"
+  fromChars "node"
 
 -- | The @beam@ package, whose @Beam.Server@ and @Beam.Worker@ the build
 -- roots by (D414).
 beam :: Name
 beam =
-  fromChars "github.com/geng-language/beam"
-
-url :: Name
-url =
-  fromChars "github.com/geng-language/url"
-
--- PACKAGE SUGGESTIONS
-
--- | Modules a missing import is likely to have meant, and the package to install
--- for each. @core@'s modules are not in it: @core@ is never installed, so a
--- @core@ module that cannot be found is not one a suggestion could supply.
-suggestions :: Map.Map Name.Name Name
-suggestions =
-  Map.fromList
-    [ "Browser" ==> browser,
-      "File" ==> browser,
-      "File.Download" ==> browser,
-      "File.Select" ==> browser,
-      "Html" ==> browser,
-      "Html.Attributes" ==> browser,
-      "Html.Events" ==> browser,
-      "Http" ==> browser,
-      "Url.Parser" ==> url,
-      "Url" ==> url
-    ]
-
-(==>) :: [Char] -> Name -> (Name.Name, Name)
-(==>) moduleName package =
-  (Utf8.fromChars moduleName, package)
+  fromChars "beam"
 
 -- BINARY
 

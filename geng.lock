@@ -14,34 +14,14 @@ version = "0.1.0"
 path = "../../../packages/c-backend"
 
 [[package]]
-name = "github.com/geng-language/compiler-common"
-version = "3.0.0"
-path = "../../gren-lang/compiler-common"
-
-[[package]]
-name = "github.com/geng-language/compiler-node"
-version = "5.0.0"
-path = "../../gren-lang/compiler-node"
-
-[[package]]
 name = "github.com/geng-language/core-wire"
 version = "0.1.0"
 path = "../../../packages/core-wire"
 
 [[package]]
-name = "github.com/geng-language/node"
-version = "6.1.3"
-path = "../../gren-lang/node"
-
-[[package]]
 name = "github.com/geng-language/own"
 version = "0.1.0"
 path = "../../../packages/own"
-
-[[package]]
-name = "github.com/geng-language/protobuf"
-version = "0.1.0"
-path = "../../../packages/protobuf"
 
 [[package]]
 name = "github.com/geng-language/refine"
@@ -52,28 +32,3 @@ path = "../../../packages/refine"
 name = "github.com/geng-language/sat"
 version = "0.1.0"
 path = "../../../packages/sat"
-
-[[package]]
-name = "github.com/geng-language/stream"
-version = "0.1.0"
-path = "../../../packages/stream"
-
-[[package]]
-name = "github.com/geng-language/url"
-version = "6.0.0"
-path = "../../../packages/url"
-
-[[package]]
-name = "github.com/gilramir/gren-civil-time"
-version = "1.0.0"
-path = "../../gilramir/gren-civil-time"
-
-[[package]]
-name = "github.com/gilramir/gren-format-lib"
-version = "1.1.1"
-path = "../../gilramir/gren-format-lib"
-
-[[package]]
-name = "github.com/gilramir/gren-toml"
-version = "1.1.0"
-path = "../../gilramir/gren-toml"

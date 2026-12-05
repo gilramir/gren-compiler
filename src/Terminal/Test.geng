@@ -47,7 +47,6 @@ type Error
     | ReadOutline PackageInstall.ReadProjectOutlineError
     | FindSources Outline.FindSourceFilesError
     | NotAnApplication
-    | MissingPackage { package : String, runner : Bool }
     | NoTests
     | NoSuchModule String
     | NameTaken
@@ -84,45 +83,29 @@ mainModule =
     "GengTest"
 
 
-{-| The runner a target's tests run on: for `gren-lang/test`'s tests, its
-package and module, and for task tests, the package and module whose
-`runTasks` runs them, which the project must depend on as it depends on
-`test`.
+{-| The runner a target's tests run on: for `test`'s tests, its module, and for
+task tests, the module whose `runTasks` runs them. Each is in a standard
+package, which the build includes because `GengTest` imports it (geng-lang
+`releasing.md` §RL15).
 -}
-runnerFor : Outline -> { package : String, module_ : String, taskPackage : String, taskModule : String }
+runnerFor : Outline -> { module_ : String, taskModule : String }
 runnerFor outline =
     if Terminal.Beam.isTarget outline then
-        { package = "github.com/geng-language/test-runner-beam"
-        , module_ = "Test.Runner.Beam"
-        , taskPackage = "github.com/geng-language/test-runner-beam"
+        { module_ = "Test.Runner.Beam"
         , taskModule = "Test.Runner.Beam"
         }
 
     else if Terminal.Native.isTarget outline then
         -- geng-lang `m3-closeout.md` D759: one package for both, as on the
-        -- BEAM, since a native project's manifest names it either way.
-        { package = "github.com/geng-language/test-runner-os"
-        , module_ = "Test.Runner.Os"
-        , taskPackage = "github.com/geng-language/test-runner-os"
+        -- BEAM.
+        { module_ = "Test.Runner.Os"
         , taskModule = "Test.Runner.Os"
         }
 
     else
-        { package = "github.com/geng-language/test-runner-node"
-        , module_ = "Test.Runner.Node"
-        , taskPackage = "github.com/geng-language/test-tasks-node"
+        { module_ = "Test.Runner.Node"
         , taskModule = "Test.Task.Node"
         }
-
-
-testPackage : String
-testPackage =
-    "github.com/geng-language/test"
-
-
-tasksPackage : String
-tasksPackage =
-    "github.com/geng-language/test-tasks"
 
 
 {-| A module whose tests run, and which of its two values it has.
@@ -139,7 +122,7 @@ type alias Found =
 make : Config -> Array ModuleName -> Task Error Made
 make config named =
     Task.await (PackageInstall.readProjectOutline config.fsPermission |> Task.mapError ReadOutline) <| \projectOutline ->
-    Task.await (fromResult (applicationOf projectOutline.outline)) <| \app ->
+    Task.await (fromResult (applicationOf projectOutline.outline)) <| \_ ->
         let
             beam =
                 Terminal.Beam.isTarget projectOutline.outline
@@ -151,47 +134,41 @@ make config named =
                 Outline.findSourceFiles config.fsPermission projectOutline.outline projectOutline.projectPath
                     |> Task.mapError FindSources
         in
-        Task.await (fromResult (dependsOn app testPackage)) <| \_ ->
         Task.await findSources <| \sources ->
         Task.await (fromResult (testModules named sources)) <| \modules ->
             let
                 tasks =
                     Array.any .taskTests modules
 
-                needed =
-                    if tasks then
-                        [ tasksPackage, runner.taskPackage ]
+                generated =
+                    projectOutline.projectPath
+                        |> Path.append (Path.fromPosixString (".gren/geng-test/" ++ mainModule ++ ".geng"))
 
-                    else
-                        [ runner.package ]
+                text =
+                    mainSource
+                        (if tasks then
+                            runner.taskModule
+
+                         else
+                            runner.module_
+                        )
+                        modules
             in
-            Task.await (fromResult (Array.foldl (\package ok -> Result.andThen (\_ -> dependsOn app package) ok) (Ok {}) needed)) <| \_ ->
-                let
-                    generated =
-                        projectOutline.projectPath
-                            |> Path.append (Path.fromPosixString (".gren/geng-test/" ++ mainModule ++ ".geng"))
-
-                    text =
-                        mainSource
-                            (if tasks then
-                                runner.taskModule
-
-                             else
-                                runner.module_
-                            )
-                            modules
-                in
-                Task.await (write config.fsPermission generated text) <| \_ ->
-                    Terminal.Run.makeProjectWith config
-                        { entryPoints = ModuleName.fromString mainModule |> Maybe.map (\m -> [ m ]) |> Maybe.withDefault []
-                        , outputName = "test"
-                        , prepare =
-                            \resolution ->
-                                Task.succeed { resolution | rootSources = Dict.set mainModule { path = generated, data = text } resolution.rootSources }
-                        }
-                        projectOutline
-                        |> Task.mapError RunError
-                        |> Task.map (\compiling -> { compiling = compiling, beam = beam, outline = projectOutline.outline })
+            Task.await (write config.fsPermission generated text) <| \_ ->
+                Terminal.Run.makeProjectWith config
+                    { entryPoints = ModuleName.fromString mainModule |> Maybe.map (\m -> [ m ]) |> Maybe.withDefault []
+                    , outputName = "test"
+                    , prepare =
+                        \resolution ->
+                            -- `GengTest` imports the runner, a standard package, so
+                            -- the build includes it now that the module is among the
+                            -- project's (releasing.md §RL15).
+                            PackageInstall.includeStandard config { resolution | rootSources = Dict.set mainModule { path = generated, data = text } resolution.rootSources }
+                                |> Task.mapError Terminal.Run.PackageInstallError
+                    }
+                    projectOutline
+                    |> Task.mapError RunError
+                    |> Task.map (\compiling -> { compiling = compiling, beam = beam, outline = projectOutline.outline })
 
 
 fromResult : Result x a -> Task x a
@@ -212,19 +189,6 @@ applicationOf outline =
 
         Outline.Pkg _ ->
             Err NotAnApplication
-
-
-{-| The project must depend on `test`, on the target's runner, and on
-`test-tasks` when it has task tests, since the command adds nothing to its
-manifest.
--}
-dependsOn : Outline.AppOutline -> String -> Result Error {}
-dependsOn app package =
-    if Dict.member package app.dependencies then
-        Ok {}
-
-    else
-        Err (MissingPackage { package = package, runner = String.startsWith "github.com/geng-language/test-runner-" package || package == "github.com/geng-language/test-tasks-node" })
 
 
 {-| The modules whose tests run: the named ones, each of which must be the
@@ -505,24 +469,6 @@ prettifyError error =
             Report.create "NOT AN APPLICATION"
                 Nothing
                 (PP.words "`geng test` runs an application project's tests, and this project is a package. A package's tests are a project of their own that depends on it, as `tests/` is for the packages in this repository.")
-
-        MissingPackage { package, runner } ->
-            Report.create "A TEST PACKAGE IS MISSING"
-                Nothing
-                (PP.verticalBlock
-                    [ PP.words
-                        (if runner then
-                            "The tests run on " ++ package ++ ", the runner for this project's target, and the project does not depend on it."
-
-                         else
-                            "The tests are written with " ++ package ++ ", and the project does not depend on it."
-                        )
-                    , PP.empty
-                    , PP.words ("geng package install " ++ package)
-                        |> PP.indent
-                        |> PP.color PP.Green
-                    ]
-                )
 
         NoTests ->
             Report.create "NO TESTS"

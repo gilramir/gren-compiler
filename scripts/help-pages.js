@@ -9,8 +9,8 @@
 // `Terminal.Help.makeLink` (their first).
 //
 // It writes src/Help/Standard.geng: the name and summary of each standard
-// package, which `geng help --llm` lists. scripts/standard-packages.txt
-// names them, a checkout path per line; the summaries are their manifests'.
+// package, which `geng help --llm` lists: every package in the standard
+// library, the geng-lang tree's std/, with its manifest's summary.
 //
 // `node scripts/help-pages.js --check` writes nothing, and fails when the
 // module is not what it would write.
@@ -114,22 +114,25 @@ function linkedHints() {
   return linked;
 }
 
+// The standard packages are the geng-lang tree's std/, a link per package
+// (geng-lang releasing.md §RL15): core first, then the rest by name. GENG_STD
+// names another.
 function standardPackages() {
-  const list = path.join(root, "scripts", "standard-packages.txt");
-  if (!fs.existsSync(list)) return [];
-  return read(list)
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l !== "" && !l.startsWith("#"))
-    .map((rel) => {
-      const manifest = read(path.join(root, rel, "geng.toml"));
-      const field = (key) => {
-        const m = manifest.match(new RegExp(`^${key}\\s*=\\s*"([^"]*)"`, "m"));
-        if (!m) fail(`${rel}/geng.toml has no ${key}`);
-        return m[1];
-      };
-      return { name: field("name"), summary: field("summary") };
-    });
+  const std = process.env.GENG_STD || path.join(root, "..", "..", "..", "std");
+  if (!fs.existsSync(std)) return [];
+  const names = fs
+    .readdirSync(std)
+    .filter((n) => !n.startsWith(".") && fs.existsSync(path.join(std, n, "geng.toml")))
+    .sort((a, b) => (a === "core" ? -1 : b === "core" ? 1 : a < b ? -1 : a > b ? 1 : 0));
+  return names.map((n) => {
+    const manifest = read(path.join(std, n, "geng.toml"));
+    const field = (key) => {
+      const m = manifest.match(new RegExp(`^${key}\\s*=\\s*"([^"]*)"`, "m"));
+      if (!m) fail(`std/${n}/geng.toml has no ${key}`);
+      return m[1];
+    };
+    return { name: field("name"), summary: field("summary") };
+  });
 }
 
 function main() {
@@ -152,7 +155,7 @@ function main() {
 
 {-| The standard packages \`geng help --llm\` lists, with their summaries, made
 from their manifests by \`scripts/help-pages.js\`, which the build runs: do not
-edit this module, edit \`scripts/standard-packages.txt\` or a manifest. -}
+edit this module, edit \`the standard library (std/)\` or a manifest. -}
 
 
 packages : Array { name : String, summary : String }

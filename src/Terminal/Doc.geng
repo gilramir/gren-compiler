@@ -49,6 +49,7 @@ type alias Answer =
 type Place
     = Own
     | Direct
+    | Standard
     | Indirect
 
 
@@ -100,8 +101,9 @@ type alias Instance =
     }
 
 
-{-| The lookup's packages. `direct` names the project's direct dependencies;
-`core` is always one, as every module imports from it. -}
+{-| The lookup's packages. `direct` names the project's direct dependencies.
+A standard package, whose name has no `/`, is never listed and any module may
+import it, so it has a place of its own (Dnene107). -}
 decodePackages : Array String -> Decoder (Array Package)
 decodePackages direct =
     let
@@ -109,7 +111,10 @@ decodePackages direct =
             if own then
                 Own
 
-            else if name == "core" || Array.member name direct then
+            else if not (String.contains "/" name) then
+                Standard
+
+            else if Array.member name direct then
                 Direct
 
             else
@@ -622,8 +627,11 @@ placeRank place =
         Direct ->
             1
 
-        Indirect ->
+        Standard ->
             2
+
+        Indirect ->
+            3
 
 
 {-| A package by its full name, or by its last part (`core`, `node`), which
@@ -1117,6 +1125,9 @@ placeName place =
 
         Direct ->
             "direct"
+
+        Standard ->
+            "standard"
 
         Indirect ->
             "indirect"

@@ -7,7 +7,6 @@ module Reporting.Error.Import
   )
 where
 
-import Data.Map qualified as Map
 import Data.Name qualified as Name
 import Data.Set qualified as Set
 import Gren.ModuleName qualified as ModuleName
@@ -86,31 +85,10 @@ toReport source (Error region name unimportedModules problem) =
                   D.indent 4 $
                     D.vcat $
                       map D.fromName (toSuggestions name unimportedModules),
-                case Map.lookup name Pkg.suggestions of
-                  Nothing ->
-                    D.toSimpleHint $
-                      "If it is not a typo, check the \"dependencies\" and \"source-directories\"\
-                      \ of your geng.toml to make sure all the packages you need are listed there!"
-                  Just dependency ->
-                    D.toFancyHint
-                      [ "Maybe",
-                        "you",
-                        "want",
-                        "the",
-                        "`" <> D.fromName name <> "`",
-                        "module",
-                        "defined",
-                        "in",
-                        "the",
-                        D.fromChars (Pkg.toChars dependency),
-                        "package?",
-                        "Running",
-                        D.green (D.fromChars ("geng package install " ++ Pkg.toChars dependency)),
-                        "should",
-                        "make",
-                        "it",
-                        "available!"
-                      ]
+                D.toSimpleHint $
+                  "If it is not a typo, check the \"dependencies\" and \"source-directories\"\
+                  \ of your geng.toml to make sure all the packages you need are listed there.\
+                  \ A standard package is never listed: a build includes it when a module imports it."
               ]
           )
     Ambiguous path _ pkg _ ->

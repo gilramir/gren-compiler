@@ -1,5 +1,5 @@
 module Terminal.Run exposing
-    ( Error
+    ( Error (..)
     , Compiling
     , ProjectOutline
     , Build
@@ -207,7 +207,9 @@ makeProjectWith config build projectOutline =
 
 {-| Each module the build starts from is one of the project's own, once
 `prepare` has added any it writes. The backend takes a root that is not there
-for an error already reported, and fails with an internal error.
+for an error already reported, and fails with an internal error. And none
+reaches a module that imports a standard module of the wrong runtime
+(Dnene108).
 -}
 inProject : Array ModuleName -> PackageResolution -> Task Error PackageResolution
 inProject entryPoints resolution =
@@ -216,7 +218,12 @@ inProject entryPoints resolution =
             Task.fail (ModuleNotInProject moduleName)
 
         Nothing ->
-            Task.succeed resolution
+            when PackageInstall.checkEntries (Array.map ModuleName.toString entryPoints) resolution is
+                Ok {} ->
+                    Task.succeed resolution
+
+                Err err ->
+                    Task.fail (PackageInstallError err)
 
 
 clonePackage : MakeConfig -> PackageName -> Task Error ProjectOutline

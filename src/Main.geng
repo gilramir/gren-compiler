@@ -223,14 +223,16 @@ start env =
                 )
 
 
-{-| Where `core` is (D297). Every project is compiled against it and no manifest
-lists it, so the front end has to know where it is before it reads a project.
+{-| Where `core` is (D297): `core` in the standard library's directory, which
+the front end has to know before it reads a project, since every project is
+compiled against `core` and no manifest lists it or any other standard package
+(geng-lang `releasing.md` §RL15).
 
-`GENG_CORE`, when it is set. Otherwise the `core` directory beside the
-directory the front end runs from: a checkout's `vendor/gren-lang/core` beside
-`vendor/gren-lang/compiler/app`, and an install's `core` beside its `bin/`. The
-script's own path is resolved first, since an install is usually reached through
-a link.
+The directory is `GENG_STD`, when it is set. Otherwise it is the `std`
+directory beside the directory the front end runs from: an install's
+`lib/geng/std` beside its `lib/geng/bin`. The script's own path is resolved
+first, since an install is usually reached through a link. A checkout sets
+`GENG_STD` to its `std`.
 -}
 findCore : FileSystem.Permission -> Node.Environment -> Dict String String -> Task Never Path
 findCore fsPermission env envVars =
@@ -242,26 +244,29 @@ findCore fsPermission env envVars =
             else
                 Path.fromPosixString
 
+        core std =
+            Path.append (Path.fromPosixString "core") std
+
         besideInstall script =
             script
                 |> Path.parentPath
                 |> Maybe.andThen Path.parentPath
                 |> Maybe.withDefault Path.empty
-                |> Path.append (Path.fromPosixString "core")
+                |> Path.append (Path.fromPosixString "std")
     in
-    when Dict.get "GENG_CORE" envVars is
+    when Dict.get "GENG_STD" envVars is
         Just override ->
-            Task.succeed (fromString override)
+            Task.succeed (core (fromString override))
 
         Nothing ->
             when Array.get 1 env.args is
                 Just script ->
                     FileSystem.realPath fsPermission (fromString script)
-                        |> Task.map besideInstall
-                        |> Task.onError (\_ -> Task.succeed (besideInstall (fromString script)))
+                        |> Task.map (\real -> core (besideInstall real))
+                        |> Task.onError (\_ -> Task.succeed (core (besideInstall (fromString script))))
 
                 Nothing ->
-                    Task.succeed (Path.fromPosixString "core")
+                    Task.succeed (core (Path.fromPosixString "std"))
 
 
 parseUserArgs : Context -> Path -> Task x Int
@@ -1390,7 +1395,7 @@ commandHelp context compilerPath opts =
 `GENG_HELP`, when it is set. Otherwise the `help` directory beside the
 front end, found from the script's own path as `findCore` finds `core`:
 a checkout's `vendor/gren-lang/compiler/help` beside its `app`. An install's
-`bin/geng` sets `GENG_HELP` to its `lib/geng/help`, as it sets `GENG_CORE`
+`bin/geng` sets `GENG_HELP` to its `lib/geng/help`, as it would set `GENG_STD`
 (geng-lang `release/tree/build.sh`).
 -}
 findHelp : Context -> Task x Path
@@ -1484,6 +1489,11 @@ withLookup context compilerPath json respond =
                         when read is
                             Ok options ->
                                 install outputStream options
+                                    |> Task.andThen
+                                        (\resolution ->
+                                            Terminal.PackageInstall.includeEveryStandard context resolution
+                                                |> Task.mapError Terminal.PackageInstall.prettifyError
+                                        )
                                     |> Task.map (\resolution -> { resolution = resolution, inProject = True, scratch = Nothing })
 
                             Err (Terminal.PackageInstall.ReadProjectOutlineNoProject _) ->
@@ -1905,14 +1915,26 @@ nativePlan context flags resolved =
 {-| Every package root this build is made of, for the `src/Ext/*.erl` each may
 have (`ffi.md` F1).
 
-`core` is here by name because no manifest lists it (D297) and so it is in no
-dependency table; the project's own root is here because an application may
-declare an extern as readily as a package may.
+`core` is in the dependency table resolution hands back, by its real path
+(D297), unless `core` is the project; the project's own root is here because an
+application may declare an extern as readily as a package may. `core` is never
+added by `context.corePath` beside the table's entry, since that is the
+standard library's link to it and would name every `core` extern twice.
 -}
 beamPackages : Context -> Terminal.PackageInstall.PackageResolution -> Array Path
 beamPackages context resolved =
-    [ resolved.projectPath, context.corePath ]
+    [ resolved.projectPath ]
+        ++ coreUnlessResolved context resolved
         ++ Array.map .path (Dict.values resolved.dependencies)
+
+
+coreUnlessResolved : Context -> Terminal.PackageInstall.PackageResolution -> Array Path
+coreUnlessResolved context resolved =
+    if Dict.member "core" resolved.dependencies then
+        []
+
+    else
+        [ context.corePath ]
 
 
 {-| The packages of a native build whose `[native]` table names `pkg-config`
@@ -1947,7 +1969,7 @@ nativeSources context resolved =
         , packages =
             Dict.foldl
                 (\name dependency acc -> Array.pushLast { name = name, root = dependency.path } acc)
-                [ { name = "core", root = context.corePath } ]
+                (Array.map (\root -> { name = "core", root = root }) (coreUnlessResolved context resolved))
                 resolved.dependencies
         }
 
@@ -2628,7 +2650,12 @@ verifyEntryPoints : Array ModuleName -> Terminal.PackageInstall.PackageResolutio
 verifyEntryPoints entryPoints resolution =
     when Array.findFirst (\moduleName -> not <| Dict.member (ModuleName.toString moduleName) resolution.rootSources) entryPoints is
         Nothing ->
-            Task.succeed resolution
+            when Terminal.PackageInstall.checkEntries (Array.map ModuleName.toString entryPoints) resolution is
+                Ok {} ->
+                    Task.succeed resolution
+
+                Err err ->
+                    Task.fail (Terminal.PackageInstall.prettifyError err)
 
         Just { value = moduleName } ->
             Task.fail <|

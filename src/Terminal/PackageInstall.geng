@@ -4,6 +4,9 @@ module Terminal.PackageInstall exposing
     , PackageResolution
     , run
     , resolve
+    , includeStandard
+    , includeEveryStandard
+    , checkEntries
     , writeLock
     , newerVersions
     , prettifyError
@@ -60,6 +63,8 @@ import SemanticVersionRange exposing (SemanticVersionRange)
 import Terminal.Help as Help
 import Cli.Report as Report exposing (Report)
 import Compiler.ModuleName as ModuleName
+import Set
+import Terminal.StandardLibrary as StandardLibrary
 
 
 type alias Config =
@@ -87,6 +92,7 @@ type alias PackageResolution =
     , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
     , didDownload : Bool
     , lock : Lock
+    , standardRefused : Array StandardLibrary.Refused
     }
 
 
@@ -106,8 +112,9 @@ type PackageInstallError
     | PackageInstallIncompatibleCompiler { package : PackageName, packageCompiler : SemanticVersionRange, isApplication : Bool }
     | PackageInstallAllowNewerUnused PackageName
     | PackageInstallIncompatibleRuntime { package : PackageName, rootRuntime : Runtime, packageRuntime : Runtime }
+    | PackageInstallStandardLibrary StandardLibrary.Error
     | PackageInstallCoreNotFound { path : Path, error : FileSystem.Error }
-    | PackageInstallCoreListed { listedBy : Maybe PackageName }
+    | PackageInstallStandardListed { package : String, listedBy : Maybe PackageName }
 
 
 {-| Resolve a project's dependencies, load them, and write `geng.lock` if what it
@@ -393,21 +400,32 @@ resolve config ({ projectPath, outline } as options) =
                 Outline.Pkg pkgOutline ->
                     pkgOutline.dependencies
     in
-    if Dict.member (PackageName.toString PackageName.core) rootDeps then
-        Task.fail (PackageInstallCoreListed { listedBy = Nothing })
+    when standardListed rootDeps is
+        Just package ->
+            Task.fail (PackageInstallStandardListed { package = package, listedBy = Nothing })
 
-    else
-        setup config options
-            |> Task.andThen
-                (\env ->
-                    resolveLoop env
-                        { graph = { root = rootDeps, pinned = Dict.empty, nodes = [] }
-                        , loaded = Dict.empty
-                        , remotes = Dict.empty
-                        , roots = Dict.empty
-                        }
-                        |> Task.andThen (finish env options isCore)
-                )
+        Nothing ->
+            setup config options
+                |> Task.andThen
+                    (\env ->
+                        resolveLoop env
+                            { graph = { root = rootDeps, pinned = Dict.empty, nodes = [] }
+                            , loaded = Dict.empty
+                            , remotes = Dict.empty
+                            , roots = Dict.empty
+                            }
+                            |> Task.andThen (finish env options isCore)
+                    )
+
+
+{-| A standard package a manifest lists, `core` among them: none may be listed,
+since each comes with the toolchain (D297, `releasing.md` §RL15).
+-}
+standardListed : Dict String a -> Maybe String
+standardListed deps =
+    Dict.keys deps
+        |> Array.findFirst (\name -> Maybe.map PackageName.isStandard (PackageName.fromString name) == Just True)
+        |> Maybe.map .value
 
 
 resolveLoop : Env -> State -> Task PackageInstallError State
@@ -460,8 +478,8 @@ addLoaded loaded pinned state =
         graph =
             state.graph
     in
-    if Dict.member (PackageName.toString PackageName.core) loaded.outline.dependencies then
-        Task.fail (PackageInstallCoreListed { listedBy = Just loaded.name })
+    if standardListed loaded.outline.dependencies /= Nothing then
+        Task.fail (PackageInstallStandardListed { package = Maybe.withDefault "" (standardListed loaded.outline.dependencies), listedBy = Just loaded.name })
 
     else
         Task.succeed
@@ -894,16 +912,8 @@ finish env { projectPath, outline } isCore state =
         allowNewerUnused =
             Array.findFirst (\name -> not (Dict.member (PackageName.toString name) selection)) allowNewer
 
-        -- D24: a package is usable when the project's runtime is the one it
-        -- declares or below it. A project for a runtime the compiler does not
-        -- build for is refused before this is asked (D319). An `os`
-        -- project's resolution takes the packages for each platform under
-        -- it too, since one lock serves every platform; a native build picks
-        -- one and refuses the others' (geng-lang D1074,
-        -- `Terminal.Native.otherPlatform`).
-        usable declared =
-            Runtime.isAtOrBelow rootRuntime declared
-                || (rootRuntime == Runtime.Os && Runtime.parent declared == Just Runtime.Os)
+        usable =
+            usableUnder rootRuntime
 
         incompatible =
             when allowNewerUnused is
@@ -987,34 +997,223 @@ finish env { projectPath, outline } isCore state =
                                                     _ ->
                                                         Task.fail <| PackageInstallFailedToFindProjectSourceFiles err
                                             )
-                                        |> Task.map
+                                        |> Task.andThen
                                             (\sourceFiles ->
-                                                { projectPath = projectPath
-                                                , outline = outline
-                                                , rootSources =
-                                                    Array.foldl
-                                                        (\{ path, moduleName, source } dict ->
-                                                            Dict.set (ModuleName.toString moduleName) { path = path, data = source } dict
+                                                let
+                                                    rootSources =
+                                                        Array.foldl
+                                                            (\{ path, moduleName, source } dict ->
+                                                                Dict.set (ModuleName.toString moduleName) { path = path, data = source } dict
+                                                            )
+                                                            Dict.empty
+                                                            sourceFiles
+
+                                                    resolved =
+                                                        Array.foldl
+                                                            (\loaded dict ->
+                                                                Dict.set (PackageName.toString loaded.name)
+                                                                    { path = loaded.path, outline = loaded.outline, sources = loaded.sources }
+                                                                    dict
+                                                            )
+                                                            coreDependency
+                                                            chosen
+                                                in
+                                                withStandardLibrary config False usable outline rootSources resolved
+                                                    |> Task.map
+                                                        (\withStd ->
+                                                            { projectPath = projectPath
+                                                            , outline = withStd.outline
+                                                            , rootSources = rootSources
+                                                            , dependencies = withStd.deps
+                                                            , didDownload = False
+                                                            , standardRefused = withStd.refused
+                                                            , lock =
+                                                                { packages = Array.map entry chosen
+                                                                , read = Array.map entry passedOver
+                                                                }
+                                                            }
                                                         )
-                                                        Dict.empty
-                                                        sourceFiles
-                                                , dependencies =
-                                                    Array.foldl
-                                                        (\loaded dict ->
-                                                            Dict.set (PackageName.toString loaded.name)
-                                                                { path = loaded.path, outline = loaded.outline, sources = loaded.sources }
-                                                                dict
-                                                        )
-                                                        coreDependency
-                                                        chosen
-                                                , didDownload = False
-                                                , lock =
-                                                    { packages = Array.map entry chosen
-                                                    , read = Array.map entry passedOver
-                                                    }
-                                                }
                                             )
                                 )
+
+
+{-| D24: a package is usable when the project's runtime is the one it declares or
+below it. A project for a runtime the compiler does not build for is refused
+before this is asked (D319). An `os` project's resolution takes the packages
+for each platform under it too, since one lock serves every platform; a native
+build picks one and refuses the others' (geng-lang D1074,
+`Terminal.Native.otherPlatform`).
+-}
+usableUnder : Runtime -> Runtime -> Bool
+usableUnder rootRuntime declared =
+    Runtime.isAtOrBelow rootRuntime declared
+        || (rootRuntime == Runtime.Os && Runtime.parent declared == Just Runtime.Os)
+
+
+{-| Include, in a resolution already made, the standard packages its project's
+modules now import: for a command that adds a module of its own after
+resolving, as `geng test` adds `GengTest`. What is already included stays.
+-}
+includeStandard : { a | fsPermission : FileSystem.Permission, corePath : Path } -> PackageResolution -> Task PackageInstallError PackageResolution
+includeStandard config resolution =
+    let
+        rootRuntime =
+            when resolution.outline is
+                Outline.App app ->
+                    app.runtime
+
+                Outline.Pkg pkg ->
+                    pkg.runtime
+    in
+    withStandardLibrary config False (usableUnder rootRuntime) resolution.outline resolution.rootSources resolution.dependencies
+        |> Task.map (\withStd -> { resolution | outline = withStd.outline, dependencies = withStd.deps, standardRefused = withStd.refused })
+
+
+{-| Refuse a build whose entry points reach a module of the project's that
+imports a standard module of the wrong runtime (Dnene108). A module no entry
+point reaches may import one: it is not compiled. No entry point means every
+module.
+-}
+checkEntries : Array String -> PackageResolution -> Result PackageInstallError {}
+checkEntries entries resolution =
+    let
+        reached =
+            StandardLibrary.reachable (Dict.map (\_ file -> file.data) resolution.rootSources) entries
+    in
+    when Array.findFirst (\r -> Set.member r.importer reached) resolution.standardRefused is
+        Nothing ->
+            Ok {}
+
+        Just { value = r } ->
+            Err
+                (PackageInstallIncompatibleRuntime
+                    { package = r.package
+                    , rootRuntime =
+                        when resolution.outline is
+                            Outline.App app ->
+                                app.runtime
+
+                            Outline.Pkg pkg ->
+                                pkg.runtime
+                    , packageRuntime = r.packageRuntime
+                    }
+                )
+
+
+{-| Include, in a resolution already made, every standard package its project's
+runtime can use, imported or not: for `geng doc` and `geng help --llm`, which
+answer for any module the project could import (Dnene107).
+-}
+includeEveryStandard : { a | fsPermission : FileSystem.Permission, corePath : Path } -> PackageResolution -> Task PackageInstallError PackageResolution
+includeEveryStandard config resolution =
+    let
+        rootRuntime =
+            when resolution.outline is
+                Outline.App app ->
+                    app.runtime
+
+                Outline.Pkg pkg ->
+                    pkg.runtime
+    in
+    withStandardLibrary config True (usableUnder rootRuntime) resolution.outline resolution.rootSources resolution.dependencies
+        |> Task.map (\withStd -> { resolution | outline = withStd.outline, dependencies = withStd.deps, standardRefused = withStd.refused })
+
+
+{-| The standard packages the build imports, added to what resolution chose
+(geng-lang `releasing.md` §RL15, Dnene106). The standard library is the
+directory that holds `core`. When `core` is itself the project, there is
+nothing to add: `core` imports no package.
+-}
+withStandardLibrary :
+    { a | fsPermission : FileSystem.Permission, corePath : Path }
+    -> Bool
+    -> (Runtime -> Bool)
+    -> Outline
+    -> Dict String { path : Path, data : String }
+    -> Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+    -> Task PackageInstallError { outline : Outline, deps : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }, refused : Array StandardLibrary.Refused }
+withStandardLibrary config everyUsable usable outline rootSources resolved =
+    when Path.parentPath config.corePath is
+        Nothing ->
+            Task.succeed { outline = outline, deps = resolved, refused = [] }
+
+        Just stdPath ->
+            if not (Dict.member (PackageName.toString PackageName.core) resolved) then
+                Task.succeed { outline = outline, deps = resolved, refused = [] }
+
+            else
+                let
+                    rootDeps =
+                        when outline is
+                            Outline.App app ->
+                                Dict.keys app.dependencies
+
+                            Outline.Pkg pkg ->
+                                Dict.keys pkg.dependencies
+                in
+                StandardLibrary.load config.fsPermission stdPath
+                    |> Task.andThen
+                        (\index ->
+                            StandardLibrary.include
+                                { fs = config.fsPermission
+                                , index = index
+                                , usable = usable
+                                , rootModules = Dict.map (\_ file -> file.data) rootSources
+                                , rootDeps = rootDeps
+                                , deps = resolved
+                                , everyUsable = everyUsable
+                                }
+                        )
+                    |> Task.mapError
+                        (\err ->
+                            when err is
+                                StandardLibrary.WrongRuntime { package, packageRuntime } ->
+                                    PackageInstallIncompatibleRuntime
+                                        { package = package
+                                        , rootRuntime =
+                                            when outline is
+                                                Outline.App app ->
+                                                    app.runtime
+
+                                                Outline.Pkg pkg ->
+                                                    pkg.runtime
+                                        , packageRuntime = packageRuntime
+                                        }
+
+                                _ ->
+                                    PackageInstallStandardLibrary err
+                        )
+                    |> Task.map
+                        (\added ->
+                            let
+                                rangeOf name =
+                                    Dict.get name added.deps
+                                        |> Maybe.map (\dep -> SemanticVersionRange.compatibleWith dep.outline.version)
+
+                                addTo dependencies =
+                                    Array.foldl
+                                        (\name acc ->
+                                            when rangeOf name is
+                                                Just range ->
+                                                    Dict.set name range acc
+
+                                                Nothing ->
+                                                    acc
+                                        )
+                                        dependencies
+                                        added.rootAdded
+                            in
+                            { outline =
+                                when outline is
+                                    Outline.App app ->
+                                        Outline.App { app | dependencies = addTo app.dependencies }
+
+                                    Outline.Pkg pkg ->
+                                        Outline.Pkg { pkg | dependencies = addTo pkg.dependencies }
+                            , deps = added.deps
+                            , refused = added.refused
+                            }
+                        )
 
 
 packageFromPathErrorToPackageInstallError : PackageName -> Package.LoadFromPathError -> PackageInstallError
@@ -1321,6 +1520,67 @@ prettifyError error =
                     ]
                 )
 
+        PackageInstallStandardLibrary err ->
+            let
+                where_ path =
+                    PP.text (Path.toPosixString path)
+                        |> PP.indent
+                        |> PP.color PP.Yellow
+
+                detail =
+                    when err is
+                        StandardLibrary.CannotList { path, error = listError } ->
+                            [ PP.words "I cannot list the standard library's directory:"
+                            , PP.empty
+                            , where_ path
+                            , PP.empty
+                            , PP.words (FileSystem.errorToString listError)
+                            ]
+
+                        StandardLibrary.CannotRead { path, message } ->
+                            [ PP.words "I cannot read this manifest in the standard library:"
+                            , PP.empty
+                            , where_ path
+                            , PP.empty
+                            , PP.words message
+                            ]
+
+                        StandardLibrary.NotAPackage { path } ->
+                            [ PP.words "This manifest in the standard library is an application's, and the standard library holds packages:"
+                            , PP.empty
+                            , where_ path
+                            ]
+
+                        StandardLibrary.CannotLoad { package, path } ->
+                            [ PP.words ("I cannot read the modules of the standard package " ++ PackageName.toString package ++ ":")
+                            , PP.empty
+                            , where_ path
+                            ]
+
+                        StandardLibrary.WrongRuntime { package } ->
+                            [ PP.words ("The standard package " ++ PackageName.toString package ++ " does not work on this project's runtime.") ]
+
+                        StandardLibrary.DependsOutside { package, dependency } ->
+                            [ PP.words
+                                ("The standard package "
+                                    ++ PackageName.toString package
+                                    ++ " lists "
+                                    ++ dependency
+                                    ++ " as a dependency, and that is not in the standard library. A standard package depends on standard packages alone."
+                                )
+                            ]
+            in
+            Report.create
+                "BROKEN STANDARD LIBRARY"
+                Nothing
+                (PP.verticalBlock
+                    (detail
+                        ++ [ PP.empty
+                           , PP.words "The standard library is the std directory beside the one I was run from, or GENG_STD."
+                           ]
+                    )
+                )
+
         PackageInstallRootRuntimeNotBuilt runtime ->
             Report.create
                 "RUNTIME NOT BUILT FOR"
@@ -1352,13 +1612,13 @@ prettifyError error =
                     , PP.words (FileSystem.errorToString fsErr)
                         |> PP.indent
                     , PP.empty
-                    , PP.words "I look for it beside the compiler, in the core directory next to the one I was run from. Set GENG_CORE to use a core somewhere else."
+                    , PP.words "I look for it in the standard library, the std directory beside the one I was run from. Set GENG_STD to use a standard library somewhere else."
                     ]
                 )
 
-        PackageInstallCoreListed { listedBy } ->
+        PackageInstallStandardListed { package, listedBy } ->
             Report.create
-                "CORE IS NOT A DEPENDENCY"
+                "STANDARD PACKAGE LISTED"
                 (when listedBy is
                     Nothing ->
                         Just (Path.fromPosixString Outline.fileName)
@@ -1369,17 +1629,17 @@ prettifyError error =
                 (PP.verticalBlock
                     [ when listedBy is
                         Nothing ->
-                            PP.words "Your geng.toml lists core as a dependency."
+                            PP.words ("Your geng.toml lists " ++ package ++ " as a dependency.")
 
-                        Just package ->
+                        Just lister ->
                             PP.block
                                 [ PP.words "The geng.toml of"
-                                , PP.text (" " ++ PackageName.toString package ++ " ")
+                                , PP.text (" " ++ PackageName.toString lister ++ " ")
                                     |> PP.color PP.Green
-                                , PP.words "lists core as a dependency."
+                                , PP.words ("lists " ++ package ++ " as a dependency.")
                                 ]
                     , PP.empty
-                    , PP.words "core comes with the compiler, and every project is compiled against the one this compiler has. A manifest never lists it, so there is no version of it to ask for. Remove it from the dependencies."
+                    , PP.words (package ++ " comes with the toolchain, in its standard library, and every project is built against the one this toolchain has: a build includes it when a module imports it. A manifest never lists it, so there is no version of it to ask for. Delete this line from the dependencies.")
                     ]
                 )
 

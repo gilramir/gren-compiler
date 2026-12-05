@@ -2,25 +2,30 @@ module Help.Standard exposing (packages)
 
 {-| The standard packages `geng help --llm` lists, with their summaries, made
 from their manifests by `scripts/help-pages.js`, which the build runs: do not
-edit this module, edit `scripts/standard-packages.txt` or a manifest. -}
+edit this module, edit `the standard library (std/)` or a manifest. -}
 
 
 packages : Array { name : String, summary : String }
 packages =
     [ { name = "core", summary = "Geng's core modules" }
-    , { name = "github.com/geng-language/node", summary = "Run Geng on Node.js" }
-    , { name = "github.com/geng-language/browser", summary = "Geng in the browser: HTML over a virtual DOM, and programs over tasks" }
-    , { name = "github.com/geng-language/beam", summary = "Geng on the BEAM: its platform, OTP wrappers, and processes" }
-    , { name = "github.com/geng-language/os", summary = "Geng as a native executable: its platform" }
-    , { name = "github.com/geng-language/stream", summary = "Web Streams: readable, writable and transforming streams of values" }
-    , { name = "github.com/geng-language/url", summary = "Create and parse URLs." }
-    , { name = "github.com/geng-language/log", summary = "Logging everywhere: OTP's logger on the BEAM, standard error elsewhere" }
-    , { name = "github.com/geng-language/crypto", summary = "Keys, encryption, signatures, key derivation and digests over WebCrypto" }
-    , { name = "github.com/geng-language/protobuf", summary = "The protobuf runtime that code from geng protobuf is written against" }
-    , { name = "github.com/geng-language/test", summary = "Write unit and fuzz tests for Geng code." }
-    , { name = "github.com/geng-language/test-tasks", summary = "Tests that await tasks, each reported as it ends" }
-    , { name = "github.com/geng-language/test-runner-node", summary = "For running geng-language/test suites on Node" }
-    , { name = "github.com/geng-language/test-runner-beam", summary = "For running geng-language/test suites on the BEAM" }
-    , { name = "github.com/geng-language/test-runner-os", summary = "For running geng-language/test suites as native executables" }
-    , { name = "github.com/geng-language/test-tasks-node", summary = "For running test-tasks tests on Node" }
+    , { name = "beam", summary = "Geng on the BEAM: its platform, OTP wrappers, and processes" }
+    , { name = "browser", summary = "Geng in the browser: HTML over a virtual DOM, and programs over tasks" }
+    , { name = "civil-time", summary = "Calendar dates and clock times, with or without an offset from UTC" }
+    , { name = "compiler-common", summary = "Common functionality of the Gren compiler" }
+    , { name = "compiler-node", summary = "Node specific functionality of the Gren compiler" }
+    , { name = "crypto", summary = "Keys, encryption, signatures, key derivation and digests over WebCrypto" }
+    , { name = "format", summary = "The Gren Formatter Library" }
+    , { name = "log", summary = "Logging everywhere: OTP's logger on the BEAM, standard error elsewhere" }
+    , { name = "node", summary = "Run Geng on Node.js" }
+    , { name = "os", summary = "Geng as a native executable: its platform" }
+    , { name = "protobuf", summary = "The protobuf runtime that code from geng protobuf is written against" }
+    , { name = "stream", summary = "Web Streams: readable, writable and transforming streams of values" }
+    , { name = "test", summary = "Write unit and fuzz tests for Geng code." }
+    , { name = "test-runner-beam", summary = "For running geng-language/test suites on the BEAM" }
+    , { name = "test-runner-node", summary = "For running geng-language/test suites on Node" }
+    , { name = "test-runner-os", summary = "For running geng-language/test suites as native executables" }
+    , { name = "test-tasks", summary = "Tests that await tasks, each reported as it ends" }
+    , { name = "test-tasks-node", summary = "For running test-tasks tests on Node" }
+    , { name = "toml", summary = "A TOML 1.1 parser that preserves comments and formatting" }
+    , { name = "url", summary = "Create and parse URLs." }
     ]
