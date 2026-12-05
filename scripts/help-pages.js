@@ -1,22 +1,16 @@
 #!/usr/bin/env node
-// Makes src/Help/Pages.geng, the pages `geng help` prints, from help/
-// (geng-lang `geng-doc.md` §DC17, Dgmk53–Dgmk56). The pages are built into
-// the binary as string literals, so `geng help` works offline and always
-// matches the compiler it came with.
+// Two jobs for `geng help` (geng-lang `geng-doc.md` §DC17, §DC19,
+// Dgmk53–Dgmk57), whose pages are read from help/ when asked for.
 //
-//   help/<topic>.md        a topic: `geng help <topic>`
-//   help/hint/<name>.md    a hint: `geng help hint <name>`, which an error
-//                          message names where stock linked a web page
-//   help/llm.md            `geng help --llm`; a line `{{index}}` is where the
-//                          packages go
-//   help/standard.txt      the standard packages, a checkout path per line,
-//                          whose names and summaries `--llm` lists
-//
-// Every hint an error message names must have its page, or this fails, and
-// with it the build: a dead link cannot ship (Dgmk55). It reads the link
-// calls themselves: the Haskell `D.link` (the name is its third string),
-// `D.reflowLink` (its second) and `D.makeLink`, and the front end's
+// Every hint an error message names must have its page, help/hint/<name>.md,
+// or this fails, and with it the build: a dead link cannot ship (Dgmk55). It
+// reads the link calls themselves: the Haskell `D.link` (the name is its third
+// string), `D.reflowLink` (its second) and `D.makeLink`, and the front end's
 // `Terminal.Help.makeLink` (their first).
+//
+// It writes src/Help/Standard.geng: the name and summary of each standard
+// package, which `geng help --llm` lists. scripts/standard-packages.txt
+// names them, a checkout path per line; the summaries are their manifests'.
 //
 // `node scripts/help-pages.js --check` writes nothing, and fails when the
 // module is not what it would write.
@@ -28,21 +22,7 @@ const path = require("path");
 
 const root = path.resolve(__dirname, "..");
 const help = path.join(root, "help");
-const out = path.join(root, "src", "Help", "Pages.geng");
-
-// The topics in the order `geng help` lists them; any other page follows,
-// by name.
-const ORDER = [
-  "language",
-  "refinements",
-  "ownership",
-  "checks",
-  "performance",
-  "quadratic",
-  "memory",
-  "native",
-  "profile",
-];
+const out = path.join(root, "src", "Help", "Standard.geng");
 
 function fail(message) {
   process.stderr.write("help-pages: " + message + "\n");
@@ -51,44 +31,6 @@ function fail(message) {
 
 function read(file) {
   return fs.readFileSync(file, "utf8");
-}
-
-// A page's title is its first line, `# Title`; its summary is the paragraph
-// after it, which `geng help` lists beside the topic.
-function page(name, file) {
-  const text = read(file);
-  const lines = text.split("\n");
-  if (!lines[0].startsWith("# ")) {
-    fail(`${path.relative(root, file)} does not start with a "# Title" line`);
-  }
-  const rest = lines.slice(1);
-  const start = rest.findIndex((l) => l.trim() !== "");
-  const end = rest.findIndex((l, i) => i > start && l.trim() === "");
-  const summary = rest
-    .slice(start, end === -1 ? undefined : end)
-    .map((l) => l.trim())
-    .join(" ");
-  if (start === -1 || summary === "") {
-    fail(`${path.relative(root, file)} has no summary paragraph after its title`);
-  }
-  return { name, summary, text };
-}
-
-function pagesIn(dir, order) {
-  if (!fs.existsSync(dir)) return [];
-  const names = fs
-    .readdirSync(dir)
-    .filter((f) => f.endsWith(".md") && f !== "llm.md")
-    .map((f) => f.slice(0, -3))
-    .sort((a, b) => {
-      const ia = order.indexOf(a);
-      const ib = order.indexOf(b);
-      if (ia !== -1 || ib !== -1) {
-        return (ia === -1 ? order.length : ia) - (ib === -1 ? order.length : ib);
-      }
-      return a < b ? -1 : a > b ? 1 : 0;
-    });
-  return names.map((n) => page(n, path.join(dir, n + ".md")));
 }
 
 // A Geng string literal: JSON's escapes, but a `\u` escape takes braces.
@@ -173,7 +115,7 @@ function linkedHints() {
 }
 
 function standardPackages() {
-  const list = path.join(help, "standard.txt");
+  const list = path.join(root, "scripts", "standard-packages.txt");
   if (!fs.existsSync(list)) return [];
   return read(list)
     .split("\n")
@@ -192,9 +134,10 @@ function standardPackages() {
 
 function main() {
   const check = process.argv.includes("--check");
-  const topics = pagesIn(help, ORDER);
-  const hints = pagesIn(path.join(help, "hint"), []);
-  const hintNames = new Set(hints.map((h) => h.name));
+  const hintDir = path.join(help, "hint");
+  const hintNames = new Set(
+    fs.existsSync(hintDir) ? fs.readdirSync(hintDir).filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -3)) : []
+  );
 
   const missing = [...linkedHints()].filter(([name]) => !hintNames.has(name));
   if (missing.length > 0) {
@@ -204,50 +147,16 @@ function main() {
     );
   }
 
-  const llmFile = path.join(help, "llm.md");
-  const llm = fs.existsSync(llmFile) ? read(llmFile) : "{{index}}\n";
-  if (!llm.includes("{{index}}")) fail("help/llm.md has no {{index}} line");
-
-  const pageList = (pages) =>
-    pages.length === 0
-      ? "[]"
-      : "[ " +
-        pages
-          .map((p) => `{ name = ${literal(p.name)}, summary = ${literal(p.summary)}, text = ${literal(p.text)} }`)
-          .join("\n    , ") +
-        "\n    ]";
-
   const standard = standardPackages();
-  const module = `module Help.Pages exposing (Page, hints, llm, standard, topics)
+  const module = `module Help.Standard exposing (packages)
 
-{-| The pages of \`geng help\`, made from \`help/\` by \`scripts/help-pages.js\`,
-which the build runs: do not edit this module, edit the pages. -}
-
-
-type alias Page =
-    { name : String
-    , summary : String
-    , text : String
-    }
+{-| The standard packages \`geng help --llm\` lists, with their summaries, made
+from their manifests by \`scripts/help-pages.js\`, which the build runs: do not
+edit this module, edit \`scripts/standard-packages.txt\` or a manifest. -}
 
 
-topics : Array Page
-topics =
-    ${pageList(topics)}
-
-
-hints : Array Page
-hints =
-    ${pageList(hints)}
-
-
-llm : String
-llm =
-    ${literal(llm)}
-
-
-standard : Array { name : String, summary : String }
-standard =
+packages : Array { name : String, summary : String }
+packages =
     ${
       standard.length === 0
         ? "[]"
@@ -257,12 +166,12 @@ standard =
 
   if (check) {
     const now = fs.existsSync(out) ? read(out) : "";
-    if (now !== module) fail("src/Help/Pages.geng is not what help/ makes: run node scripts/help-pages.js");
+    if (now !== module) fail("src/Help/Standard.geng is not what the manifests make: run node scripts/help-pages.js");
     return;
   }
   fs.mkdirSync(path.dirname(out), { recursive: true });
   if (!fs.existsSync(out) || read(out) !== module) fs.writeFileSync(out, module);
-  process.stdout.write(`help-pages: ${topics.length} topics, ${hints.length} hints, ${standard.length} standard packages\n`);
+  process.stdout.write(`help-pages: ${hintNames.size} hints for ${linkedHints().size} linked, ${standard.length} standard packages\n`);
 }
 
 main();

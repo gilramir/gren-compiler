@@ -7,7 +7,7 @@ from git, refinement types and ownership.
 Geng began as a fork of Gren, which began as a fork of Elm. If you know
 either, most of a Geng program will read as you expect. This page lists the
 differences, each with a short example and the topic that says more. Every
-example marked `geng` here is compiled when the compiler is built.
+example marked `geng` here is compiled by the compiler's tests.
 
 ## What stays
 

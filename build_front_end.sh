@@ -26,9 +26,10 @@ if [ ! -x geng ]; then
   exit 1
 fi
 
-# The pages of `geng help` are built in as a module of strings, made from help/
-# (geng-lang `geng-doc.md` §DC17). The script fails when an error message names
-# a hint with no page, so a dead link cannot ship (Dgmk55).
+# The pages of `geng help` are read from help/ when asked for (geng-lang
+# `geng-doc.md` §DC19, Dgmk57). The script fails when an error message names a
+# hint with no page there, so a dead link cannot ship (Dgmk55), and writes the
+# standard packages' names and summaries into src/Help/Standard.geng.
 node scripts/help-pages.js
 
 if [ ! -f app ]; then

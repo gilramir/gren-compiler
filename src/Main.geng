@@ -30,8 +30,8 @@ import Terminal.Beam
 import Terminal.Checks
 import Terminal.Decisions
 import Terminal.Doc
-import Terminal.Guide
 import Terminal.Format
+import Terminal.Guide
 import Terminal.Help
 import Terminal.Init
 import Terminal.Native
@@ -1342,7 +1342,9 @@ commandDoc context compilerPath opts =
             else
                 Terminal.Doc.Markdown
     in
-    withLookup context compilerPath opts.json
+    withLookup context
+        compilerPath
+        opts.json
         (\scope text -> Terminal.Doc.answer style scope { names = opts.names, search = opts.search } text)
 
 
@@ -1359,17 +1361,55 @@ commandHelp context compilerPath opts =
             else
                 Terminal.Doc.Markdown
     in
-    if opts.llm then
-        withLookup context compilerPath False (Terminal.Guide.llm style)
+    findHelp context
+        |> Task.andThen (Terminal.Guide.load context.fsPermission context.pathToString)
+        |> Task.andThen
+            (\pages ->
+                if opts.llm then
+                    withLookup context compilerPath False (Terminal.Guide.llm style pages)
 
-    else
-        let
-            answered =
-                Terminal.Guide.answer style opts.topic
-        in
-        Stream.Log.string context.stdout answered.output
-            |> Task.map (\_ -> answered.status)
-            |> Task.onError (\_ -> Task.succeed 1)
+                else
+                    let
+                        answered =
+                            Terminal.Guide.answer style pages opts.topic
+                    in
+                    Stream.Log.string context.stdout answered.output
+                        |> Task.map (\_ -> answered.status)
+                        |> Task.onError (\_ -> Task.succeed 1)
+            )
+        |> Task.onError
+            (\message ->
+                Stream.Log.line context.stderr message
+                    |> Task.map (\_ -> 1)
+                    |> Task.onError (\_ -> Task.succeed 1)
+            )
+
+
+{-| Where `geng help`'s pages are (geng-lang `geng-doc.md` §DC19, Dgmk57).
+
+`GENG_HELP`, when it is set. Otherwise the `help` directory beside the
+front end, found from the script's own path as `findCore` finds `core`:
+a checkout's `vendor/gren-lang/compiler/help` beside its `app`. An install's
+`bin/geng` sets `GENG_HELP` to its `lib/geng/help`, as it sets `GENG_CORE`
+(geng-lang `release/tree/build.sh`).
+-}
+findHelp : Context -> Task x Path
+findHelp context =
+    let
+        beside script =
+            script
+                |> Path.parentPath
+                |> Maybe.withDefault Path.empty
+                |> Path.append (Path.fromPosixString "help")
+    in
+    when Dict.get "GENG_HELP" context.envVars is
+        Just dir ->
+            Task.succeed (context.pathFromString dir)
+
+        Nothing ->
+            FileSystem.realPath context.fsPermission (context.pathFromString context.script)
+                |> Task.map beside
+                |> Task.onError (\_ -> Task.succeed (beside (context.pathFromString context.script)))
 
 
 {-| The lookup `geng doc` and `geng help --llm` read, answered by `respond`
@@ -1479,10 +1519,16 @@ withLookup context compilerPath json respond =
                                 removeQuietly dir
                                     |> Task.andThen (\_ -> Maybe.map removeQuietly found.scratch |> Maybe.withDefault (Task.succeed {}))
                         in
-                        backendIn context compilerPath
+                        backendIn context
+                            compilerPath
                             (Compiler.Backend.Docs
                                 { output = Just (Compiler.Backend.DocsLookup (context.pathToString file))
-                                , report = if json then Just {} else Nothing
+                                , report =
+                                    if json then
+                                        Just {}
+
+                                    else
+                                        Nothing
                                 , projectPath = found.resolution.projectPath
                                 , outline = found.resolution.outline
                                 , rootSources = found.resolution.rootSources
