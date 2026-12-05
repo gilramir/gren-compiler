@@ -20,6 +20,7 @@ import Json.Encode as Json
 import Meta
 import Node
 import SemanticVersion exposing (SemanticVersion)
+import SemanticVersionRange
 import Stream
 import Stream.Log
 import Task exposing (Task)
@@ -28,6 +29,7 @@ import Terminal.BackendWorker
 import Terminal.Beam
 import Terminal.Checks
 import Terminal.Decisions
+import Terminal.Doc
 import Terminal.Format
 import Terminal.Help
 import Terminal.Init
@@ -357,6 +359,9 @@ parseUserArgs context compilerPath =
 
                 CliParser.Docs flags ->
                     commandDocs context compilerPath flags
+
+                CliParser.Doc opts ->
+                    commandDoc context compilerPath opts
 
                 CliParser.PackageInstall Nothing ->
                     resolveProject context
@@ -1313,6 +1318,168 @@ commandDocs context compilerPath flags =
                         }
             )
         |> Task.onError (endWithErrorReport reportType)
+
+
+{-| `geng doc` (geng-lang `geng-doc.md` §DC16): the project resolved, or
+outside one an application of `core` alone made in a temporary directory
+(Dgmk50); the binary's `docs` command asked for every package's
+documentation as a lookup reads it, written to a temporary file; and
+`Terminal.Doc` answering from that. -}
+commandDoc : Context -> Path -> CliParser.DocOptions -> Task x Int
+commandDoc context compilerPath opts =
+    let
+        style =
+            if opts.json then
+                Terminal.Doc.Json
+
+            else if context.useColor then
+                Terminal.Doc.Terminal
+
+            else
+                Terminal.Doc.Markdown
+
+        reportType =
+            if opts.json then
+                Report.Json
+
+            else
+                Report.Terminal (printOptsIn context)
+
+        quiet =
+            Terminal.Help.getNullStream
+                |> Task.map Stream.writable
+
+        install outputStream options =
+            Terminal.PackageInstall.run
+                { fsPermission = context.fsPermission
+                , cpPermission = context.cpPermission
+                , cacheRoot = context.cacheRoot
+                , corePath = context.corePath
+                , interactive = False
+                , useColor = context.useColor
+                , stdout = outputStream
+                , stdin = context.stdin
+                }
+                options
+                |> Task.mapError Terminal.PackageInstall.prettifyError
+
+        coreOnly outputStream =
+            FileSystem.makeTempDirectory context.fsPermission "geng-doc-project-"
+                |> Task.mapError (\e -> Report.create "CANNOT MAKE A TEMPORARY DIRECTORY" Nothing (PP.words (FileSystem.errorToString e)))
+                |> Task.andThen
+                    (\dir ->
+                        FileSystem.makeDirectory context.fsPermission { recursive = True } (Path.append (Path.fromPosixString "src") dir)
+                            |> Task.mapError (\e -> Report.create "CANNOT MAKE A TEMPORARY DIRECTORY" Nothing (PP.words (FileSystem.errorToString e)))
+                            |> Task.andThen
+                                (\_ ->
+                                    install outputStream
+                                        { projectPath = dir
+                                        , outline =
+                                            Outline.App
+                                                { runtime = Runtime.Node
+                                                , target = "js"
+                                                , sourceDirectories = [ Path.fromPosixString "src" ]
+                                                , erlangLibraries = []
+                                                , name = Nothing
+                                                , version = Nothing
+                                                , supervisor = Nothing
+                                                , pkgConfig = []
+                                                , libraries = []
+                                                , subsystem = "console"
+                                                , gengVersion = SemanticVersionRange.atLeast { major = Meta.version.major, minor = Meta.version.minor, patch = 0 }
+                                                , allowNewer = []
+                                                , dependencies = Dict.empty
+                                                , sources = Dict.empty
+                                                }
+                                        }
+                                )
+                            |> Task.map (\resolution -> { resolution = resolution, inProject = False, scratch = Just dir })
+                    )
+
+        resolveOrCore outputStream =
+            Terminal.PackageInstall.readProjectOutline context.fsPermission
+                |> Task.map Ok
+                |> Task.onError (\e -> Task.succeed (Err e))
+                |> Task.andThen
+                    (\read ->
+                        when read is
+                            Ok options ->
+                                install outputStream options
+                                    |> Task.map (\resolution -> { resolution = resolution, inProject = True, scratch = Nothing })
+
+                            Err (Terminal.PackageInstall.ReadProjectOutlineNoProject _) ->
+                                coreOnly outputStream
+
+                            Err other ->
+                                Task.fail (Terminal.PackageInstall.prettifyProjectOutlineError other)
+                    )
+
+        directOf outline =
+            when outline is
+                Outline.App app ->
+                    Dict.keys app.dependencies
+
+                Outline.Pkg pkg ->
+                    Dict.keys pkg.dependencies
+
+        removeQuietly dir =
+            FileSystem.remove context.fsPermission { recursive = True } dir
+                |> Task.map (\_ -> {})
+                |> Task.onError (\_ -> Task.succeed {})
+
+        lookup found =
+            FileSystem.makeTempDirectory context.fsPermission "geng-doc-"
+                |> Task.mapError (\e -> Report.create "CANNOT MAKE A TEMPORARY DIRECTORY" Nothing (PP.words (FileSystem.errorToString e)))
+                |> Task.andThen
+                    (\dir ->
+                        let
+                            file =
+                                Path.append (Path.fromPosixString "lookup.json") dir
+
+                            cleanUp =
+                                removeQuietly dir
+                                    |> Task.andThen (\_ -> Maybe.map removeQuietly found.scratch |> Maybe.withDefault (Task.succeed {}))
+                        in
+                        backendIn context compilerPath
+                            (Compiler.Backend.Docs
+                                { output = Just (Compiler.Backend.DocsLookup (context.pathToString file))
+                                , report = if opts.json then Just {} else Nothing
+                                , projectPath = found.resolution.projectPath
+                                , outline = found.resolution.outline
+                                , rootSources = found.resolution.rootSources
+                                , dependencies = found.resolution.dependencies
+                                }
+                            )
+                            |> Task.andThen
+                                (\code ->
+                                    if code /= 0 then
+                                        Task.succeed code
+
+                                    else
+                                        FileSystem.readFile context.fsPermission file
+                                            |> Task.mapError (\e -> Report.create "THE COMPILER WROTE NO DOCUMENTATION" Nothing (PP.words (FileSystem.errorToString e)))
+                                            |> Task.andThen
+                                                (\bytes ->
+                                                    let
+                                                        answered =
+                                                            Terminal.Doc.answer style
+                                                                { direct = directOf found.resolution.outline, inProject = found.inProject }
+                                                                { names = opts.names, search = opts.search }
+                                                                (Bytes.toString bytes |> Maybe.withDefault "")
+                                                    in
+                                                    Stream.Log.string context.stdout answered.output
+                                                        |> Task.map (\_ -> answered.status)
+                                                        |> Task.mapError (\_ -> Report.create "CANNOT WRITE THE ANSWER" Nothing (PP.words "stdout closed."))
+                                                )
+                                )
+                            |> Task.andThen (\code -> cleanUp |> Task.map (\_ -> code))
+                            |> Task.onError (\report -> cleanUp |> Task.andThen (\_ -> Task.fail report))
+                    )
+    in
+    quiet
+        |> Task.andThen resolveOrCore
+        |> Task.andThen lookup
+        |> Task.onError (endWithErrorReportIn context reportType)
 
 
 {-| `geng package diff`, as `parseUserArgs` dispatches it. -}

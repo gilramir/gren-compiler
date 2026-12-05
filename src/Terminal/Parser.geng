@@ -6,6 +6,7 @@ module Terminal.Parser exposing
     , ProtobufFlags
     , ChecksOptions
     , DocsFlags
+    , DocOptions
     , ProfileOptions
     , RunOptions
     , TestOptions
@@ -32,6 +33,7 @@ type Command
     | Make MakeFlags
     | Release ReleaseFlags
     | Docs DocsFlags
+    | Doc DocOptions
     | PackageInstall (Maybe PackageName)
     | PackageUninstall PackageName
     | PackageOutdated
@@ -131,6 +133,15 @@ type alias ChecksOptions =
     , html : Maybe String
     , baseline : Maybe String
     , update : Bool
+    }
+
+
+{-| `geng doc` (geng-lang `geng-doc.md` §DC16): up to two names, a package
+and a module or a module's name, or a word to search for. -}
+type alias DocOptions =
+    { names : Array String
+    , json : Bool
+    , search : Maybe String
     }
 
 
@@ -491,6 +502,39 @@ parser =
                             , debugInfo = flags.debugInfo
                             }
                     )
+                }
+            |> Cli.Parser.withCommand
+                { word = "doc"
+                , arguments =
+                    Cli.Parser.zeroOrMoreArgs docNameParser
+                , flags =
+                    Cli.Parser.initFlags (\json search -> { json = json, search = search })
+                        |> Cli.Parser.toggle "json" "Answer in JSON, for a tool."
+                        |> Cli.Parser.flag "search" docNameParser "List every module and name that contains this word, each with its package."
+                , commonDescription =
+                    Nothing
+                , summary =
+                    "The `doc` command shows the documentation of a package, a module or a name the project can reach:"
+                , example =
+                    PP.verticalBlock
+                        [ PP.words "For example:"
+                        , PP.empty
+                        , PP.words "geng doc Array.map"
+                            |> PP.indent
+                            |> PP.color PP.Green
+                        , PP.empty
+                        , PP.words
+                            """
+                            This shows Array.map's signature, its comment and the targets its module builds for. A module name shows the whole module, a package name its modules, and no name every package the project can reach. A name is found as the project would import it; when two packages expose the module, both are listed, and geng doc PACKAGE NAME picks one. Outside a project only core is shown. The answer is coloured on a terminal, markdown otherwise, and JSON with --json.
+                            """
+                        ]
+                , builder =
+                    \args flags ->
+                        Doc
+                            { names = args
+                            , json = flags.json
+                            , search = flags.search
+                            }
                 }
             |> Cli.Parser.withCommand
                 { word = "decisions"
@@ -980,6 +1024,17 @@ countParser =
     , fn = \s -> String.toInt s |> Maybe.andThen (\n -> if n > 0 then Just n else Nothing)
     , examples =
         [ "200000"
+        ]
+    }
+
+
+docNameParser : Cli.Parser.ValueParser String
+docNameParser =
+    { singular = "name"
+    , plural = "names"
+    , fn = \s -> if String.isEmpty s then Nothing else Just s
+    , examples =
+        [ "Array.map"
         ]
     }
 

@@ -9,6 +9,7 @@ module Gren.Docs
   ( Documentation,
     Module (..),
     fromModule,
+    fromModuleLenient,
     Union (..),
     Alias (..),
     Value (..),
@@ -702,6 +703,36 @@ precDecoder =
 
 -- FROM MODULE
 
+-- | A module's documentation as @geng doc@ reads it (geng-lang @geng-doc.md@
+-- §DC15.3): never refused. A missing module or value comment is empty, a
+-- written instance without words or an abstract @Ord@ without an @Ordering:@
+-- line is kept without them, @module M exposing (..)@ documents everything it
+-- declares, and the @\@docs@ lines are not checked against the exports. An
+-- exposed value with no annotation has no type to show, and is left out.
+-- 'fromModule', which publishing runs, keeps every refusal.
+fromModuleLenient :: Can.Module -> Module
+fromModuleLenient modul@(Can.Module name exports docs decls unions aliases classes _ binops _ _ _ _ _ _ _ _ _ _) =
+  let exportDict =
+        case exports of
+          Can.Export dict -> dict
+          Can.ExportEverything region ->
+            let at k = A.At region k
+             in Map.unions
+                  [ Map.map (const (at Can.ExportValue)) (gatherTypes decls Map.empty),
+                    Map.map (const (at Can.ExportUnionOpen)) unions,
+                    Map.map (const (at Can.ExportAlias)) aliases,
+                    Map.map (const (at Can.ExportClass)) classes,
+                    Map.map (const (at Can.ExportBinop)) binops
+                  ]
+      (overview, comments, instanceComments) =
+        case docs of
+          Src.YesDocs (Src.DocComment snippet) cs ics -> (Json.fromComment snippet, Map.fromList cs, ics)
+          Src.NoDocs _ -> (Json.fromChars "", Map.empty, [])
+   in buildModule True exportDict overview comments instanceComments modul `orElse` emptyModule name overview
+  where
+    orElse (Right m) _ = m
+    orElse (Left _) m = m
+
 fromModule :: Can.Module -> Either E.Error Module
 fromModule modul@(Can.Module _ exports docs _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) =
   case exports of
@@ -715,7 +746,8 @@ fromModule modul@(Can.Module _ exports docs _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) =
           do
             names <- parseOverview overview
             checkNames exportDict names
-            checkDefs exportDict overview (Map.fromList comments) instanceComments modul
+            let Src.DocComment snippet = overview
+            buildModule False exportDict (Json.fromComment snippet) (Map.fromList comments) instanceComments modul
 
 -- PARSE OVERVIEW
 
@@ -841,13 +873,24 @@ onlyInExports name (A.At region _) =
 
 -- CHECK DEFS
 
-checkDefs :: Map.Map Name.Name (A.Located Can.Export) -> Src.DocComment -> Map.Map Name.Name Src.DocComment -> [(A.Region, Src.DocComment)] -> Can.Module -> Either E.Error Module
-checkDefs exportDict overview comments instanceComments (Can.Module name _ _ decls unions aliases classes instances infixes _ _ _ affines ctorRefinements measures _ _ _ ctorElements) =
+-- | The module's entries, strictly ('fromModule': any gap refuses the
+-- module) or leniently ('fromModuleLenient': a gap is left empty, and an
+-- export that cannot be documented at all is left out).
+buildModule :: Bool -> Map.Map Name.Name (A.Located Can.Export) -> Comment -> Map.Map Name.Name Src.DocComment -> [(A.Region, Src.DocComment)] -> Can.Module -> Either E.Error Module
+buildModule lenient exportDict overview comments instanceComments (Can.Module name _ _ decls unions aliases classes instances infixes _ _ _ affines ctorRefinements measures _ _ _ ctorElements) =
   let types = gatherTypes decls Map.empty
-      info = Info comments types unions aliases infixes affines ctorRefinements ctorElements classes name
+      info = Info comments types unions aliases infixes affines ctorRefinements ctorElements classes name lenient
+      exportsChecked
+        | lenient =
+            Result.ok
+              [ inserter
+              | (n, e) <- Map.toList exportDict,
+                (_, Right inserter) <- [Result.run (checkExport info n e)]
+              ]
+        | otherwise = Map.elems <$> Map.traverseWithKey (checkExport info) exportDict
       checked =
         (,)
-          <$> Map.traverseWithKey (checkExport info) exportDict
+          <$> exportsChecked
           <*> traverse (checkInstance info exportDict instanceComments) (Map.elems instances)
    in case Result.run checked of
         (_, Left problems) -> Left $ E.DefProblems (OneOrMore.destruct NE.List problems)
@@ -855,9 +898,9 @@ checkDefs exportDict overview comments instanceComments (Can.Module name _ _ dec
           let m = foldr ($) (emptyModule name overview) inserters
            in Right m {_measures = Map.intersection measures (_values m), _instances = Maybe.catMaybes found}
 
-emptyModule :: ModuleName.Canonical -> Src.DocComment -> Module
-emptyModule (ModuleName.Canonical _ name) (Src.DocComment overview) =
-  Module name (Json.fromComment overview) Map.empty Map.empty Map.empty Map.empty Map.empty Map.empty [] Nothing
+emptyModule :: ModuleName.Canonical -> Comment -> Module
+emptyModule (ModuleName.Canonical _ name) overview =
+  Module name overview Map.empty Map.empty Map.empty Map.empty Map.empty Map.empty [] Nothing
 
 data Info = Info
   { _iComments :: Map.Map Name.Name Src.DocComment,
@@ -869,7 +912,9 @@ data Info = Info
     _iCtorRefinements :: Map.Map Name.Name Can.AliasRefinement,
     _iCtorElements :: Map.Map Name.Name [Can.Refinement],
     _iClasses :: Map.Map Name.Name Can.ClassDecl,
-    _iHome :: ModuleName.Canonical
+    _iHome :: ModuleName.Canonical,
+    -- | 'fromModuleLenient's: a missing comment is empty, not a refusal.
+    _iLenient :: Bool
   }
 
 checkExport :: Info -> Name.Name -> A.Located Can.Export -> Result.Result i w E.DefProblem (Module -> Module)
@@ -978,8 +1023,9 @@ checkInstance info exportDict instanceComments (Can.Instance head_ origin _ regi
         else case origin of
           Can.Written ->
             case lookup region instanceComments of
-              Nothing ->
-                Result.throw (E.InstanceNoComment className typeName region)
+              Nothing
+                | _iLenient info -> Result.ok (Just (entry Written Nothing))
+                | otherwise -> Result.throw (E.InstanceNoComment className typeName region)
               Just (Src.DocComment snippet) ->
                 Result.ok (Just (entry Written (Just (Json.fromComment snippet))))
           Can.Derived
@@ -987,8 +1033,9 @@ checkInstance info exportDict instanceComments (Can.Instance head_ origin _ regi
                 Result.ok (Just (entry Implicit Nothing))
             | classHome == ModuleName.basics && className == Name.fromChars "Ord" ->
                 case orderingLine =<< Map.lookup typeName (_iComments info) of
-                  Nothing ->
-                    Result.throw (E.NoOrdering typeName region)
+                  Nothing
+                    | _iLenient info -> Result.ok (Just (entry Derive Nothing))
+                    | otherwise -> Result.throw (E.NoOrdering typeName region)
                   Just line ->
                     Result.ok (Just (entry Derive (Just (Json.fromChars line))))
             | otherwise ->
@@ -1028,8 +1075,9 @@ contractsOf info ctors =
 getComment :: A.Region -> Name.Name -> Info -> Result.Result i w E.DefProblem Comment
 getComment region name info =
   case Map.lookup name (_iComments info) of
-    Nothing ->
-      Result.throw (E.NoComment name region)
+    Nothing
+      | _iLenient info -> Result.ok (Json.fromChars "")
+      | otherwise -> Result.throw (E.NoComment name region)
     Just (Src.DocComment snippet) ->
       Result.ok (Json.fromComment snippet)
 

@@ -18,6 +18,7 @@ module Gren.Details
     targetDrift,
     Kernels,
     loadKernels,
+    loadDocs,
     toHeader,
     packageFingerprints,
   )
@@ -28,12 +29,14 @@ import AST.Source qualified as Src
 import Compile qualified
 import Control.Concurrent (forkIO)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, readMVar, takeMVar)
-import Control.Monad (liftM2, liftM3, liftM4)
+import Control.Monad (liftM2, liftM4)
 import Core.AST qualified as Core
 import Core.Target qualified as Target
 import Core.Wire qualified as Wire
 import Data.Binary (Binary, Get, Put, get, getWord8, put, putWord8)
 import Data.ByteString qualified as BS
+import Data.ByteString.Builder qualified as BB
+import Data.ByteString.Lazy qualified as BSL
 import Data.ByteString.Internal (ByteString)
 import Data.Either qualified as Either
 import Data.List qualified as List
@@ -50,6 +53,7 @@ import Data.Word (Word64)
 import Directories qualified as Dirs
 import File qualified
 import Gren.Docs qualified as Docs
+import Json.Encode qualified as E
 import Gren.Fingerprint (Fingerprint)
 import Gren.Fingerprint qualified as FP
 import Gren.Interface qualified as I
@@ -181,7 +185,14 @@ data Foreign
 -- 'verifyDependencies' runs on every build and reads or compiles each package,
 -- so by the time anything holds a 'Details' the artifacts are in hand. The
 -- hazard is gone as a type rather than as a comment.
-data Artifacts = Artifacts Interfaces Cores Kernels
+data Artifacts = Artifacts Interfaces Cores Kernels Docs
+
+-- | Every dependency's documentation, its exposed modules' as @geng doc@
+-- reads them ('Docs.fromModuleLenient'), as the JSON @docs.json@ holds,
+-- without targets, which need every package's Core ('Docs.withTargets'). Kept
+-- as bytes, since only a lookup decodes them (geng-lang @geng-doc.md@ §DC16).
+type Docs =
+  Map.Map Pkg.Name BS.ByteString
 
 type Interfaces =
   Map.Map ModuleName.Canonical I.DependencyInterface
@@ -221,15 +232,19 @@ type Kernels =
 -- read; 'verifyDependencies' does that reading now.
 
 loadInterfaces :: Details -> Interfaces
-loadInterfaces (Details _ _ _ _ _ (Artifacts i _ _) _) = i
+loadInterfaces (Details _ _ _ _ _ (Artifacts i _ _ _) _) = i
 
 -- | The dependency modules' Core, on its way to the backend.
 loadCores :: Details -> Cores
-loadCores (Details _ _ _ _ _ (Artifacts _ c _) _) = c
+loadCores (Details _ _ _ _ _ (Artifacts _ c _ _) _) = c
 
 -- | The kernel modules' JavaScript.
 loadKernels :: Details -> Kernels
-loadKernels (Details _ _ _ _ _ (Artifacts _ _ k) _) = k
+loadKernels (Details _ _ _ _ _ (Artifacts _ _ k _) _) = k
+
+-- | The dependencies' documentation, by package, as JSON.
+loadDocs :: Details -> Docs
+loadDocs (Details _ _ _ _ _ (Artifacts _ _ _ d) _) = d
 
 -- LOAD -- used by Make, Docs, Repl
 
@@ -462,26 +477,27 @@ verifyDependencies header fingerprint prints outline solution directDeps =
           let ifaces = Map.foldrWithKey (addInterfaces directDeps) Map.empty artifacts
               cores = Map.foldrWithKey addCores Map.empty artifacts
               kernels = Map.foldr addKernels Map.empty artifacts
+              docs = Map.map _docs artifacts
               foreigns = Map.map (OneOrMore.destruct Foreign) $ Map.foldrWithKey gatherForeigns Map.empty $ Map.intersection artifacts directDeps
               (buildID, locals) =
                 case header of
                   Just (Header _ _ lastID lastLocals) -> (lastID + 1, lastLocals)
                   Nothing -> (0, Map.empty)
-           in return $ Right $ Details fingerprint outline buildID locals foreigns (Artifacts ifaces cores kernels) (Map.lookup Pkg.core prints)
+           in return $ Right $ Details fingerprint outline buildID locals foreigns (Artifacts ifaces cores kernels docs) (Map.lookup Pkg.core prints)
 
 addCores :: Pkg.Name -> DepArtifacts -> Cores -> Cores
-addCores pkg (DepArtifacts _ cores _) acc =
+addCores pkg (DepArtifacts _ cores _ _) acc =
   Map.union acc (Map.mapKeysMonotonic (ModuleName.Canonical pkg) cores)
 
 -- | A kernel module's short name is its whole identity — @Gren.Kernel.Array@ is
 -- @Array@ in every package that could define one — so these merge by name and
 -- not by package.
 addKernels :: DepArtifacts -> Kernels -> Kernels
-addKernels (DepArtifacts _ _ kernels) acc =
+addKernels (DepArtifacts _ _ kernels _) acc =
   Map.union acc kernels
 
 addInterfaces :: Map.Map Pkg.Name a -> Pkg.Name -> DepArtifacts -> Interfaces -> Interfaces
-addInterfaces directDeps pkg (DepArtifacts ifaces _ _) dependencyInterfaces =
+addInterfaces directDeps pkg (DepArtifacts ifaces _ _ _) dependencyInterfaces =
   Map.union dependencyInterfaces $
     Map.mapKeysMonotonic (ModuleName.Canonical pkg) $
       if Map.member pkg directDeps
@@ -489,7 +505,7 @@ addInterfaces directDeps pkg (DepArtifacts ifaces _ _) dependencyInterfaces =
         else Map.map I.privatize ifaces
 
 gatherForeigns :: Pkg.Name -> DepArtifacts -> Map.Map ModuleName.Raw (OneOrMore.OneOrMore Pkg.Name) -> Map.Map ModuleName.Raw (OneOrMore.OneOrMore Pkg.Name)
-gatherForeigns pkg (DepArtifacts ifaces _ _) foreigns =
+gatherForeigns pkg (DepArtifacts ifaces _ _ _) foreigns =
   let isPublic di =
         case di of
           I.Public _ -> Just (OneOrMore.one pkg)
@@ -503,7 +519,9 @@ gatherForeigns pkg (DepArtifacts ifaces _ _) foreigns =
 data DepArtifacts = DepArtifacts
   { _ifaces :: Map.Map ModuleName.Raw I.DependencyInterface,
     _cores :: Map.Map ModuleName.Raw Core.Module,
-    _kernels :: Kernels
+    _kernels :: Kernels,
+    -- | The exposed modules' documentation, as JSON ('Docs').
+    _docs :: BS.ByteString
   }
 
 type Dep =
@@ -526,7 +544,8 @@ type Dep =
 data Cached = Cached
   { _cached_ifaces :: Map.Map ModuleName.Raw I.DependencyInterface,
     _cached_cores :: Map.Map ModuleName.Raw BS.ByteString,
-    _cached_kernels :: Kernels
+    _cached_kernels :: Kernels,
+    _cached_docs :: BS.ByteString
   }
 
 readDepArtifacts :: FilePath -> IO (Maybe DepArtifacts)
@@ -536,8 +555,8 @@ readDepArtifacts path =
     case cached of
       Nothing ->
         return Nothing
-      Just (Cached ifaces encoded kernels) ->
-        return (DepArtifacts ifaces <$> traverse decodeCore encoded <*> pure kernels)
+      Just (Cached ifaces encoded kernels docs) ->
+        return (DepArtifacts ifaces <$> traverse decodeCore encoded <*> pure kernels <*> pure docs)
 
 -- | __A module whose Core will not encode stops the file being written at
 -- all__, rather than being quietly left out. Since D2's flag day nothing a user
@@ -550,10 +569,10 @@ readDepArtifacts path =
 -- shared with every other build on the machine and two of them compiling the
 -- same package at the same moment is ordinary rather than a mistake.
 writeDepArtifacts :: FilePath -> DepArtifacts -> IO ()
-writeDepArtifacts path (DepArtifacts ifaces cores kernels) =
+writeDepArtifacts path (DepArtifacts ifaces cores kernels docs) =
   case traverse encodeCore cores of
     Nothing -> return ()
-    Just encoded -> File.writeBinaryAtomic path (Cached ifaces encoded kernels)
+    Just encoded -> File.writeBinaryAtomic path (Cached ifaces encoded kernels docs)
 
 -- BUILD
 
@@ -639,7 +658,8 @@ compileDep path depsMVar pkg version sources exposed deps platform declared =
                     let ifaces = gatherInterfaces exposedDict results
                         cores = gatherCores results
                         kernels = gatherKernels results
-                        artifacts = DepArtifacts ifaces cores kernels
+                        docs = encodeDocs (Map.intersection (Map.mapMaybe getDocs results) exposedDict)
+                        artifacts = DepArtifacts ifaces cores kernels docs
                      in case targetDrift pkg declared cores of
                           Just drift ->
                             return $ Left $ Just $ Exit.BD_TargetDrift drift
@@ -705,6 +725,19 @@ getRule =
 --
 -- Kernel modules have none: they never reach 'Compile.compile', because their
 -- JavaScript is spliced in as chunks rather than compiled from Gren.
+-- | A module's documentation, made as it compiled ('makeDocs').
+getDocs :: Result -> Maybe Docs.Module
+getDocs result =
+  case result of
+    RLocal _ _ docs -> docs
+    RForeign _ -> Nothing
+    RKernelLocal _ -> Nothing
+    RKernelForeign -> Nothing
+
+encodeDocs :: Docs.Documentation -> BS.ByteString
+encodeDocs =
+  BSL.toStrict . BB.toLazyByteString . E.encodeUgly . Docs.encode
+
 gatherCores :: Map.Map ModuleName.Raw Result -> Map.Map ModuleName.Raw Core.Module
 gatherCores = Map.mapMaybe getCore
 
@@ -757,7 +790,7 @@ gatherForeignInterfaces directArtifacts =
         _ : _ -> ForeignAmbiguous
 
     gather :: Pkg.Name -> DepArtifacts -> Map.Map ModuleName.Raw (OneOrMore.OneOrMore I.Interface) -> Map.Map ModuleName.Raw (OneOrMore.OneOrMore I.Interface)
-    gather _ (DepArtifacts ifaces _ _) buckets =
+    gather _ (DepArtifacts ifaces _ _ _) buckets =
       Map.unionWith OneOrMore.more buckets (Map.mapMaybe isPublic ifaces)
 
     isPublic :: I.DependencyInterface -> Maybe (OneOrMore.OneOrMore I.Interface)
@@ -958,10 +991,11 @@ data DocsStatus
 makeDocs :: DocsStatus -> Can.Module -> Maybe Docs.Module
 makeDocs status modul =
   case status of
+    -- A dependency's documentation is for reading, so it is never refused
+    -- (geng-lang @geng-doc.md@ §DC15.3): a module missing a comment is
+    -- documented without it. Publishing checks a package's own ('Build').
     DocsNeeded ->
-      case Docs.fromModule modul of
-        Right docs -> Just docs
-        Left _ -> Nothing
+      Just (Docs.fromModuleLenient modul)
     DocsNotNeeded ->
       Nothing
 
@@ -1016,5 +1050,5 @@ instance Binary Foreign where
 -- in, and 'Cached' is what a file holds now — @Data.Binary@ for the interfaces
 -- and the kernel chunks, C10's wire format for the Core.
 instance Binary Cached where
-  put (Cached a b c) = put a >> put b >> put c
-  get = liftM3 Cached get get get
+  put (Cached a b c d) = put a >> put b >> put c >> put d
+  get = liftM4 Cached get get get get

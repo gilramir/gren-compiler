@@ -1,0 +1,1353 @@
+module Terminal.Doc exposing (Answer, Request, Style(..), answer, noProject)
+
+{-| `geng doc` (geng-lang `geng-doc.md` §DC15, §DC16): a package's, a
+module's or a name's documentation, read from what the binary's `docs`
+command writes for a lookup, every package the project can reach with each
+module's targets.
+
+A name is looked up as the project would import it (Dgmk52, §DC8): a module
+that one of the project's own packages or direct dependencies exposes is
+that one, two such are the build's own ambiguity, and are listed and never
+chosen between. A module only an indirect dependency exposes is shown with a
+line saying how to make it a direct one. Every listing names its package.
+
+Output is text for a terminal, markdown when it is not one, or JSON with
+`--json`. The exit status is 0 for an answer, 1 for a name not found, and 2 for
+an ambiguous one.
+
+-}
+
+import Char
+import Dict exposing (Dict)
+import Json.Decode as Decode exposing (Decoder)
+import Json.Encode as Encode
+
+
+{-| What was asked: up to two names (a package, then a module or a module's
+name), and whether to search instead. -}
+type alias Request =
+    { names : Array String
+    , search : Maybe String
+    }
+
+
+type Style
+    = Terminal
+    | Markdown
+    | Json
+
+
+type alias Answer =
+    { output : String
+    , status : Int
+    }
+
+
+-- THE DATA
+
+
+type Place
+    = Own
+    | Direct
+    | Indirect
+
+
+type alias Package =
+    { name : String
+    , version : String
+    , summary : String
+    , place : Place
+    , modules : Array Module
+    , problem : Maybe String
+    }
+
+
+type alias Module =
+    { name : String
+    , comment : String
+    , targets : Maybe (Array String)
+    , limitedBy : Array String
+    , entries : Array Entry
+    , instances : Array Instance
+    , raw : Decode.Value
+    }
+
+
+type Kind
+    = Value
+    | Operator
+    | Type
+    | Alias
+    | Class
+
+
+type alias Entry =
+    { name : String
+    , kind : Kind
+    , comment : String
+    , signature : Array String
+    , notes : Array String
+    , raw : Decode.Value
+    }
+
+
+type alias Instance =
+    { className : String
+    , tipe : String
+    , origin : String
+    , context : String
+    , comment : String
+    }
+
+
+{-| The lookup's packages. `direct` names the project's direct dependencies;
+`core` is always one, as every module imports from it. -}
+decodePackages : Array String -> Decoder (Array Package)
+decodePackages direct =
+    let
+        placeOf own name =
+            if own then
+                Own
+
+            else if name == "core" || Array.member name direct then
+                Direct
+
+            else
+                Indirect
+    in
+    Decode.map2 (\project packages -> Array.mapAndKeepJust identity [ project ] ++ packages)
+        (Decode.field "project" (Decode.nullable (packageDecoder (placeOf True))))
+        (Decode.field "packages" (Decode.array (packageDecoder (placeOf False))))
+
+
+packageDecoder : (String -> Place) -> Decoder Package
+packageDecoder placeOf =
+    Decode.map5
+        (\name version summary modules problem ->
+            { name = name
+            , version = version
+            , summary = summary
+            , place = placeOf name
+            , modules = Maybe.withDefault [] modules
+            , problem = problem
+            }
+        )
+        (Decode.field "name" Decode.string)
+        (Decode.field "version" Decode.string)
+        (Decode.field "summary" Decode.string)
+        (Decode.maybe (Decode.field "modules" (Decode.keyValuePairs Decode.value |> Decode.andThen decodeModules)))
+        (Decode.maybe (Decode.field "problem" Decode.string))
+
+
+decodeModules : Array { key : String, value : Decode.Value } -> Decoder (Array Module)
+decodeModules pairs =
+    Array.foldr
+        (\pair acc ->
+            when Decode.decodeValue (moduleDecoder pair.value) pair.value is
+                Ok m ->
+                    Decode.map (Array.pushFirst m) acc
+
+                Err e ->
+                    Decode.fail ("module " ++ pair.key ++ ": " ++ Decode.errorToString e)
+        )
+        (Decode.succeed [])
+        pairs
+
+
+optionalArray : String -> Decoder a -> Decoder (Array a)
+optionalArray name decoder =
+    Decode.maybe (Decode.field name (Decode.array decoder))
+        |> Decode.map (Maybe.withDefault [])
+
+
+moduleDecoder : Decode.Value -> Decoder Module
+moduleDecoder raw =
+    Decode.field "name" Decode.string
+        |> Decode.andThen
+            (\name ->
+                let
+                    home =
+                        name ++ "."
+                in
+                Decode.map8
+                    (\comment targets limitedBy unions aliases values binops classes ->
+                        \instances ->
+                            { name = name
+                            , comment = comment
+                            , targets = targets
+                            , limitedBy = limitedBy
+                            , entries = classes ++ unions ++ aliases ++ values ++ binops
+                            , instances = instances
+                            , raw = raw
+                            }
+                    )
+                    (Decode.field "comment" Decode.string)
+                    (Decode.maybe (Decode.field "targets" (Decode.array Decode.string)))
+                    (optionalArray "limitedBy" (Decode.field "module" Decode.string))
+                    (optionalArray "unions" (unionEntry home))
+                    (optionalArray "aliases" (aliasEntry home))
+                    (optionalArray "values" (valueEntry home))
+                    (optionalArray "binops" (binopEntry home))
+                    (optionalArray "classes" (classEntry home))
+                    |> Decode.andMap (optionalArray "instances" instanceDecoder)
+            )
+
+
+makeEntry : Kind -> (String -> Array String) -> Decoder (Array String) -> Decoder Entry
+makeEntry kind signature notes =
+    Decode.map4
+        (\name comment ns raw ->
+            { name = name
+            , kind = kind
+            , comment = comment
+            , signature = signature name
+            , notes = ns
+            , raw = raw
+            }
+        )
+        (Decode.field "name" Decode.string)
+        (Decode.maybe (Decode.field "comment" Decode.string) |> Decode.map (Maybe.withDefault ""))
+        notes
+        Decode.value
+
+
+valueEntry : String -> Decoder Entry
+valueEntry home =
+    Decode.map3 (\tipe context named -> { tipe = tipe, context = context, named = named })
+        (Decode.field "type" Decode.string)
+        contextDecoder
+        namedNotes
+        |> Decode.andThen
+            (\v ->
+                Decode.map2 (\ownership e -> { e | notes = v.named ++ ownership })
+                    (optionalArray "ownership" factDecoder)
+                    (makeEntry Value (\name -> [ name ++ " : " ++ v.context ++ unqualify v.tipe ]) (Decode.succeed []))
+            )
+
+
+binopEntry : String -> Decoder Entry
+binopEntry home =
+    Decode.map5
+        (\tipe context assoc prec method ->
+            { tipe = tipe, context = context, assoc = assoc, prec = prec, method = method }
+        )
+        (Decode.field "type" Decode.string)
+        contextDecoder
+        (Decode.field "associativity" Decode.string)
+        (Decode.field "precedence" Decode.int)
+        (Decode.maybe (Decode.field "method" (Decode.map2 (\c m -> unqualify c ++ "." ++ m) (Decode.field "class" Decode.string) (Decode.field "name" Decode.string))))
+        |> Decode.andThen
+            (\b ->
+                makeEntry Operator
+                    (\name -> [ "(" ++ name ++ ") : " ++ b.context ++ unqualify b.tipe ])
+                    (Decode.succeed
+                        ([ "infix " ++ b.assoc ++ " " ++ String.fromInt b.prec ]
+                            ++ (when b.method is
+                                    Just m ->
+                                        [ "the operator for the class method " ++ m ]
+
+                                    Nothing ->
+                                        []
+                               )
+                        )
+                    )
+            )
+
+
+unionEntry : String -> Decoder Entry
+unionEntry home =
+    Decode.map4 (\args cases affine contracts -> { args = args, cases = cases, affine = affine, contracts = contracts })
+        (Decode.field "args" (Decode.array Decode.string))
+        (Decode.field "cases" (Decode.array (Decode.map2 (\c ts -> String.join " " (Array.pushFirst c (Array.map parenthesized ts))) (Decode.index 0 Decode.string) (Decode.index 1 (Decode.array Decode.string)))))
+        (Decode.maybe (Decode.field "affine" Decode.bool) |> Decode.map (Maybe.withDefault False))
+        (optionalArray "contracts" (Decode.map2 (\c ns -> Array.map (\n -> c ++ ": " ++ n) ns) (Decode.field "ctor" Decode.string) (Decode.field "named" (Decode.array namedLine))))
+        |> Decode.andThen
+            (\u ->
+                makeEntry Type
+                    (\name ->
+                        let
+                            head =
+                                String.join " " (Array.pushFirst ("type " ++ name) u.args)
+                        in
+                        when Array.popFirst u.cases is
+                            Nothing ->
+                                [ head ]
+
+                            Just { first, rest } ->
+                                [ head, "    = " ++ first ] ++ Array.map (\c -> "    | " ++ c) rest
+                    )
+                    (Decode.succeed
+                        ((if u.affine then
+                            [ "affine: each value of it is used once" ]
+
+                          else
+                            []
+                         )
+                            ++ Array.map (\c -> "contract " ++ c) (Array.flatten u.contracts)
+                        )
+                    )
+            )
+
+
+aliasEntry : String -> Decoder Entry
+aliasEntry home =
+    Decode.map2 (\args tipe -> { args = args, tipe = tipe })
+        (Decode.field "args" (Decode.array Decode.string))
+        (Decode.field "type" Decode.string)
+        |> Decode.andThen
+            (\a ->
+                makeEntry Alias
+                    (\name -> [ String.join " " (Array.pushFirst ("type alias " ++ name) a.args) ++ " =", "    " ++ unqualify a.tipe ])
+                    namedNotes
+            )
+
+
+classEntry : String -> Decoder Entry
+classEntry home =
+    Decode.map2 (\param methods -> { param = param, methods = methods })
+        (Decode.field "param" Decode.string)
+        (Decode.field "methods" (Decode.array (Decode.map2 (\n t -> "    " ++ n ++ " : " ++ unqualify t) (Decode.field "name" Decode.string) (Decode.field "type" Decode.string))))
+        |> Decode.andThen
+            (\c ->
+                makeEntry Class
+                    (\name -> Array.pushFirst ("class " ++ name ++ " " ++ c.param ++ " where") c.methods)
+                    (Decode.succeed [])
+            )
+
+
+instanceDecoder : Decoder Instance
+instanceDecoder =
+    Decode.map5
+        (\cls tipe origin context comment ->
+            { className = cls, tipe = tipe, origin = origin, context = context, comment = comment }
+        )
+        (Decode.field "class" Decode.string)
+        (Decode.field "type" Decode.string)
+        (Decode.field "origin" Decode.string)
+        contextDecoder
+        (Decode.maybe (Decode.field "comment" Decode.string) |> Decode.map (Maybe.withDefault ""))
+
+
+{-| A signature's constraints, as it is written before the type: `Ord a => `. -}
+contextDecoder : Decoder String
+contextDecoder =
+    optionalArray "context" (Decode.map2 (\c v -> unqualify c ++ " " ++ v) (Decode.field "class" Decode.string) (Decode.field "var" Decode.string))
+        |> Decode.map
+            (\cs ->
+                when Array.length cs is
+                    0 ->
+                        ""
+
+                    1 ->
+                        String.join "" cs ++ " => "
+
+                    _ ->
+                        "(" ++ String.join ", " cs ++ ") => "
+            )
+
+
+namedNotes : Decoder (Array String)
+namedNotes =
+    optionalArray "named" namedLine
+        |> Decode.map (Array.map (\n -> "refinement: " ++ n))
+
+
+{-| A refinement's name and predicate, where it is in the signature: `the
+result r: Array.length r == Array.length array`, or, for a name with no
+predicate of its own, which the others mention, `argument 2 is array`. -}
+namedLine : Decoder String
+namedLine =
+    Decode.map3
+        (\path name predicate ->
+            let
+                place =
+                    placeOfPath path
+            in
+            if String.trim predicate == "" then
+                place ++ " is `" ++ name ++ "`"
+
+            else
+                place ++ " `" ++ name ++ "`: " ++ predicate
+        )
+        (Decode.field "path" (Decode.array Decode.string))
+        (Decode.field "name" Decode.string)
+        (Decode.field "predicate" Decode.string)
+
+
+placeOfPath : Array String -> String
+placeOfPath path =
+    let
+        step part =
+            when String.words part is
+                [ "arg", n ] ->
+                    "argument " ++ (String.toInt n |> Maybe.map (\i -> String.fromInt (i + 1)) |> Maybe.withDefault n)
+
+                [ "result" ] ->
+                    "the result"
+
+                [ "element" ] ->
+                    "each element"
+
+                [ "key" ] ->
+                    "each key"
+
+                [ "field", f ] ->
+                    "field " ++ f
+
+                _ ->
+                    part
+    in
+    if Array.isEmpty path then
+        "the value"
+
+    else
+        String.join ", " (Array.map step path)
+
+
+{-| An ownership fact in words, as `geng package diff` prints it (D973). -}
+factDecoder : Decoder String
+factDecoder =
+    let
+        param arg name =
+            if String.startsWith "$" name then
+                "its " ++ ordinal (arg + 1) ++ " argument"
+
+            else
+                "`" ++ name ++ "`"
+
+        int name =
+            Decode.field name Decode.int
+
+        str name =
+            Decode.field name Decode.string
+    in
+    Decode.field "fact" Decode.string
+        |> Decode.andThen
+            (\fact ->
+                when fact is
+                    "escapes" ->
+                        Decode.map2 (\i n -> "keeps " ++ param i n ++ " after it returns") (int "arg") (str "name")
+
+                    "borrows" ->
+                        Decode.map3
+                            (\i n path ->
+                                "answers a borrow of "
+                                    ++ param i n
+                                    ++ (if path == "" then
+                                            ""
+
+                                        else
+                                            " (at ." ++ path ++ ")"
+                                       )
+                            )
+                            (int "arg")
+                            (str "name")
+                            (Decode.maybe (str "path") |> Decode.map (Maybe.withDefault ""))
+
+                    "keeps-twice" ->
+                        Decode.map (\v -> "may keep a value of type " ++ v ++ " twice") (str "var")
+
+                    "lends" ->
+                        Decode.map3 (\k n j -> "lends " ++ param k n ++ " its " ++ ordinal (j + 1) ++ " argument to look at") (int "arg") (str "name") (int "lent")
+
+                    "takes" ->
+                        Decode.map2 (\i n -> "takes " ++ param i n) (int "arg") (str "name")
+
+                    "hands" ->
+                        Decode.map4
+                            (\i n k j ->
+                                "takes "
+                                    ++ param i n
+                                    ++ " only to hand it to its "
+                                    ++ ordinal (k + 1)
+                                    ++ " argument"
+                                    ++ (if j == 0 then
+                                            ""
+
+                                        else
+                                            " as its " ++ ordinal (j + 1)
+                                       )
+                            )
+                            (int "arg")
+                            (str "name")
+                            (int "callback")
+                            (int "lent")
+
+                    "uses-many" ->
+                        Decode.map2 (\i n -> "may call " ++ param i n ++ " more than once") (int "arg") (str "name")
+
+                    _ ->
+                        Decode.succeed fact
+            )
+        |> Decode.map (\words -> "ownership: " ++ words)
+
+
+ordinal : Int -> String
+ordinal k =
+    let
+        suffix =
+            if modBy 100 k >= 11 && modBy 100 k <= 13 then
+                "th"
+
+            else
+                when modBy 10 k is
+                    1 ->
+                        "st"
+
+                    2 ->
+                        "nd"
+
+                    3 ->
+                        "rd"
+
+                    _ ->
+                        "th"
+    in
+    String.fromInt k ++ suffix
+
+
+{-| A type as a reader writes it: `Array.Array a -> Basics.Bool` is
+`Array a -> Bool`. The JSON keeps the qualified names. -}
+unqualify : String -> String
+unqualify tipe =
+    let
+        flush token =
+            when String.lastIndexOf "." token is
+                Just i ->
+                    if startsUpper token then
+                        String.dropFirst (i + 1) token
+
+                    else
+                        token
+
+                Nothing ->
+                    token
+
+        step char acc =
+            if Char.isAlphaNum char || char == '_' || char == '.' then
+                { acc | token = String.pushLast char acc.token }
+
+            else
+                { out = acc.out ++ flush acc.token ++ String.fromChar char, token = "" }
+
+        done =
+            String.foldl step { out = "", token = "" } tipe
+    in
+    done.out ++ flush done.token
+
+
+startsUpper : String -> Bool
+startsUpper s =
+    when Array.first (String.toArray (String.takeFirst 1 s)) is
+        Just c ->
+            Char.isUpper c
+
+        Nothing ->
+            False
+
+
+{-| A constructor's argument, in parentheses when it is more than one word. -}
+parenthesized : String -> String
+parenthesized tipe =
+    let
+        t =
+            unqualify tipe
+    in
+    if String.contains " " t && not (String.startsWith "{" t) && not (String.startsWith "(" t) then
+        "(" ++ t ++ ")"
+
+    else
+        t
+
+
+-- ANSWERING
+
+
+{-| What a lookup outside a project says when the name is not in `core`
+(Dgmk50). -}
+noProject : String
+noProject =
+    "Outside a project I can show `core` alone. The rest of the standard library needs a project until the toolchain carries it (geng-lang releasing.md §RL8 step 2): run geng doc inside one, or geng init to make one."
+
+
+{-| The answer to a request, from the lookup's JSON. `direct` is the
+project's direct dependencies by name, and `inProject` whether there is a
+project at all. -}
+answer : Style -> { direct : Array String, inProject : Bool } -> Request -> String -> Answer
+answer style scope request text =
+    when Decode.decodeString (decodePackages scope.direct) text is
+        Err e ->
+            { output = "I could not read the documentation the compiler wrote: " ++ Decode.errorToString e ++ "\n", status = 1 }
+
+        Ok packages ->
+            let
+                sorted =
+                    Array.sortBy (\p -> String.fromInt (placeRank p.place) ++ p.name) packages
+            in
+            when request.search is
+                Just word ->
+                    search style sorted word
+
+                Nothing ->
+                    when request.names is
+                        [] ->
+                            index style sorted
+
+                        [ name ] ->
+                            when findPackage sorted name is
+                                Just p ->
+                                    packagePage style p
+
+                                Nothing ->
+                                    lookup style scope sorted name
+
+                        [ pkg, name ] ->
+                            when findPackage sorted pkg is
+                                Just p ->
+                                    lookup style scope [ p ] name
+
+                                Nothing ->
+                                    notFound style scope sorted pkg
+
+                        _ ->
+                            { output = "geng doc takes a name, or a package and a name.\n", status = 1 }
+
+
+placeRank : Place -> Int
+placeRank place =
+    when place is
+        Own ->
+            0
+
+        Direct ->
+            1
+
+        Indirect ->
+            2
+
+
+{-| A package by its full name, or by its last part (`core`, `node`), which
+names a standard package (§DC8 rule 2). -}
+findPackage : Array Package -> String -> Maybe Package
+findPackage packages name =
+    let
+        short p =
+            Array.last (String.split "/" p.name) |> Maybe.withDefault p.name
+    in
+    when Array.findFirst (\p -> p.name == name) packages is
+        Just found ->
+            Just found.value
+
+        Nothing ->
+            if String.contains "/" name then
+                Nothing
+
+            else
+                when Array.keepIf (\p -> short p == name) packages is
+                    [ p ] ->
+                        Just p
+
+                    _ ->
+                        Nothing
+
+
+type alias Found =
+    { package : Package
+    , module_ : Module
+    , entry : Maybe Entry
+    }
+
+
+lookup : Style -> { direct : Array String, inProject : Bool } -> Array Package -> String -> Answer
+lookup style scope packages name =
+    let
+        asModule =
+            Array.mapAndFlatten
+                (\p ->
+                    Array.mapAndKeepJust
+                        (\m ->
+                            if m.name == name then
+                                Just { package = p, module_ = m, entry = Nothing }
+
+                            else
+                                Nothing
+                        )
+                        p.modules
+                )
+                packages
+
+        asEntry =
+            when String.lastIndexOf "." name is
+                Nothing ->
+                    []
+
+                Just i ->
+                    let
+                        home =
+                            String.takeFirst i name
+
+                        short =
+                            String.dropFirst (i + 1) name
+                    in
+                    Array.mapAndFlatten
+                        (\p ->
+                            Array.mapAndFlatten
+                                (\m ->
+                                    if m.name == home then
+                                        Array.mapAndKeepJust
+                                            (\e ->
+                                                if e.name == short then
+                                                    Just { package = p, module_ = m, entry = Just e }
+
+                                                else
+                                                    Nothing
+                                            )
+                                            m.entries
+
+                                    else
+                                        []
+                                )
+                                p.modules
+                        )
+                        packages
+
+        found =
+            if Array.isEmpty asModule then
+                asEntry
+
+            else
+                asModule
+
+        importable =
+            Array.keepIf (\f -> f.package.place /= Indirect) found
+    in
+    when importable is
+        [ one ] ->
+            show style Nothing one
+
+        [] ->
+            when found is
+                [ one ] ->
+                    show style (Just one.package.name) one
+
+                [] ->
+                    notFound style scope packages name
+
+                many ->
+                    ambiguous style name many
+
+        many ->
+            ambiguous style name many
+
+
+-- RENDERING
+
+
+type Block
+    = Heading String
+    | Code (Array String)
+    | Text String
+    | Item String
+
+
+render : Style -> Array Block -> String
+render style blocks =
+    let
+        one block =
+            when style is
+                Terminal ->
+                    when block is
+                        Heading h ->
+                            "\u{001B}[1;32m" ++ h ++ "\u{001B}[0m\n"
+
+                        Code lines ->
+                            String.join "" (Array.map (\l -> "    \u{001B}[36m" ++ l ++ "\u{001B}[0m\n") lines)
+
+                        Text t ->
+                            t ++ "\n"
+
+                        Item t ->
+                            "  - " ++ t ++ "\n"
+
+                _ ->
+                    when block is
+                        Heading h ->
+                            "## " ++ h ++ "\n"
+
+                        Code lines ->
+                            "```geng\n" ++ String.join "" (Array.map (\l -> l ++ "\n") lines) ++ "```\n"
+
+                        Text t ->
+                            t ++ "\n"
+
+                        Item t ->
+                            "- " ++ t ++ "\n"
+    in
+    Array.foldl
+        (\block acc ->
+            let
+                separator =
+                    when acc.previous is
+                        Nothing ->
+                            ""
+
+                        Just (Item _) ->
+                            when block is
+                                Item _ ->
+                                    ""
+
+                                _ ->
+                                    "\n"
+
+                        Just _ ->
+                            "\n"
+            in
+            { text = acc.text ++ separator ++ one block, previous = Just block }
+        )
+        { text = "", previous = Nothing }
+        blocks
+        |> (\done -> done.text)
+
+
+targetsLine : Module -> String
+targetsLine m =
+    when m.targets is
+        Nothing ->
+            "Targets: not known."
+
+        Just ts ->
+            let
+                limited =
+                    if Array.isEmpty m.limitedBy then
+                        ""
+
+                    else
+                        ", because it names " ++ String.join ", " m.limitedBy
+            in
+            if ts == [ "beam", "js", "native", "wasm" ] then
+                "Builds for every target."
+
+            else
+                "Builds for " ++ String.join ", " ts ++ " only" ++ limited ++ "."
+
+
+entryBlocks : Module -> Entry -> Array Block
+entryBlocks m e =
+    let
+        comment =
+            String.trim e.comment
+
+        instanceLines =
+            when e.kind is
+                Type ->
+                    instancesOf m (\i -> typeHead i.tipe == m.name ++ "." ++ e.name)
+
+                Alias ->
+                    instancesOf m (\i -> typeHead i.tipe == m.name ++ "." ++ e.name)
+
+                Class ->
+                    instancesOf m (\i -> i.className == m.name ++ "." ++ e.name)
+
+                _ ->
+                    []
+    in
+    [ Code e.signature ]
+        ++ (if comment == "" then
+                [ Text "(no comment)" ]
+
+            else
+                [ Text comment ]
+           )
+        ++ Array.map Item (e.notes ++ instanceLines)
+
+
+typeHead : String -> String
+typeHead tipe =
+    String.words tipe |> Array.first |> Maybe.withDefault tipe
+
+
+{-| A type's or a class's instances, by how each came to be (Dgmk46): the
+implicit ones on one line, a derived one as derived, a written one with its
+words. -}
+instancesOf : Module -> (Instance -> Bool) -> Array String
+instancesOf m keep =
+    let
+        mine =
+            Array.keepIf keep m.instances
+
+        implicit =
+            Array.keepIf (\i -> i.origin == "implicit") mine
+
+        named i =
+            i.context ++ unqualify i.className ++ " " ++ parenthesized i.tipe
+
+        others =
+            Array.keepIf (\i -> i.origin /= "implicit") mine
+                |> Array.map
+                    (\i ->
+                        (if i.origin == "derive" then
+                            "derived: "
+
+                         else
+                            "instance: "
+                        )
+                            ++ named i
+                            ++ (if String.trim i.comment == "" then
+                                    ""
+
+                                else
+                                    " (" ++ String.trim i.comment ++ ")"
+                               )
+                    )
+    in
+    (if Array.isEmpty implicit then
+        []
+
+     else
+        [ "implicit instances: " ++ String.join ", " (Array.map named implicit) ]
+    )
+        ++ others
+
+
+show : Style -> Maybe String -> Found -> Answer
+show style indirect f =
+    let
+        note =
+            when indirect is
+                Just pkg ->
+                    [ Text ("This is not a direct dependency of the project. `geng package install " ++ pkg ++ "` makes it one.") ]
+
+                Nothing ->
+                    []
+    in
+    when style is
+        Json ->
+            { output =
+                Encode.encode 0
+                    (Encode.object
+                        ([ { key = "package", value = Encode.string f.package.name }
+                         , { key = "version", value = Encode.string f.package.version }
+                         , { key = "direct", value = Encode.bool (indirect == Nothing) }
+                         ]
+                            ++ (when f.entry is
+                                    Just e ->
+                                        [ { key = "module", value = Encode.string f.module_.name }
+                                        , { key = "kind", value = Encode.string (kindName e.kind) }
+                                        , { key = "targets", value = Decode.decodeValue (Decode.field "targets" Decode.value) f.module_.raw |> Result.withDefault Encode.null }
+                                        , { key = "entry", value = e.raw }
+                                        ]
+
+                                    Nothing ->
+                                        [ { key = "module", value = f.module_.raw } ]
+                               )
+                        )
+                    )
+                    ++ "\n"
+            , status = 0
+            }
+
+        _ ->
+            let
+                blocks =
+                    when f.entry is
+                        Just e ->
+                            [ Heading (f.module_.name ++ "." ++ e.name ++ "  (" ++ f.package.name ++ " " ++ f.package.version ++ ")")
+                            , Text (targetsLine f.module_)
+                            ]
+                                ++ note
+                                ++ entryBlocks f.module_ e
+
+                        Nothing ->
+                            [ Heading (f.module_.name ++ "  (" ++ f.package.name ++ " " ++ f.package.version ++ ")")
+                            , Text (targetsLine f.module_)
+                            ]
+                                ++ note
+                                ++ moduleBlocks f.module_
+            in
+            { output = render style blocks, status = 0 }
+
+
+kindName : Kind -> String
+kindName kind =
+    when kind is
+        Value ->
+            "value"
+
+        Operator ->
+            "operator"
+
+        Type ->
+            "type"
+
+        Alias ->
+            "alias"
+
+        Class ->
+            "class"
+
+
+{-| A module's comment with each `@docs` line replaced by the entries it
+names, in its order, as the package site shows a module, and the entries no
+`@docs` line names after them. -}
+moduleBlocks : Module -> Array Block
+moduleBlocks m =
+    let
+        byName =
+            Array.foldl (\e d -> Dict.set e.name e d) Dict.empty m.entries
+
+        named n =
+            when Dict.get n byName is
+                Just e ->
+                    entryBlocks m e
+
+                Nothing ->
+                    []
+
+        docsNames line =
+            String.dropFirst 5 (String.trim line)
+                |> String.split ","
+                |> Array.map (\n -> String.trim n |> String.replace "(" "" |> String.replace ")" "")
+                |> Array.keepIf (\n -> n /= "")
+
+        step line acc =
+            if String.startsWith "@docs" (String.trim line) then
+                let
+                    names =
+                        docsNames line
+                in
+                { blocks =
+                    acc.blocks
+                        ++ textBlock acc.text
+                        ++ Array.mapAndFlatten (named) names
+                , text = []
+                , seen = acc.seen ++ names
+                }
+
+            else
+                { acc | text = Array.pushLast line acc.text }
+
+        textBlock lines =
+            let
+                t =
+                    String.trim (String.join "\n" lines)
+            in
+            if t == "" then
+                []
+
+            else
+                [ Text t ]
+
+        walked =
+            Array.foldl step { blocks = [], text = [], seen = [] } (String.lines m.comment)
+
+        unlisted =
+            Array.keepIf (\e -> not (Array.member e.name walked.seen)) m.entries
+    in
+    walked.blocks
+        ++ textBlock walked.text
+        ++ (if Array.isEmpty unlisted then
+                []
+
+            else
+                Array.pushFirst (Heading "Not in the module's @docs") (Array.mapAndFlatten (entryBlocks m) unlisted)
+           )
+
+
+firstSentence : String -> String
+firstSentence comment =
+    let
+        flat =
+            String.trim comment
+                |> String.lines
+                |> Array.map String.trim
+                |> Array.takeFirst 4
+                |> String.join " "
+    in
+    when String.firstIndexOf ". " flat is
+        Just i ->
+            String.takeFirst (i + 1) flat
+
+        Nothing ->
+            if String.count flat > 120 then
+                String.takeFirst 117 flat ++ "..."
+
+            else
+                flat
+
+
+placeName : Place -> String
+placeName place =
+    when place is
+        Own ->
+            "this project"
+
+        Direct ->
+            "direct"
+
+        Indirect ->
+            "indirect"
+
+
+index : Style -> Array Package -> Answer
+index style packages =
+    when style is
+        Json ->
+            { output =
+                Encode.encode 0
+                    (Encode.object
+                        [ { key = "packages"
+                          , value =
+                                Encode.array
+                                    (\p ->
+                                        Encode.object
+                                            [ { key = "name", value = Encode.string p.name }
+                                            , { key = "version", value = Encode.string p.version }
+                                            , { key = "summary", value = Encode.string p.summary }
+                                            , { key = "place", value = Encode.string (placeName p.place) }
+                                            , { key = "modules"
+                                              , value =
+                                                    Encode.array
+                                                        (\m ->
+                                                            Encode.object
+                                                                [ { key = "name", value = Encode.string m.name }
+                                                                , { key = "summary", value = Encode.string (firstSentence m.comment) }
+                                                                , { key = "targets", value = Maybe.map (Encode.array Encode.string) m.targets |> Maybe.withDefault Encode.null }
+                                                                ]
+                                                        )
+                                                        p.modules
+                                              }
+                                            ]
+                                    )
+                                    packages
+                          }
+                        ]
+                    )
+                    ++ "\n"
+            , status = 0
+            }
+
+        _ ->
+            { output =
+                render style
+                    (Array.mapAndFlatten
+                        (\p ->
+                            [ Heading (p.name ++ " " ++ p.version ++ "  (" ++ placeName p.place ++ ")")
+                            , Text p.summary
+                            ]
+                                ++ Array.map (\m -> Item (moduleLine m)) p.modules
+                                ++ (when p.problem is
+                                        Just why ->
+                                            [ Item ("its documentation could not be read: " ++ why) ]
+
+                                        Nothing ->
+                                            []
+                                   )
+                        )
+                        packages
+                    )
+            , status = 0
+            }
+
+
+moduleLine : Module -> String
+moduleLine m =
+    let
+        targets =
+            when m.targets is
+                Just ts ->
+                    if ts == [ "beam", "js", "native", "wasm" ] then
+                        ""
+
+                    else
+                        " [" ++ String.join ", " ts ++ "]"
+
+                Nothing ->
+                    ""
+
+        summary =
+            firstSentence m.comment
+    in
+    m.name
+        ++ targets
+        ++ (if summary == "" then
+                ""
+
+            else
+                ": " ++ summary
+           )
+
+
+packagePage : Style -> Package -> Answer
+packagePage style p =
+    index style [ p ]
+
+
+type alias Match =
+    { package : String
+    , module_ : String
+    , name : String
+    , line : String
+    , rank : Int
+    }
+
+
+search : Style -> Array Package -> String -> Answer
+search style packages word =
+    let
+        lower =
+            String.toLower word
+
+        rankOf name =
+            let
+                n =
+                    String.toLower name
+            in
+            if n == lower then
+                Just 0
+
+            else if String.startsWith lower n then
+                Just 1
+
+            else if String.contains lower n then
+                Just 2
+
+            else
+                Nothing
+
+        matches =
+            Array.mapAndFlatten
+                (\p ->
+                    Array.mapAndFlatten
+                        (\m ->
+                            (when rankOf m.name is
+                                Just r ->
+                                    [ { package = p.name, module_ = m.name, name = "", line = "module " ++ m.name, rank = r } ]
+
+                                Nothing ->
+                                    []
+                            )
+                                ++ Array.mapAndKeepJust
+                                    (\e ->
+                                        rankOf e.name
+                                            |> Maybe.map
+                                                (\r ->
+                                                    { package = p.name
+                                                    , module_ = m.name
+                                                    , name = e.name
+                                                    , line = String.join " " (Array.map String.trim e.signature)
+                                                    , rank = r
+                                                    }
+                                                )
+                                    )
+                                    m.entries
+                        )
+                        p.modules
+                )
+                packages
+                |> Array.sortBy (\x -> x.rank)
+    in
+    when style is
+        Json ->
+            { output =
+                Encode.encode 0
+                    (Encode.object
+                        [ { key = "matches"
+                          , value =
+                                Encode.array
+                                    (\x ->
+                                        Encode.object
+                                            [ { key = "package", value = Encode.string x.package }
+                                            , { key = "module", value = Encode.string x.module_ }
+                                            , { key = "name", value = Encode.string x.name }
+                                            , { key = "signature", value = Encode.string x.line }
+                                            ]
+                                    )
+                                    matches
+                          }
+                        ]
+                    )
+                    ++ "\n"
+            , status =
+                if Array.isEmpty matches then
+                    1
+
+                else
+                    0
+            }
+
+        _ ->
+            if Array.isEmpty matches then
+                { output = "No module or name contains \"" ++ word ++ "\".\n", status = 1 }
+
+            else
+                { output =
+                    render style
+                        [ Heading (String.fromInt (Array.length matches) ++ " matches for \"" ++ word ++ "\"")
+                        , Code (Array.map (\x -> x.line ++ "    -- " ++ x.module_ ++ ", " ++ x.package) matches)
+                        ]
+                , status = 0
+                }
+
+
+ambiguous : Style -> String -> Array Found -> Answer
+ambiguous style name found =
+    when style is
+        Json ->
+            { output =
+                Encode.encode 0
+                    (Encode.object
+                        [ { key = "ambiguous"
+                          , value =
+                                Encode.array
+                                    (\f ->
+                                        Encode.object
+                                            [ { key = "package", value = Encode.string f.package.name }
+                                            , { key = "module", value = Encode.string f.module_.name }
+                                            , { key = "summary", value = Encode.string f.package.summary }
+                                            ]
+                                    )
+                                    found
+                          }
+                        ]
+                    )
+                    ++ "\n"
+            , status = 2
+            }
+
+        _ ->
+            { output =
+                render style
+                    ([ Heading ("AMBIGUOUS: " ++ name)
+                     , Text "More than one package exposes this module. I list them and do not choose:"
+                     ]
+                        ++ Array.map
+                            (\f ->
+                                Item (f.package.name ++ " (" ++ placeName f.package.place ++ "): " ++ f.package.summary ++ "\n      geng doc " ++ f.package.name ++ " " ++ name)
+                            )
+                            found
+                    )
+            , status = 2
+            }
+
+
+notFound : Style -> { direct : Array String, inProject : Bool } -> Array Package -> String -> Answer
+notFound style scope packages name =
+    let
+        word =
+            String.split "." name |> Array.last |> Maybe.withDefault name
+
+        why =
+            if scope.inProject then
+                "No package this project can reach has a module or name " ++ name ++ "."
+
+            else
+                "core has no module or name " ++ name ++ ". " ++ noProject
+    in
+    when style is
+        Json ->
+            { output = Encode.encode 0 (Encode.object [ { key = "notFound", value = Encode.string name }, { key = "why", value = Encode.string why } ]) ++ "\n"
+            , status = 1
+            }
+
+        _ ->
+            { output = why ++ " `geng doc --search " ++ word ++ "` lists the names that contain it.\n", status = 1 }

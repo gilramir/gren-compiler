@@ -339,7 +339,7 @@ crawlDeps env mvar sources deps blockedValue =
     mapM_ readMVar statuses
     return blockedValue
   where
-    crawlNew name () = fork (crawlModule env mvar sources (DocsNeed False) name)
+    crawlNew name () = fork (crawlModule env mvar sources noDocs name)
 
 crawlRootModuleHelp :: Env -> MVar StatusDict -> Sources -> DocsNeed -> ModuleName.Raw -> IO Status
 crawlRootModuleHelp env mvar sources docsNeed name =
@@ -471,7 +471,7 @@ checkModule env@(Env _ root projectType _ _ _ _ _) foreigns resultsMVar name sta
             do
               source <- File.readUtf8 path
               case Parse.fromByteString projectType source of
-                Right modul -> compile env (DocsNeed False) local source ifaces modul
+                Right modul -> compile env noDocs local source ifaces modul
                 Left err ->
                   return $
                     RProblem $
@@ -509,7 +509,7 @@ checkModule env@(Env _ root projectType _ _ _ _ _) foreigns resultsMVar name sta
                           maybeLoaded <- loadInterfaces root same cached
                           case maybeLoaded of
                             Nothing -> return RBlocked
-                            Just ifaces -> compile env (DocsNeed False) local source ifaces modul
+                            Just ifaces -> compile env noDocs local source ifaces modul
           DepsBlock ->
             return RBlocked
           DepsNotFound problems ->
@@ -949,12 +949,25 @@ data DocsGoal a where
   KeepCore :: DocsGoal [Core.Module]
   WriteDocs :: FilePath -> DocsGoal ()
   IgnoreDocs :: DocsGoal ()
+  -- | The documentation as @geng doc@ reads it, never refused
+  -- ('Docs.fromModuleLenient', geng-lang @geng-doc.md@ §DC15.3).
+  KeepReadDocs :: DocsGoal Docs.Documentation
 
-newtype DocsNeed = DocsNeed Bool
+-- | Whether a module's documentation is made, and whether a gap in it is a
+-- refusal (publishing) or left empty (reading).
+data DocsNeed
+  = DocsNeed Bool
+  | DocsRead
+
+noDocs :: DocsNeed
+noDocs =
+  DocsNeed False
 
 needsDocs :: DocsNeed -> Bool
-needsDocs (DocsNeed isNeeded) =
-  isNeeded
+needsDocs need =
+  case need of
+    DocsNeed isNeeded -> isNeeded
+    DocsRead -> True
 
 toDocsNeed :: DocsGoal a -> DocsNeed
 toDocsNeed goal =
@@ -964,8 +977,11 @@ toDocsNeed goal =
     KeepDocs -> DocsNeed True
     KeepDocsAndCore -> DocsNeed True
     KeepCore -> DocsNeed False
+    KeepReadDocs -> DocsRead
 
 makeDocs :: DocsNeed -> Can.Module -> Either EDocs.Error (Maybe Docs.Module)
+makeDocs DocsRead modul =
+  Right (Just (Docs.fromModuleLenient modul))
 makeDocs (DocsNeed isNeeded) modul =
   if isNeeded
     then case Docs.fromModule modul of
@@ -977,6 +993,8 @@ finalizeDocs :: (Docs.Documentation -> Docs.Documentation) -> DocsGoal docs -> M
 finalizeDocs targets goal results =
   case goal of
     KeepDocs ->
+      return $ targets $ Map.mapMaybe toDocs results
+    KeepReadDocs ->
       return $ targets $ Map.mapMaybe toDocs results
     KeepDocsAndCore ->
       return (targets (Map.mapMaybe toDocs results), Map.elems (Map.mapMaybe toCore results))
@@ -1137,7 +1155,7 @@ crawlRootModule env mvar sources root =
     statusMVar <- newEmptyMVar
     statusDict <- takeMVar mvar
     putMVar mvar (Map.insert root statusMVar statusDict)
-    putMVar statusMVar =<< crawlRootModuleHelp env mvar sources (DocsNeed False) root
+    putMVar statusMVar =<< crawlRootModuleHelp env mvar sources noDocs root
     return (SInside root)
 
 -- CHECK ROOTS

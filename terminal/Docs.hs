@@ -15,7 +15,12 @@ import Generate qualified
 import Gren.Details qualified as Details
 import Gren.Docs qualified as Docs
 import Gren.ModuleName qualified as ModuleName
+import Data.Maybe qualified as Maybe
+import Data.Map qualified as Map
 import Gren.Outline (Outline)
+import Gren.Outline qualified as Outline
+import Gren.Version qualified as Version
+import Json.Decode qualified as D
 import Gren.Package qualified as Package
 import Json.Encode qualified as Json
 import Reporting qualified
@@ -41,6 +46,9 @@ data Output
   = JSON FilePath
   | DevNull
   | DevStdOut
+  | -- | What @geng doc@ reads: the project's documentation and every
+    -- dependency's, as one JSON file (geng-lang @geng-doc.md@ §DC16).
+    Lookup FilePath
   deriving (Show)
 
 -- RUN
@@ -67,6 +75,13 @@ runHelp style (Flags maybeOutput _ root outline sources dependencies) =
   Task.run $
     do
       details <- Task.eio Exit.DocsBadDetails (Details.load root outline dependencies)
+      case maybeOutput of
+        Just (Lookup target) -> lookupDocs target root outline sources dependencies details
+        _ -> writeDocs style maybeOutput root sources details
+
+writeDocs :: Reporting.Style -> Maybe Output -> FilePath -> Build.Sources -> Details.Details -> Task ()
+writeDocs style maybeOutput root sources details =
+    do
       exposed <- getExposed details
       stage <- Task.io (nonEmpty "GENG_OWN_STAGE")
       facts <- Task.io (nonEmpty "GENG_OWN_FACTS")
@@ -94,6 +109,61 @@ runHelp style (Flags maybeOutput _ root outline sources dependencies) =
                   build style >>= Task.io . Json.writeUgly "docs.json" . Docs.encode
                 Just (JSON target) ->
                   build style >>= Task.io . Json.writeUgly target . Docs.encode
+                Just (Lookup _) ->
+                  return ()
+
+-- | @geng doc@'s documentation: the project's own, if it is a package, made
+-- as a reader reads it ('Build.KeepReadDocs', never refused), and each
+-- dependency's from the shared cache ('Details.loadDocs'), with the targets
+-- every module serves ('Docs.withTargets', from every package's Core). One
+-- JSON, written to the file the front end names:
+--
+-- > {"project": PACKAGE or null, "packages": [PACKAGE, ...]}
+-- > PACKAGE = {"name", "version", "summary", "modules": DOCS.JSON}
+--
+-- A dependency whose cached documentation does not decode is listed with a
+-- @problem@ in place of its modules, and the rest are still read.
+lookupDocs :: FilePath -> FilePath -> Outline.Outline -> Build.Sources -> Map Package.Name Details.Dependency -> Details.Details -> Task ()
+lookupDocs target root outline sources dependencies details =
+  do
+    own <-
+      case Details._outline details of
+        Details.ValidPkg _ _ (m : ms) _ ->
+          Just <$> buildExposed Reporting.silent root details sources Build.KeepReadDocs (NE.List m ms)
+        _ ->
+          return Nothing
+    let cores = Details.loadCores details
+        project =
+          case (outline, own) of
+            (Outline.Pkg pkg, Just docs) -> packageEntry pkg [("modules", Docs.encode docs)]
+            _ -> Json.null
+        dependency (pkg, bytes) =
+          case (Map.lookup pkg dependencies, D.fromByteString Docs.decoder bytes) of
+            (Just (Details.Dependency (Outline.Pkg o) _), Right docs) ->
+              Just (packageEntry o [("modules", Docs.encode (Docs.withTargets pkg cores docs))])
+            (Just (Details.Dependency (Outline.Pkg o) _), Left problem) ->
+              Just (packageEntry o [("problem", Json.chars (decodeProblem problem))])
+            _ ->
+              Nothing
+        value =
+          Json.object
+            [ "project" Json.==> project,
+              "packages" Json.==> Json.list id (Maybe.mapMaybe dependency (Map.toList (Details.loadDocs details)))
+            ]
+    Task.io (Json.writeUgly target value)
+  where
+    decodeProblem problem =
+      case problem of
+        D.ParseProblem _ _ -> "its cached documentation is not JSON"
+        D.DecodeProblem _ _ -> "its cached documentation is not in the form docs.json has"
+
+    packageEntry o rest =
+      Json.object $
+        [ "name" Json.==> Package.encode (Outline._pkg_name o),
+          "version" Json.==> Version.encode (Outline._pkg_version o),
+          "summary" Json.==> Json.string (Outline._pkg_summary o)
+        ]
+          ++ [k Json.==> v | (k, v) <- rest]
 
 nonEmpty :: String -> IO (Maybe String)
 nonEmpty name =
