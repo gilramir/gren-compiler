@@ -851,7 +851,7 @@ toDetailsReport details =
             [ D.reflow $
                 "I would try deleting the "
                   ++ cacheDir
-                  ++ " and .gren/ directories, then\
+                  ++ " and .geng/ directories, then\
                      \ trying to build again. That will work if some cached files got corrupted\
                      \ somehow.",
               D.reflow $
@@ -1772,11 +1772,11 @@ corruptCacheReport =
   Help.report
     "CORRUPT CACHE"
     Nothing
-    "It looks like some of the information cached in .gren/ has been corrupted."
+    "It looks like some of the information cached in .geng/ has been corrupted."
     [ D.reflow $
-        "Try deleting your .gren/ directory to get unstuck.",
+        "Try deleting your .geng/ directory to get unstuck.",
       D.toSimpleNote $
         "This almost certainly means that a 3rd party tool (or editor plugin) is\
-        \ causing problems your the .gren/ directory. Try disabling 3rd party tools\
+        \ causing problems in your .geng/ directory. Try disabling 3rd party tools\
         \ one by one until you figure out which it is!"
     ]

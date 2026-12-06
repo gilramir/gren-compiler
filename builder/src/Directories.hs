@@ -24,7 +24,7 @@ import System.IO.Unsafe (unsafePerformIO)
 
 projectCache :: FilePath -> FilePath
 projectCache root =
-  root </> ".gren" </> artifactKey
+  root </> ".geng" </> artifactKey
 
 -- | What the last build of __this project__ knew: its module list, each
 -- module's imports and fingerprint, and the build numbers (D99).
@@ -45,7 +45,7 @@ compilerVersion =
 -- ARTIFACT KEY
 
 -- | Names the compiler *build* that wrote an artifact -- both the project's,
--- under @<project>/.gren/<key>/@, and the dependencies', under
+-- under @<project>/.geng/<key>/@, and the dependencies', under
 -- @~/.cache/geng/<key>/artifacts/@.
 --
 -- Stock keys that directory on the language version, which is the version a
@@ -114,7 +114,7 @@ toArtifactPath root name ext =
 -- Compiling @core@ produces the same interfaces, the same Core and
 -- the same kernel chunks for every project that compiles it against the same
 -- versions of the same packages with the same compiler. Writing that into
--- @<project>\/.gren\/@ made every project and every fresh checkout pay for it
+-- @<project>\/.geng\/@ made every project and every fresh checkout pay for it
 -- again — 175 ms, essentially all of it encoding Core to C10
 -- (@docs\/m1a-cache.md@ §A6), and the reason §A9 said the files were in the
 -- wrong place.

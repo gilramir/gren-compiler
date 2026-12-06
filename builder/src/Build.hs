@@ -485,7 +485,7 @@ checkModule env@(Env _ root projectType _ _ _ _ _) foreigns resultsMVar name sta
               -- compiler, and the only one that is a property of the cache
               -- rather than of the sources: @.grenc@ has to be there and has to
               -- decode. A missing or corrupt one costs a recompile and nothing
-              -- else, which is what makes tampering with @.gren/@ a non-event --
+              -- else, which is what makes tampering with @.geng/@ a non-event --
               -- and it is why this is read here rather than when the artifacts
               -- are assembled, where the answer would arrive too late to act on.
               --

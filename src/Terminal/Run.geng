@@ -129,7 +129,7 @@ makeProject config =
 
 
 {-| What a build is of, besides the project: the modules it starts from, the
-name of the program under the project's `.gren/`, and a step between
+name of the program under the project's `.geng/`, and a step between
 resolving the packages and encoding the command, which `geng test` uses to
 add the module it writes to the sources (geng-lang `m2-beam-toptier.md`
 §TT33).
@@ -332,7 +332,7 @@ runForPlatform config =
     let
         getOutline =
             config.path
-                -- compiled to [project path]/.gren/filename
+                -- compiled to [project path]/.geng/filename
                 |> Path.parentPath
                 |> Maybe.andThen Path.parentPath
                 |> Maybe.withDefault (Path.fromPosixString ".")
@@ -426,7 +426,7 @@ getOutputPath exeName projectOutline =
             { outputType =
                 outputType
             , outputPath =
-                ".gren/" ++ fileName
+                ".geng/" ++ fileName
                     |> Path.fromPosixString
                     |> Path.prepend projectOutline.projectPath
             }

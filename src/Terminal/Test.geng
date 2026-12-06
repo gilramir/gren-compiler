@@ -15,7 +15,7 @@ The tests are the `suites : Array Suite` of every module whose header exposes
 `suites` by name. The command writes a module of its own, `GengTest`, whose
 `main` runs them with the target's runner, given the command's patterns and
 options, and builds from it; the module is written under the project's
-`.gren/`, not into its source directories. On the BEAM, a project whose
+`.geng/`, not into its source directories. On the BEAM, a project whose
 manifest names a `supervisor` is started as its application, so its tree is
 running before the first test.
 -}
@@ -142,7 +142,7 @@ make config =
             let
                 generated =
                     projectOutline.projectPath
-                        |> Path.append (Path.fromPosixString (".gren/geng-test/" ++ mainModule ++ ".geng"))
+                        |> Path.append (Path.fromPosixString (".geng/geng-test/" ++ mainModule ++ ".geng"))
 
                 text =
                     mainSource runner modules

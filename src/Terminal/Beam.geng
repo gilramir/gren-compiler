@@ -473,7 +473,7 @@ afterwards is this build's or nothing.
 `geng run` runs whatever is at its output path, and a module with no `main`
 builds as a library and writes no escript there (D399, `m2-interop.md`
 §EI13), so without this a library build would run the program an earlier
-`geng run` left. The path is `.gren/`'s and the compiler's own, which is why
+`geng run` left. The path is `.geng/`'s and the compiler's own, which is why
 this may remove it where a library build given `--output` does not.
 -}
 forgetProgram : FileSystem.Permission -> Path -> Task Report {}

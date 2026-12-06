@@ -815,7 +815,7 @@ commandRelease context compilerPath flags =
             makeBackendIn context compilerPath
     in
     -- D437 (geng-lang `m2-otp-app.md`): the build `make`
-    -- does, into `.gren/release/`, and then the release of the
+    -- does, into `.geng/release/`, and then the release of the
     -- application it wrote.
     resolveProject context
         |> Task.andThen
@@ -836,7 +836,7 @@ commandRelease context compilerPath flags =
                             let
                                 buildPath =
                                     resolved.projectPath
-                                        |> Path.append (Path.fromPosixString ".gren/release")
+                                        |> Path.append (Path.fromPosixString ".geng/release")
                                         |> Path.append (Path.fromPosixString identity.name)
 
                                 output =

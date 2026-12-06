@@ -56,7 +56,7 @@ writeBinary path value =
 -- | Write to a temporary file in the same directory and rename it into place.
 --
 -- __For the shared artifact cache first__ (D101). Everything under
--- @<project>\/.gren\/@ belongs to one project, and two builds of one project at
+-- @<project>\/.geng\/@ belongs to one project, and two builds of one project at
 -- once were already a race that nothing here pretends to settle. The package
 -- cache is different: it is one directory that every project on the machine
 -- writes, so two unrelated builds compiling the same package version at the
@@ -66,7 +66,7 @@ writeBinary path value =
 -- writers are writing the same bytes anyway — the file name is the fingerprint
 -- of what went into it.
 --
--- __And for a project's own @.gren/@ since__ (geng-lang review-2026-11-21 B3):
+-- __And for a project's own @.geng/@ since__ (geng-lang review-2026-11-21 B3):
 -- not for two builds at once, which is still unsettled, but for one killed
 -- part way through, which left a truncated @.grenc@ that could decode as a
 -- smaller module. @d.dat@, @.greni@ and @.grenc@ are all written this way now.
