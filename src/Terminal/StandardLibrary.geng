@@ -264,6 +264,11 @@ include config =
         ownModules =
             Dict.keys config.rootModules
 
+        -- Built once for every module below: built per module, it made a
+        -- build quadratic in its module count (`releasing.md` §RL17.8).
+        ownProvided =
+            provided config.deps ownModules config.rootDeps
+
         -- What each of the project's own modules imports from the standard
         -- library, by module: one that does not fit the runtime is set aside
         -- for the entry points to judge (Dnene108).
@@ -298,7 +303,7 @@ include config =
                                                 }
                         )
                         acc
-                        (needsModules config.index config.deps ownModules config.rootDeps [ source ])
+                        (importedFrom config.index ownProvided [ source ])
                 )
                 { usable = [], refused = [] }
                 config.rootModules
@@ -348,33 +353,37 @@ listed dependencies do not provide.
 -}
 needs : Index -> Dict String Dependency -> Array String -> Array String -> Array String -> Array String
 needs index deps ownModules listed sources =
-    needsModules index deps ownModules listed sources
+    importedFrom index (provided deps ownModules listed) sources
         |> Array.mapAndKeepJust (\moduleName -> Dict.get moduleName index.modules)
         |> unique
 
 
-{-| The standard modules a set of modules imports that its own modules and its
-listed dependencies do not provide.
+{-| The modules a set of modules has without the standard library: its own,
+`core`'s, and those its listed dependencies expose.
 -}
-needsModules : Index -> Dict String Dependency -> Array String -> Array String -> Array String -> Array String
-needsModules index deps ownModules listed sources =
-    let
-        provided =
-            Array.foldl
-                (\depName acc ->
-                    when Dict.get depName deps is
-                        Just dep ->
-                            Set.union acc (Set.fromArray (Array.map ModuleName.toString (exposed dep.outline)))
+provided : Dict String Dependency -> Array String -> Array String -> Set String
+provided deps ownModules listed =
+    Array.foldl
+        (\depName acc ->
+            when Dict.get depName deps is
+                Just dep ->
+                    Set.union acc (Set.fromArray (Array.map ModuleName.toString (exposed dep.outline)))
 
-                        Nothing ->
-                            acc
-                )
-                (Set.fromArray ownModules)
-                (Array.pushLast (PackageName.toString PackageName.core) listed)
-    in
+                Nothing ->
+                    acc
+        )
+        (Set.fromArray ownModules)
+        (Array.pushLast (PackageName.toString PackageName.core) listed)
+
+
+{-| The standard modules a set of modules imports that `provided` does not
+have.
+-}
+importedFrom : Index -> Set String -> Array String -> Array String
+importedFrom index have sources =
     sources
         |> Array.mapAndFlatten importsOf
-        |> Array.keepIf (\moduleName -> not (Set.member moduleName provided) && Dict.member moduleName index.modules)
+        |> Array.keepIf (\moduleName -> not (Set.member moduleName have) && Dict.member moduleName index.modules)
         |> unique
 
 
