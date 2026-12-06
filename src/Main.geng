@@ -24,6 +24,7 @@ import SemanticVersionRange
 import Stream
 import Stream.Log
 import Task exposing (Task)
+import UInt8
 import Terminal
 import Terminal.BackendWorker
 import Terminal.Beam
@@ -64,7 +65,7 @@ main =
                 if request == "" then
                     Node.getEnvironment
                         |> Task.andThen start
-                        |> Task.andThen Node.setExitCode
+                        |> Task.andThen (\code -> Node.setExitCode (exitStatus code))
 
                 else
                     serveBackend request
@@ -137,6 +138,20 @@ type alias Context =
     , script : String
     , host : Runtime
     }
+
+
+{-| The status a command's `Int` ends the program with. A child's status passes
+through; one no parent could read, negative or past 255, is a failure, 1, where
+`UInt8.fromInt` would make a negative one 0.
+-}
+exitStatus : Int -> UInt8
+exitStatus code =
+    when UInt8.fromIntChecked code is
+        Just status ->
+            status
+
+        Nothing ->
+            1
 
 
 start : Node.Environment -> Task Never Int
