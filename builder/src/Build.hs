@@ -421,18 +421,21 @@ crawlFile env@(Env _ _ projectType _ _ buildID locals _) mvar sources docsNeed e
         Nothing ->
           return $ SBadSyntax path source (Syntax.ModuleNameUnspecified expectedName)
         Just name@(A.At _ actualName) ->
-          if expectedName == actualName
-            then
-              let deps = map (Src.getImportName . snd) imports
-                  -- The interface has not been computed yet, so '_lastChange'
-                  -- stays where it was and 'compile' moves it if the interface
-                  -- comes out different. A module the cache has never seen
-                  -- starts at this build.
-                  previous = Map.lookup expectedName locals
-                  lastChange = maybe buildID Details._lastChange previous
-                  local = Details.Local path (FP.ofBytes source) deps lastChange buildID (previous >>= Details._interface) (previous >>= Details._core)
-               in crawlDeps env mvar sources deps (SChanged local source modul docsNeed)
-            else return $ SBadSyntax path source (Syntax.ModuleNameMismatch expectedName name)
+          if expectedName /= actualName
+            then return $ SBadSyntax path source (Syntax.ModuleNameMismatch expectedName name)
+            else
+              if Name.isReservedModule actualName
+                then return $ SBadSyntax path source (Syntax.ModuleNameReserved name)
+                else
+                  let deps = map (Src.getImportName . snd) imports
+                      -- The interface has not been computed yet, so '_lastChange'
+                      -- stays where it was and 'compile' moves it if the interface
+                      -- comes out different. A module the cache has never seen
+                      -- starts at this build.
+                      previous = Map.lookup expectedName locals
+                      lastChange = maybe buildID Details._lastChange previous
+                      local = Details.Local path (FP.ofBytes source) deps lastChange buildID (previous >>= Details._interface) (previous >>= Details._core)
+                   in crawlDeps env mvar sources deps (SChanged local source modul docsNeed)
 
 -- CHECK MODULE
 

@@ -6,9 +6,9 @@
 -- lowering and therefore what tests it. There are two of them, and the point of
 -- having both is that they are different questions:
 --
---   * @GENG_DUMP_CORE@ is written by "Compile", one file per module, as each
+--   * @GENG_DUMP_IR@ is written by "Compile", one file per module, as each
 --     module is compiled. It says what the frontend produced.
---   * @GENG_DUMP_PROGRAM_CORE@ is written by @Generate@, one file per module,
+--   * @GENG_DUMP_PROGRAM_IR@ is written by @Generate@, one file per module,
 --     for every module of a whole program at once — the project's and its
 --     dependencies'. It says what reached the backend.
 --   * @GENG_DUMP_PASSED@ is written by @Generate@ too, after "Core.Pass" has
@@ -106,16 +106,16 @@ typedModules =
   unsafePerformIO (maybe [] (map Name.fromChars . splitOn ',') <$> Env.lookupEnv "GENG_DUMP_TYPES")
 {-# NOINLINE typedModules #-}
 
--- | @GENG_DUMP_CORE@: where "Compile" writes each module as it is compiled.
+-- | @GENG_DUMP_IR@: where "Compile" writes each module as it is compiled.
 moduleDir :: Maybe FilePath
 moduleDir =
-  unsafePerformIO (dirFromEnv "GENG_DUMP_CORE")
+  unsafePerformIO (dirFromEnv "GENG_DUMP_IR")
 {-# NOINLINE moduleDir #-}
 
--- | @GENG_DUMP_PROGRAM_CORE@: where @Generate@ writes the whole program's.
+-- | @GENG_DUMP_PROGRAM_IR@: where @Generate@ writes the whole program's.
 programDir :: Maybe FilePath
 programDir =
-  unsafePerformIO (dirFromEnv "GENG_DUMP_PROGRAM_CORE")
+  unsafePerformIO (dirFromEnv "GENG_DUMP_PROGRAM_IR")
 {-# NOINLINE programDir #-}
 
 -- | @GENG_DUMP_LINK@: a file, not a directory — one linked program per build, and

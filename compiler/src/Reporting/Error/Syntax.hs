@@ -66,6 +66,9 @@ import Prelude hiding (Char, String)
 data Error
   = ModuleNameUnspecified ModuleName.Raw
   | ModuleNameMismatch ModuleName.Raw (A.Located ModuleName.Raw)
+  | -- | A module under @Ext.@ or @Gren.Kernel.@, where an extern's
+    -- implementation file is named (@m1b-extern.md@ §H15, Dnene101).
+    ModuleNameReserved (A.Located ModuleName.Raw)
   | ParseError Module
   deriving (Show)
 
@@ -582,6 +585,25 @@ toReport source err =
                   "I require that module names correspond to file paths. This makes it much\
                   \ easier to explore unfamiliar codebases! So if you want to keep the current\
                   \ module name, try renaming the file instead."
+              ]
+          )
+    ModuleNameReserved (A.At region name) ->
+      Report.Report "RESERVED MODULE NAME" region [] $
+        Code.toSnippet
+          source
+          region
+          Nothing
+          ( "This module's name starts with a prefix Geng keeps for itself:",
+            D.stack
+              [ D.reflow $
+                  "`"
+                    ++ ModuleName.toChars name
+                    ++ "` is under `Ext` or `Gren.Kernel`, where an extern's implementation\
+                       \ files are named. A module there could be replaced by such a file\
+                       \ without a word, so no module may be named there.",
+                D.toSimpleNote
+                  "Move the module out from under `src/Ext/` or `src/Gren/Kernel/`, and change\
+                  \ its name and the imports that name it to match."
               ]
           )
     ParseError modul ->

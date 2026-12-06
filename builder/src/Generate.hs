@@ -543,7 +543,7 @@ programCore details artifacts@(Build.Artifacts pkg _ _ _) =
 --
 -- This is where the serializer becomes load-bearing rather than merely present.
 -- It sits in 'programCore' rather than beside the backend so that one switch
--- covers a build, a @--optimize@ build and a @GENG_DUMP_PROGRAM_CORE@ dump.
+-- covers a build, a @--optimize@ build and a @GENG_DUMP_PROGRAM_IR@ dump.
 --
 -- Failure is fatal and is not an @Exit.Generate@: a module that will not encode
 -- or will not decode is a defect in the compiler, not a problem with the user's
@@ -1009,7 +1009,7 @@ exportProblems tipe =
         (Core.QualName ModuleName.process (N.fromChars "Id"), "Process.Id")
       ]
 
--- | @GENG_DUMP_PROGRAM_CORE@: the program's Core, module by module, with the
+-- | @GENG_DUMP_PROGRAM_IR@: the program's Core, module by module, with the
 -- same file names as "Compile"'s per-module dump so that the two are comparable
 -- as directories.
 --

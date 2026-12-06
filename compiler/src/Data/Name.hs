@@ -19,6 +19,7 @@ module Data.Name
     hasDot,
     splitDots,
     isKernel,
+    isReservedModule,
     fromVarIndex,
     fromWords,
     fromManyNames,
@@ -185,6 +186,16 @@ isKernel = Utf8.startsWith prefix_kernel
 
 prefix_kernel :: Name
 prefix_kernel = fromChars "Gren.Kernel."
+
+-- | A module name under @Ext.@ or @Gren.Kernel.@: where an extern's
+-- implementation files are named, so no Geng module may be (@m1b-extern.md@
+-- §H15, Dnene101).
+isReservedModule :: Name -> Bool
+isReservedModule name =
+  isKernel name || Utf8.startsWith prefix_ext name
+
+prefix_ext :: Name
+prefix_ext = fromChars "Ext."
 
 -- FROM VAR INDEX
 

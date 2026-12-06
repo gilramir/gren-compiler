@@ -351,7 +351,7 @@ nodeTypeCheckEnabled =
   unsafePerformIO (maybe False (/= "") <$> Env.lookupEnv "GENG_CHECK_NODE_TYPES")
 {-# NOINLINE nodeTypeCheckEnabled #-}
 
--- | Write every module's Core to a directory, if @GENG_DUMP_CORE@ names one.
+-- | Write every module's Core to a directory, if @GENG_DUMP_IR@ names one.
 --
 -- It used to carry a @-- not lowered:@ trailer naming what the module declared
 -- and Core dropped, so that a shorter list of definitions could not pass for a

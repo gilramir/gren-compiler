@@ -28,7 +28,7 @@
 --
 -- __A stage runs its dumps only in the process that runs it.__ A build resumed
 -- from @front:dir@ did not assemble the front end's Core, so
--- @GENG_DUMP_PROGRAM_CORE@ writes nothing there; it does run the passes, so
+-- @GENG_DUMP_PROGRAM_IR@ writes nothing there; it does run the passes, so
 -- @GENG_DUMP_PASSED@ writes as usual.
 module Core.Stage
   ( Stage (..),

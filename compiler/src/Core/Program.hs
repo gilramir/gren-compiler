@@ -600,7 +600,7 @@ classify (Core.QualName home@(ModuleName.Canonical pkg _) _)
 --
 -- Deliberately not the program itself: the bindings are the whole of @core@ and
 -- @node@ and a checked-in copy would be reviewed by nobody
--- (@GENG_DUMP_PROGRAM_CORE@ already writes the Core). What is here is what a
+-- (@GENG_DUMP_PROGRAM_IR@ already writes the Core). What is here is what a
 -- reader can act on — the counts, the missing names classified, and a digest of
 -- the link order so that a reordering is visible without storing the order.
 render :: Program -> B.Builder
