@@ -1018,6 +1018,7 @@ commandRun context compilerPath opts =
                                         Terminal.Beam.libraryEnvironment context.pathToString
                                             context.envVars
                                             (Terminal.Beam.libraries compiling.resolution.projectPath compiling.resolution.outline)
+                                    , arguments = []
                                     }
                                     |> Task.mapError Terminal.Run.prettifyError
 
@@ -1151,7 +1152,6 @@ commandTest context compilerPath opts =
         , useColor = context.useColor
         , pathToString = context.pathToString
         }
-        opts.modules
         |> Task.mapError Terminal.Test.prettifyError
         |> Task.andThen
             (\made ->
@@ -1254,6 +1254,7 @@ commandTest context compilerPath opts =
                                     , ebin = context.pathToString thePlan.ebin
                                     , application = (Terminal.Beam.identity thePlan made.outline).name
                                     , environment = environment
+                                    , arguments = opts.runnerArguments
                                     }
                                     |> Task.mapError Terminal.Test.prettifyError
 
@@ -1273,6 +1274,7 @@ commandTest context compilerPath opts =
                                         else
                                             Terminal.Run.ByPlatform
                                     , environment = environment
+                                    , arguments = opts.runnerArguments
                                     }
                                     |> Task.mapError Terminal.Run.prettifyError
                         )

@@ -165,12 +165,12 @@ type alias DecisionsOptions =
     }
 
 
-{-| `geng test` (geng-lang `m2-beam-toptier.md` D461, §TT33): the modules whose
-`tests` to run, none meaning every module that exposes one, and the BEAM
+{-| `geng test` (geng-lang `m2-beam-toptier.md` D461, §TT33; `releasing.md`
+§RL17): the runner's arguments, its patterns and options, and the BEAM
 toolchain as `run` takes it.
 -}
 type alias TestOptions =
-    { modules : Array ModuleName
+    { runnerArguments : Array String
     , erlc : Maybe String
     , escript : Maybe String
     }
@@ -699,14 +699,26 @@ parser =
             |> Cli.Parser.withCommand
                 { word = "test"
                 , arguments =
-                    Cli.Parser.zeroOrMoreArgs moduleNameParser
+                    Cli.Parser.zeroOrMoreArgs patternParser
                 , flags =
                     Cli.Parser.initFlags
-                        (\erlc escript ->
-                            { erlc = erlc
+                        (\verbose list json junitXml seed fuzz erlc escript ->
+                            { verbose = verbose
+                            , list = list
+                            , json = json
+                            , junitXml = junitXml
+                            , seed = seed
+                            , fuzz = fuzz
+                            , erlc = erlc
                             , escript = escript
                             }
                         )
+                        |> Cli.Parser.toggle "verbose" "Write a line for each test, with its time."
+                        |> Cli.Parser.toggle "list" "List the qualified name, Suite / group / test, of every test the patterns select, and run nothing."
+                        |> Cli.Parser.toggle "json" "Write the run as events, one JSON object a line, as go test -json does."
+                        |> Cli.Parser.flag "junit-xml" fileParser "Write the results as JUnit XML to this file too."
+                        |> Cli.Parser.flag "seed" seedParser "The fuzz seed. A run says which it used, so that a fuzz test that failed can be run again with the same inputs."
+                        |> Cli.Parser.flag "fuzz" countParser "How many inputs each fuzz test tries. 100 without this."
                         |> Cli.Parser.flag "erlc" programParser "The Erlang compiler a beam build runs. Without this I look for GENG_ERLC, and then for erlc on your PATH."
                         |> Cli.Parser.flag "escript" programParser "The escript runner a beam build writes its program with. The node an application's tests run in is started by the erl beside it. Without this I look for GENG_ESCRIPT, and then for escript on your PATH."
                 , commonDescription =
@@ -720,18 +732,49 @@ parser =
                         , PP.words "geng test"
                             |> PP.indent
                             |> PP.color PP.Green
+                        , PP.words "geng test --verbose \"Dict / insert*\""
+                            |> PP.indent
+                            |> PP.color PP.Green
                         , PP.empty
                         , PP.words
                             """
-                            This runs the `tests` of every module in the project that exposes one by name, or of the modules given. Each must be a Test.
-                            They run on the project's target, with test-runner-node on node and test-runner-beam on the beam, which the project depends on.
+                            This runs the suites of every module in the project that exposes `suites : Array Suite` by name, or the tests the patterns select. A pattern is a glob matched with a test's qualified name, Suite / group / test, and with each name above it: * is any characters and ? one.
+                            They run on the project's target, with test-runner-node on node, test-runner-os natively and test-runner-beam on the beam.
                             On the beam, a project whose manifest names a supervisor is started as its application, so its tree is running before the first test.
                             """
                         ]
                 , builder =
                     (\args flags ->
+                        let
+                            toggled on word =
+                                if on then
+                                    [ word ]
+
+                                else
+                                    []
+
+                            valued value word =
+                                when value is
+                                    Just v ->
+                                        [ word, v ]
+
+                                    Nothing ->
+                                        []
+                        in
                         Test
-                            { modules = args
+                            { runnerArguments =
+                                toggled flags.verbose "--verbose"
+                                    ++ toggled flags.list "--list"
+                                    ++ toggled flags.json "--json"
+                                    ++ valued flags.junitXml "--junit-xml"
+                                    ++ valued (Maybe.map String.fromInt flags.seed) "--seed"
+                                    ++ valued (Maybe.map String.fromInt flags.fuzz) "--fuzz"
+                                    ++ (if Array.isEmpty args then
+                                            []
+
+                                        else
+                                            Array.pushFirst "--" args
+                                       )
                             , erlc = flags.erlc
                             , escript = flags.escript
                             }
@@ -1059,6 +1102,29 @@ countParser =
     , fn = \s -> String.toInt s |> Maybe.andThen (\n -> if n > 0 then Just n else Nothing)
     , examples =
         [ "200000"
+        ]
+    }
+
+
+{-| A pattern `geng test` hands its runner (geng-lang `releasing.md` §RL17). -}
+patternParser : Cli.Parser.ValueParser String
+patternParser =
+    { singular = "pattern"
+    , plural = "patterns"
+    , fn = \s -> if String.isEmpty s then Nothing else Just s
+    , examples =
+        [ "Dict / insert*"
+        ]
+    }
+
+
+seedParser : Cli.Parser.ValueParser Int
+seedParser =
+    { singular = "seed"
+    , plural = "seeds"
+    , fn = \s -> String.toInt s |> Maybe.andThen (\n -> if n >= 0 then Just n else Nothing)
+    , examples =
+        [ "1224171812"
         ]
     }
 

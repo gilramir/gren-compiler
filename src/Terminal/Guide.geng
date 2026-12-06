@@ -47,6 +47,7 @@ by name. -}
 topicOrder : Array String
 topicOrder =
     [ "language"
+    , "testing"
     , "refinements"
     , "ownership"
     , "checks"

@@ -8,17 +8,16 @@ module Terminal.Test exposing
     , startsApplication
     )
 
-{-| `geng test` (geng-lang `m2-beam-toptier.md` D461, §TT33): a project's tests,
-built for its target and run.
+{-| `geng test` (geng-lang `m2-beam-toptier.md` D461, §TT33; `releasing.md`
+§RL17): a project's tests, built for its target and run.
 
-The tests are the `tests` values of the project's modules, and their
-`taskTests`, `test-tasks`' `Test.Task.Test`s (D463, §TT35): the modules named
-on the command line, or with none, every module whose header exposes either by
-name. The command writes a module of its own, `GengTest`, whose `main` runs them
-with the target's runner, and builds from it; the module is written under the
-project's `.gren/`, not into its source directories. On the BEAM, a project
-whose manifest names a `supervisor` is started as its application, so its tree
-is running before the first test.
+The tests are the `suites : Array Suite` of every module whose header exposes
+`suites` by name. The command writes a module of its own, `GengTest`, whose
+`main` runs them with the target's runner, given the command's patterns and
+options, and builds from it; the module is written under the project's
+`.gren/`, not into its source directories. On the BEAM, a project whose
+manifest names a `supervisor` is started as its application, so its tree is
+running before the first test.
 -}
 
 import Bytes
@@ -48,7 +47,6 @@ type Error
     | FindSources Outline.FindSourceFilesError
     | NotAnApplication
     | NoTests
-    | NoSuchModule String
     | NameTaken
     | HeaderDoesNotParse { moduleName : String, message : String }
     | CannotWrite FileSystem.Error
@@ -83,44 +81,49 @@ mainModule =
     "GengTest"
 
 
-{-| The runner a target's tests run on: for `test`'s tests, its module, and for
-task tests, the module whose `runTasks` runs them. Each is in a standard
-package, which the build includes because `GengTest` imports it (geng-lang
-`releasing.md` §RL15).
+{-| How `GengTest` runs the suites on a target: the runner module and the
+platform modules it needs, the expression that answers the environment, and
+the one that acquires the permission `--junit-xml` writes with, where the
+platform has files. Each runner is in a standard package, which the build
+includes because `GengTest` imports it (geng-lang `releasing.md` §RL15).
 -}
-runnerFor : Outline -> { module_ : String, taskModule : String }
+type alias Runner =
+    { module_ : String
+    , imports : Array String
+    , environment : String
+    , fileSystem : Maybe String
+    }
+
+
+runnerFor : Outline -> Runner
 runnerFor outline =
     if Terminal.Beam.isTarget outline then
         { module_ = "Test.Runner.Beam"
-        , taskModule = "Test.Runner.Beam"
+        , imports = [ "Beam" ]
+        , environment = "Beam.getEnvironment"
+        , fileSystem = Nothing
         }
 
     else if Terminal.Native.isTarget outline then
-        -- geng-lang `m3-closeout.md` D759: one package for both, as on the
-        -- BEAM.
+        -- geng-lang `m3-closeout.md` D759.
         { module_ = "Test.Runner.Os"
-        , taskModule = "Test.Runner.Os"
+        , imports = [ "Os.Env", "Os.File" ]
+        , environment = "Os.Env.getEnvironment"
+        , fileSystem = Just "Os.File.initialize"
         }
 
     else
         { module_ = "Test.Runner.Node"
-        , taskModule = "Test.Task.Node"
+        , imports = [ "FileSystem", "Node" ]
+        , environment = "Node.getEnvironment"
+        , fileSystem = Just "FileSystem.initialize"
         }
-
-
-{-| A module whose tests run, and which of its two values it has.
--}
-type alias Found =
-    { name : String
-    , tests : Bool
-    , taskTests : Bool
-    }
 
 
 {-| Find the tests, write `GengTest`, and hand the build to `Terminal.Run`.
 -}
-make : Config -> Array ModuleName -> Task Error Made
-make config named =
+make : Config -> Task Error Made
+make config =
     Task.await (PackageInstall.readProjectOutline config.fsPermission |> Task.mapError ReadOutline) <| \projectOutline ->
     Task.await (fromResult (applicationOf projectOutline.outline)) <| \_ ->
         let
@@ -135,24 +138,14 @@ make config named =
                     |> Task.mapError FindSources
         in
         Task.await findSources <| \sources ->
-        Task.await (fromResult (testModules named sources)) <| \modules ->
+        Task.await (fromResult (testModules sources)) <| \modules ->
             let
-                tasks =
-                    Array.any .taskTests modules
-
                 generated =
                     projectOutline.projectPath
                         |> Path.append (Path.fromPosixString (".gren/geng-test/" ++ mainModule ++ ".geng"))
 
                 text =
-                    mainSource
-                        (if tasks then
-                            runner.taskModule
-
-                         else
-                            runner.module_
-                        )
-                        modules
+                    mainSource runner modules
             in
             Task.await (write config.fsPermission generated text) <| \_ ->
                 Terminal.Run.makeProjectWith config
@@ -191,40 +184,21 @@ applicationOf outline =
             Err NotAnApplication
 
 
-{-| The modules whose tests run: the named ones, each of which must be the
-project's, or every module whose header exposes `tests` or `taskTests` by
-name. A module exposing `(..)` is run only when named, and then as having
-`tests`, since its header does not say what it has.
+{-| The modules whose suites run: every module whose header exposes `suites`
+by name.
 -}
-testModules : Array ModuleName -> Array { path : Path, moduleName : ModuleName, source : String } -> Result Error (Array Found)
-testModules named sources =
+testModules : Array { path : Path, moduleName : ModuleName, source : String } -> Result Error (Array String)
+testModules sources =
     let
         names =
             Array.map (\s -> ModuleName.toString s.moduleName) sources
-
-        namedNames =
-            Array.map ModuleName.toString named
-
-        chosen =
-            if Array.isEmpty named then
-                sources
-
-            else
-                Array.keepIf (\s -> Array.member (ModuleName.toString s.moduleName) namedNames) sources
 
         found source soFar =
             headerOf source
                 |> Result.map
                     (\exports ->
-                        let
-                            module_ =
-                                { name = ModuleName.toString source.moduleName
-                                , tests = exposes "tests" exports || (isOpen exports && not (Array.isEmpty named))
-                                , taskTests = exposes "taskTests" exports
-                                }
-                        in
-                        if module_.tests || module_.taskTests then
-                            Array.pushLast module_ soFar
+                        if exposes "suites" exports then
+                            Array.pushLast (ModuleName.toString source.moduleName) soFar
 
                         else
                             soFar
@@ -234,20 +208,15 @@ testModules named sources =
         Err NameTaken
 
     else
-        when Array.findFirst (\m -> not (Array.member m names)) namedNames is
-            Just missing ->
-                Err (NoSuchModule missing.value)
+        Array.foldl (\source result -> Result.andThen (found source) result) (Ok []) sources
+            |> Result.andThen
+                (\modules ->
+                    if Array.isEmpty modules then
+                        Err NoTests
 
-            Nothing ->
-                Array.foldl (\source result -> Result.andThen (found source) result) (Ok []) chosen
-                    |> Result.andThen
-                        (\modules ->
-                            if Array.isEmpty modules then
-                                Err NoTests
-
-                            else
-                                Ok (Array.sortBy .name modules)
-                        )
+                    else
+                        Ok (Array.sort modules)
+                )
 
 
 headerOf : { path : Path, moduleName : ModuleName, source : String } -> Result Error AST.Exposing
@@ -263,16 +232,6 @@ headerOf source =
 
         Ok header ->
             Ok header.exports
-
-
-isOpen : AST.Exposing -> Bool
-isOpen exposing_ =
-    when exposing_ is
-        AST.Open ->
-            True
-
-        AST.Explicit _ ->
-            False
 
 
 exposes : String -> AST.Exposing -> Bool
@@ -294,78 +253,51 @@ exposes value exposing_ =
                 exposed
 
 
-{-| `GengTest`: each module's tests under a `describe` of the module's name,
-so that two modules' tests may share a description, and the runner's `run`;
-or, when a module has task tests, every module's under `Test.Task` and the
-runner's `runTasks`, a module's `tests` put in with `Test.Task.wrap`.
+{-| `GengTest`: the runner's `runWith`, given the environment, the permission
+`--junit-xml` writes with where the platform has one, and every module's
+suites in the order of the modules' names.
 -}
-mainSource : String -> Array Found -> String
-mainSource runnerModule modules =
+mainSource : Runner -> Array String -> String
+mainSource runner modules =
     let
-        tasks =
-            Array.any .taskTests modules
+        suites =
+            String.join "\n                                ++ " (Array.map (\m -> m ++ ".suites") modules)
 
-        pure m =
-            if tasks then
-                "Test.Task.wrap (Test.describe \"" ++ m.name ++ "\" [ " ++ m.name ++ ".tests ])"
+        permissions =
+            when runner.fileSystem is
+                Just acquire ->
+                    [ "                    { init = " ++ acquire
+                    , "                    , fileSystem = Just"
+                    ]
 
-            else
-                "Test.describe \"" ++ m.name ++ "\" [ " ++ m.name ++ ".tests ]"
-
-        entries =
-            Array.mapAndFlatten
-                (\m ->
-                    (if m.tests then
-                        [ pure m ]
-
-                     else
-                        []
-                    )
-                        ++ (if m.taskTests then
-                                [ "Test.Task.describe \"" ++ m.name ++ "\" [ " ++ m.name ++ ".taskTests ]" ]
-
-                            else
-                                []
-                           )
-                )
-                modules
+                Nothing ->
+                    [ "                    { init = Task.succeed {}" ]
     in
     String.join "\n"
         ([ "module " ++ mainModule ++ " exposing (main)"
          , ""
          , "import Task exposing (Task)"
-         , "import Test"
-         , "import " ++ runnerModule
+         , "import " ++ runner.module_
          ]
-            ++ (if tasks then
-                    [ "import Test.Task" ]
-
-                else
-                    []
-               )
-            ++ Array.map (\m -> "import " ++ m.name) modules
+            ++ Array.map (\m -> "import " ++ m) runner.imports
+            ++ Array.map (\m -> "import " ++ m) modules
             ++ [ ""
                , ""
                , "main : Task Never {}"
                , "main ="
-               , "    "
-                    ++ runnerModule
-                    ++ (if tasks then
-                            ".runTasks"
-
-                        else
-                            ".run"
-                       )
-               , "        ("
-                    ++ (if tasks then
-                            "Test.Task.concat"
-
-                        else
-                            "Test.concat"
-                       )
-               , "            [ " ++ String.join "\n            , " entries
-               , "            ]"
-               , "        )"
+               , "    " ++ runner.environment
+               , "        |> Task.andThen"
+               , "            (\\env ->"
+               , "                " ++ runner.module_ ++ ".runWith env"
+               ]
+            ++ permissions
+            ++ [ "                    , globalSetUp = \\_ -> Task.succeed {}"
+               , "                    , globalTearDown = \\_ -> Task.succeed {}"
+               , "                    , suites ="
+               , "                        \\_ ->"
+               , "                            " ++ suites
+               , "                    }"
+               , "            )"
                , ""
                ]
         )
@@ -400,8 +332,8 @@ startsApplication made =
 
 {-| Run a BEAM build's tests in its application: a node of its own, with the
 build's modules on its path, that starts the application, whose `geng_app`
-starts the tree and then `GengTest.main`, and ends with the run's status
-(D434). An application that does not start ends with status 1 and the reason.
+starts the tree and then `GengTest.main`, given the runner's arguments after
+`-extra`, and ends with the run's status (D434). An application that does not start ends with status 1 and the reason.
 -}
 runApplication :
     { cpPermission : ChildProcess.Permission
@@ -409,6 +341,7 @@ runApplication :
     , ebin : String
     , application : String
     , environment : Dict String String
+    , arguments : Array String
     }
     -> Task Error Int
 runApplication config =
@@ -427,7 +360,7 @@ runApplication config =
             else
                 ChildProcess.MergeWithEnvironmentVariables config.environment
     }
-        |> ChildProcess.spawn config.cpPermission config.erl [ "-noshell", "-pa", config.ebin, "-eval", start ]
+        |> ChildProcess.spawn config.cpPermission config.erl ([ "-noshell", "-pa", config.ebin, "-eval", start, "-extra" ] ++ config.arguments)
         |> Task.mapError CannotStart
         |> Task.andThen ChildProcess.waitForExit
 
@@ -473,12 +406,7 @@ prettifyError error =
         NoTests ->
             Report.create "NO TESTS"
                 Nothing
-                (PP.words "No module of this project exposes a value named `tests` or `taskTests`. Expose a `tests : Test`, or a `taskTests : Test.Task.Test`, from the modules that have tests, or name the modules to run.")
-
-        NoSuchModule name ->
-            Report.create "NO SUCH MODULE"
-                Nothing
-                (PP.words ("You asked me to run the tests of " ++ name ++ ", and this project has no module of that name."))
+                (PP.words "No module of this project exposes a value named `suites`. Expose a `suites : Array Test.Suite` from each module that has tests, by name.")
 
         NameTaken ->
             Report.create "A MODULE HAS THE TEST RUNNER'S NAME"
@@ -489,7 +417,7 @@ prettifyError error =
             Report.create "A MODULE'S HEADER DOES NOT PARSE"
                 Nothing
                 (PP.verticalBlock
-                    [ PP.words ("I read each module's header to find the ones that expose `tests`, and " ++ moduleName ++ "'s does not parse:")
+                    [ PP.words ("I read each module's header to find the ones that expose `suites`, and " ++ moduleName ++ "'s does not parse:")
                     , PP.empty
                     , PP.words message |> PP.indent
                     ]
