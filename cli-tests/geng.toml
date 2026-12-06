@@ -1,0 +1,8 @@
+[application]
+geng = "0.6.0 <= v < 0.7.0"
+runtime = "node"
+source-directories = ["src", "../cli"]
+
+[dependencies]
+
+[sources]

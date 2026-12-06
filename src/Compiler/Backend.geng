@@ -1,0 +1,487 @@
+module Compiler.Backend exposing 
+    ( Command(..)
+    , MakeFlags
+    , MakeOutput(..)
+    , DocsFlags
+    , DocsOutput(..)
+    , PackageValidateFlags
+    , PackageDiffFlags
+    , SourceFile
+    , encodeCommand
+    , run
+    --
+    , UnsupportedPlatform(..)
+    , downloadUrl
+    , download
+    )
+
+
+{-| Functions for working with the Haskell-based Gren compiler backend.
+
+The Gren compiler is currently split into two parts. One part written in Gren, and one
+written in Haskell.
+
+The end goal is to have everything written in Gren, and to have as
+much code as possible shared with the community through `gren-lang/compiler-node` and
+`gren-lang/compiler-common`.
+
+@docs UnsupportedPlatform, downloadUrl, download
+
+@docs Command, MakeFlags, MakeOutput, DocsFlags, DocsOutput, PackageValidateFlags, PackageDiffFlags, SourceFile, encodeCommand, run
+
+-}
+
+
+import Node
+import FileSystem
+import FileSystem.Path as Path exposing (Path)
+import Compiler.PackageName as PackageName exposing (PackageName)
+import Compiler.Platform as Platform exposing (Platform)
+import Compiler.Outline as Outline exposing (Outline)
+import Compiler.ModuleName as ModuleName exposing (ModuleName)
+import SemanticVersion exposing (SemanticVersion)
+import ChildProcess exposing (Shell(..))
+import Json.Encode as Json
+import Dict exposing (Dict)
+import Task exposing (Task)
+import Bytes exposing (Bytes)
+import HttpClient
+import Stream
+
+
+{-| Type used to signal that the given platform isn't supported. Meaning that there doesn't exist
+a pre-built compiler blob.
+-}
+type UnsupportedPlatform
+    = UnsupportedPlatform
+
+
+{-| Construct a URL from which you can download a compiler blob compatible with the given
+platform and cpu architecture.
+-}
+downloadUrl : SemanticVersion -> Node.Platform -> Node.CpuArchitecture -> Result UnsupportedPlatform String
+downloadUrl version platform cpuArch =
+    let
+        maybeFilename =
+            when { platform = platform, cpuArch = cpuArch } is
+                { platform = Node.Win32, cpuArch = Node.X64 } ->
+                    Just "gren.exe"
+                
+                { platform = Node.Darwin, cpuArch = Node.X64 } ->
+                    Just "gren_mac"
+                
+                { platform = Node.Darwin, cpuArch = Node.Arm64 } ->
+                    Just "gren_mac_aarch64"
+                
+                { platform = Node.Linux, cpuArch = Node.X64 } ->
+                    Just "gren_linux"
+
+                { platform = Node.Linux, cpuArch = Node.Arm64 } ->
+                    Just "gren_linux_aarch64"
+
+                _ ->
+                    Nothing
+    in
+    when maybeFilename is
+        Just filename ->
+            Ok <|
+                String.join "/"
+                    [ "https://github.com/gren-lang/compiler/releases/download"
+                    , SemanticVersion.toString version
+                    , filename
+                    ]
+
+        Nothing ->
+            Err UnsupportedPlatform
+
+
+{-| Downlod the compiler blob.
+-}
+download : HttpClient.Permission -> String -> Task HttpClient.Error (HttpClient.Response (Stream.Readable Bytes))
+download permission url =
+    HttpClient.get url
+        |> HttpClient.expectStream
+        |> HttpClient.send permission
+
+
+-- Compiler Commands
+
+
+{-| Commands supported by the compiler blob.
+
+* `Make`: compile a project
+* `Docs`: generate a docs.json file
+* `PackageValide`: check if this package is ready to be deployed
+* `PackageBump`: bump package version to next compatible semantic version
+* `PackageDiff`: calculate the API-difference between this package and another version.
+-}
+type Command
+    = Make MakeFlags
+    | Docs DocsFlags
+    | PackageValidate PackageValidateFlags
+    | PackageBump PackageBumpFlags
+    | PackageDiff PackageDiffFlags
+
+
+{-|-}
+type alias SourceFile =
+    { path : Path
+    , data : String
+    }
+
+
+{-|-}
+type alias MakeFlags =
+    { optimize : Bool
+    , sourcemaps : Bool
+    , output : Maybe MakeOutput
+    , report : Maybe {}
+    , projectPath : Path
+    , entryPoints : Array ModuleName
+    , outline : Outline
+    , rootSources : Dict String SourceFile
+    , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+    }
+
+
+{-|-}
+type MakeOutput
+    = StdOut
+    | DevNull
+    | Html String
+    | Js String
+    | Exe String
+
+
+{-|-}
+type alias DocsFlags =
+    { output : Maybe DocsOutput
+    , report : Maybe {}
+    , projectPath : Path
+    , outline : Outline
+    , rootSources : Dict String SourceFile
+    , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+    }
+
+
+{-| Where `docs` writes. `DocsLookup` is what `geng doc` reads: the project's
+documentation and every dependency's, made never to refuse a gap, as one JSON
+file at the path given (geng-lang `geng-doc.md` §DC16).
+-}
+type DocsOutput
+    = DocsStdOut
+    | DocsDevNull
+    | DocsJson String
+    | DocsLookup String
+
+
+{-|-}
+type alias PackageValidateFlags =
+    { projectPath : Path
+    , knownVersions : Array SemanticVersion
+    , previousVersion :
+        Maybe
+            { outline : Outline
+            , rootSources : Dict String SourceFile
+            , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+            }
+    , currentVersion :
+        { outline : Outline
+        , rootSources : Dict String SourceFile
+        , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+        }
+    }
+
+
+{-|-}
+type alias PackageBumpFlags =
+    { projectPath : Path
+    , knownVersions : Array SemanticVersion
+    , publishedVersion :
+        { outline : Outline
+        , rootSources : Dict String SourceFile
+        , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+        }
+    , currentVersion :
+        { outline : Outline
+        , rootSources : Dict String SourceFile
+        , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+        }
+    }
+
+
+{-|-}
+type alias PackageDiffFlags =
+    { projectPath : Path
+    , firstPackage :
+        { outline : Outline
+        , rootSources : Dict String SourceFile
+        , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+        }
+    , secondPackage :
+        { outline : Outline
+        , rootSources : Dict String SourceFile
+        , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+        }
+    }
+
+
+{-| `environment` is what the caller wants set in the backend's environment on
+top of this process's own, which is how a driver tells the backend something
+the JSON command has no field for. `GENG_STAGE_WRITE` is the one that matters:
+a build for a target whose backend is not in the binary stops at a stage and
+the driver takes it from there, and the stage switches are environment
+variables rather than command fields ("Core.Stage", geng-lang `m2-seam.md`
+§DS5).
+-}
+type alias RunOptions =
+    { useColor : Bool
+    , compilerPath : Path
+    , pathToString : (Path -> String)
+    , environment : Dict String String
+    }
+
+
+{-| Start the compiler backend, connected by its three streams: the caller
+writes the command to its input and reads what it writes. The task completes
+once the backend has started, and [`ChildProcess.waitForExit`](ChildProcess#waitForExit)
+waits for it to finish.
+-}
+run : ChildProcess.Permission -> RunOptions -> Task ChildProcess.SpawnError ChildProcess.Child
+run permission options =
+    let
+        colorEnvVar =
+            if options.useColor then
+                Dict.singleton "FORCE_COLOR" "1"
+            else
+                Dict.singleton "NO_COLOR" "1"
+    in
+    ChildProcess.spawn 
+        permission
+        (options.pathToString options.compilerPath) 
+        []
+        { ( ChildProcess.defaultSpawnOptions ChildProcess.External )
+            | shell = NoShell
+            , environmentVariables = 
+                ChildProcess.MergeWithEnvironmentVariables
+                    (Dict.union options.environment colorEnvVar)
+        }
+
+
+{-| Encode a backend command to JSON. This should be fed to the compiler backend upon
+initialization.
+-}
+encodeCommand : { interactiveSession : Bool, pathToString : Path -> String } -> Command -> Bytes
+encodeCommand options command =
+    command
+        |> commandEncoder options.interactiveSession options.pathToString
+        |> Json.encode 0
+        |> (\jsonStr -> jsonStr ++ "\n")
+        |> Bytes.fromString
+
+
+commandEncoder : Bool -> (Path -> String) -> Command -> Json.Value
+commandEncoder interactive pathToString command =
+    when command is
+        Make flags ->
+            Json.object
+                [ { key = "command", value = Json.string "make" }
+                , { key = "optimize", value = Json.bool flags.optimize }
+                , { key = "sourcemaps", value = Json.bool flags.sourcemaps }
+                , { key = "output", value = maybeEncoder makeOutputEncoder flags.output }
+                , { key = "report-json", value = maybeToBool flags.report }
+                , { key = "project-path", value = Json.string <| pathToString flags.projectPath }
+                , { key = "entry-points", value = Json.array ModuleName.toJson flags.entryPoints }
+                , { key = "project-outline", value = Outline.toJson (chosenVersions flags.dependencies) flags.outline }
+                , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) flags.rootSources }
+                , { key = "dependencies", value = Json.dict identity (depsToJson pathToString) flags.dependencies }
+                ]
+        
+        Docs flags ->
+            Json.object
+                [ { key = "command", value = Json.string "docs" }
+                , { key = "output", value = maybeEncoder docsOutputEncoder flags.output }
+                , { key = "report-json", value = maybeToBool flags.report }
+                , { key = "project-path", value = Json.string <| pathToString flags.projectPath }
+                , { key = "project-outline", value = Outline.toJson (chosenVersions flags.dependencies) flags.outline }
+                , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) flags.rootSources }
+                , { key = "dependencies", value = Json.dict identity (depsToJson pathToString) flags.dependencies }
+                ]
+        
+        PackageValidate flags ->
+            Json.object
+                [ { key = "command", value = Json.string "packageValidate" }
+                , { key = "interactive", value = Json.bool interactive }
+                , { key = "known-versions", value = Json.array SemanticVersion.toJson flags.knownVersions }
+                , { key = "project-path", value = Json.string <| pathToString flags.projectPath }
+                , { key = "current-version"
+                  , value =
+                    Json.object
+                        [ { key = "project-outline", value = Outline.toJson (chosenVersions flags.currentVersion.dependencies) flags.currentVersion.outline }
+                        , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) flags.currentVersion.rootSources }
+                        , { key = "dependencies", value = Json.dict identity (depsToJson pathToString) flags.currentVersion.dependencies }
+                        ]
+                  }
+                , { key = "previous-version"
+                  , value =
+                    maybeEncoder
+                        (\package ->
+                            Json.object
+                                [ { key = "project-outline", value = Outline.toJson (chosenVersions package.dependencies) package.outline }
+                                , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) package.rootSources }
+                                , { key = "dependencies", value = Json.dict identity (depsToJson pathToString) package.dependencies }
+                                ]
+                        )
+                        flags.previousVersion
+                  }
+                ]
+        
+        PackageBump flags ->
+            Json.object
+                [ { key = "command", value = Json.string "packageBump" }
+                , { key = "interactive", value = Json.bool interactive }
+                , { key = "known-versions", value = Json.array SemanticVersion.toJson flags.knownVersions }
+                , { key = "project-path", value = Json.string <| pathToString flags.projectPath }
+                , { key = "current-version"
+                  , value =
+                    Json.object
+                        [ { key = "project-outline", value = Outline.toJson (chosenVersions flags.currentVersion.dependencies) flags.currentVersion.outline }
+                        , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) flags.currentVersion.rootSources }
+                        , { key = "dependencies", value = Json.dict identity (depsToJson pathToString) flags.currentVersion.dependencies }
+                        ]
+                  }
+                , { key = "published-version"
+                  , value =
+                    Json.object
+                        [ { key = "project-outline", value = Outline.toJson (chosenVersions flags.publishedVersion.dependencies) flags.publishedVersion.outline }
+                        , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) flags.publishedVersion.rootSources }
+                        , { key = "dependencies", value = Json.dict identity (depsToJson pathToString) flags.publishedVersion.dependencies }
+                        ]
+                  }
+                ]
+        
+        PackageDiff flags ->
+            Json.object
+                [ { key = "command", value = Json.string "packageDiff" }
+                , { key = "interactive", value = Json.bool interactive }
+                , { key = "project-path", value = Json.string <| pathToString flags.projectPath }
+                , { key = "first-package"
+                  , value =
+                    Json.object
+                        [ { key = "project-outline", value = Outline.toJson (chosenVersions flags.firstPackage.dependencies) flags.firstPackage.outline }
+                        , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) flags.firstPackage.rootSources }
+                        , { key = "dependencies", value = Json.dict identity (depsToJson pathToString) flags.firstPackage.dependencies }
+                        ]
+                  }
+                , { key = "second-package"
+                  , value =
+                    Json.object
+                        [ { key = "project-outline", value = Outline.toJson (chosenVersions flags.secondPackage.dependencies) flags.secondPackage.outline }
+                        , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) flags.secondPackage.rootSources }
+                        , { key = "dependencies", value = Json.dict identity (depsToJson pathToString) flags.secondPackage.dependencies }
+                        ]
+                  }
+                ]
+
+
+{-| The version chosen for each dependency, which is what an application's
+outline lists for the backend.
+-}
+chosenVersions : Dict String { a | outline : Outline.PkgOutline } -> Dict String SemanticVersion
+chosenVersions dependencies =
+    Dict.map (\_ dep -> dep.outline.version) dependencies
+
+
+sourceFileToJson : (Path -> String) -> SourceFile -> Json.Value
+sourceFileToJson pathToString sourceFile =
+    Json.object
+        [ { key = "path", value = Json.string (pathToString sourceFile.path) }
+        , { key = "data", value = Json.string sourceFile.data }
+        ]
+
+
+depsToJson : (Path -> String) -> { path : Path, outline : Outline.PkgOutline, sources : Dict String String } -> Json.Value
+depsToJson pathToString dep =
+    Json.object
+        [ { key = "path", value = Json.string (pathToString dep.path) }
+        , { key = "outline", value = Outline.toJson Dict.empty (Outline.Pkg dep.outline) }
+        , { key = "sources", value = Json.dict identity Json.string dep.sources }
+        ]
+
+
+maybeEncoder : (a -> Json.Value) -> Maybe a -> Json.Value
+maybeEncoder enc maybeVal =
+    when maybeVal is
+        Just val ->
+            enc val
+
+        Nothing ->
+            Json.null
+
+
+maybeToBool : Maybe a -> Json.Value
+maybeToBool maybeVal =
+    when maybeVal is
+        Just val ->
+            Json.bool True
+
+        Nothing ->
+            Json.bool False
+
+
+makeOutputEncoder : MakeOutput -> Json.Value
+makeOutputEncoder output =
+    when output is
+        StdOut -> 
+            Json.object
+                [ { key = "type", value = Json.string "stdout" }
+                ]
+        
+        DevNull ->
+            Json.object
+                [ { key = "type", value = Json.string "null" }
+                ]
+        
+        Html path ->
+            Json.object
+                [ { key = "type", value = Json.string "html" }
+                , { key = "path", value = Json.string path }
+                ]
+        
+        Js path ->
+            Json.object
+                [ { key = "type", value = Json.string "js" }
+                , { key = "path", value = Json.string path }
+                ]
+        
+        Exe path ->
+            Json.object
+                [ { key = "type", value = Json.string "exe" }
+                , { key = "path", value = Json.string path }
+                ]
+
+
+docsOutputEncoder : DocsOutput -> Json.Value
+docsOutputEncoder output =
+    when output is
+        DocsStdOut -> 
+            Json.object
+                [ { key = "type", value = Json.string "stdout" }
+                ]
+        
+        DocsDevNull ->
+            Json.object
+                [ { key = "type", value = Json.string "null" }
+                ]
+        
+        DocsJson path ->
+            Json.object
+                [ { key = "type", value = Json.string "json" }
+                , { key = "path", value = Json.string path }
+                ]
+
+        DocsLookup path ->
+            Json.object
+                [ { key = "type", value = Json.string "lookup" }
+                , { key = "path", value = Json.string path }
+                ]
