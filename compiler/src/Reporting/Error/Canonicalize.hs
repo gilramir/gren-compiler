@@ -127,6 +127,11 @@ data Error
   | ImportOpenClass A.Region Name.Name
   | ImportMethodByName A.Region Name.Name Name.Name
   | ImportExposingNotFound A.Region ModuleName.Canonical Name.Name [Name.Name]
+  | -- | A written @import X exposing (..)@, with its alias and the names the
+    -- module uses from it unqualified (geng-lang @releasing.md@ Dnene121).
+    ImportExposesEverything A.Region Name.Name (Maybe Name.Name) [String]
+  | -- | A written @module X exposing (..)@, with everything it declares.
+    ModuleExposesEverything A.Region Name.Name [String]
   | NotFoundVar A.Region (Maybe Name.Name) Name.Name PossibleNames
   | NotFoundClass A.Region (Maybe Name.Name) Name.Name PossibleNames
   | NotFoundType A.Region (Maybe Name.Name) Name.Name PossibleNames
@@ -1251,6 +1256,44 @@ toReport source err =
               "I could not find a `" <> Name.toChars name <> "` module to import!",
             mempty
           )
+    ImportExposesEverything region name maybeAlias names ->
+      let prefix = Name.toChars (maybe name id maybeAlias)
+          asPart = maybe [] (\a -> ["as", Name.toChars a]) maybeAlias
+          suggestion =
+            if null names
+              then ["import", Name.toChars name] ++ asPart
+              else ["import", Name.toChars name] ++ asPart ++ ["exposing"] ++ listed names
+       in Report.Report "EXPOSING EVERYTHING" region [] $
+            Code.toSnippet
+              source
+              region
+              Nothing
+              ( D.reflow $
+                  "This import exposes everything `" <> Name.toChars name <> "` exposes, and an import names what it uses:",
+                D.stack
+                  [ D.reflow $
+                      if null names
+                        then "Nothing this module writes without `" <> prefix <> ".` in front needs this import to expose it, so the import is:"
+                        else "These are the names this module uses from it without `" <> prefix <> ".` in front, so the import is:",
+                    D.indent 4 (D.fillSep (map D.fromChars suggestion)),
+                    D.toSimpleNote
+                      "Naming them says where each name comes from, and a new name in the other module cannot take the place of one of yours."
+                  ]
+              )
+    ModuleExposesEverything region name names ->
+      Report.Report "EXPOSING EVERYTHING" region [] $
+        Code.toSnippet
+          source
+          region
+          Nothing
+          ( D.reflow "This module exposes everything it declares, and a module names what it exposes:",
+            D.stack
+              [ D.reflow "This is everything it declares, so the header that exposes the same is:",
+                D.indent 4 (D.fillSep (map D.fromChars (["module", Name.toChars name, "exposing"] ++ listed names))),
+                D.toSimpleNote
+                  "Keep the names other modules use. What a module exposes is its interface, and a helper left out of it can change without breaking them."
+              ]
+          )
     ImportOpenAlias region name ->
       Report.Report "BAD IMPORT" region [] $
         Code.toSnippet
@@ -2270,3 +2313,12 @@ measureRuleText rule =
       "A measure's body is one `when` over its argument whose every branch is a refinement's term, or such a term over the argument itself: an `Int`, `True`, `False`, a name the pattern binds or its field, a measure applied to one, `not`, and the arithmetic and comparisons a refinement may use."
     MeasureRecursion ->
       "A measure may not call itself yet: a recursive measure, a tree's size, is a later step."
+
+-- | An exposing list as words to fill a line with: @(a,@ @b,@ @C(..))@.
+listed :: [String] -> [String]
+listed names =
+  case names of
+    [] -> ["()"]
+    [only] -> ["(" ++ only ++ ")"]
+    first : rest ->
+      ("(" ++ first ++ ",") : map (++ ",") (init rest) ++ [last rest ++ ")"]

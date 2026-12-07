@@ -4,6 +4,9 @@
 
 module Canonicalize.Environment.Foreign
   ( createInitialEnv,
+    Need (..),
+    Lookup (..),
+    needFor,
   )
 where
 
@@ -300,3 +303,51 @@ checkForCtorMistake givenName types =
             tipeName : matches
           Env.Ambiguous _ _ ->
             matches
+
+-- NEEDS
+
+-- | What an import's exposing list has to name for its module to write
+-- @name@ without a qualifier: a value, a type with or without its variants,
+-- a class (whose methods come with it, D121) or an operator. The refusal of
+-- @import X exposing (..)@ builds its suggested list from these (geng-lang
+-- @releasing.md@ Dnene121).
+data Need
+  = NeedType Name.Name
+  | NeedTypeOpen Name.Name
+  | NeedClass Name.Name
+  | NeedValue Name.Name
+  | NeedOp Name.Name
+  deriving (Eq, Ord)
+
+-- | Which lookup failed to find the name.
+data Lookup = LookVar | LookType | LookVariant | LookClass | LookBinop
+
+-- | The 'Need' that makes the interface's @name@ visible to a lookup of this
+-- kind, or 'Nothing' when the interface does not expose such a name.
+needFor :: I.Interface -> Lookup -> Name.Name -> Maybe Need
+needFor (I.Interface _ defs unions aliases binops iClasses _ _ _) look name =
+  let publicUnions = Map.mapMaybe I.toPublicUnion unions
+      publicAliases = Map.mapMaybe I.toPublicAlias aliases
+      classes = Map.mapMaybe I.toPublicClass iClasses
+      ctorOwner =
+        case [t | (t, Can.Union _ ctors _ _) <- Map.toList publicUnions, any (\(Can.Ctor c _ _ _) -> c == name) ctors] of
+          t : _ -> Just (NeedTypeOpen t)
+          [] -> Nothing
+      recordAlias =
+        if Map.member name publicAliases then Just (NeedType name) else Nothing
+      orElse a b = maybe b Just a
+   in case look of
+        LookVar ->
+          if Map.member name defs
+            then Just (NeedValue name)
+            else (NeedClass <$> classOf name classes) `orElse` ctorOwner `orElse` recordAlias
+        LookVariant ->
+          ctorOwner `orElse` recordAlias
+        LookType ->
+          if Map.member name publicUnions || Map.member name publicAliases
+            then Just (NeedType name)
+            else Nothing
+        LookClass ->
+          if Map.member name classes then Just (NeedClass name) else Nothing
+        LookBinop ->
+          if Map.member name binops then Just (NeedOp name) else Nothing

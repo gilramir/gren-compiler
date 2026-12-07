@@ -28,7 +28,7 @@ import AST.Canonical qualified as Can
 import AST.Source qualified as Src
 import Compile qualified
 import Control.Concurrent (forkIO)
-import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, readMVar, takeMVar)
+import Control.Concurrent.MVar (MVar, newEmptyMVar, newMVar, putMVar, readMVar, takeMVar, withMVar)
 import Control.Monad (liftM2, liftM4)
 import Core.AST qualified as Core
 import Core.Target qualified as Target
@@ -72,6 +72,7 @@ import Reporting.Exit qualified as Exit
 import Reporting.Task qualified as Task
 import System.Environment qualified as Env
 import System.IO qualified as IO
+import System.IO.Unsafe (unsafePerformIO)
 
 -- DETAILS
 
@@ -972,7 +973,18 @@ reportDepError pkg name bytes err =
         return ()
       Just _ ->
         let path = Pkg.toChars pkg ++ "/" ++ ModuleName.toChars name
-         in D.toAnsi IO.stderr (E.toDoc "." (E.Module name path bytes err) [])
+         in withMVar depErrorLock $ \_ ->
+              do
+                D.toAnsi IO.stderr (E.toDoc "." (E.Module name path bytes err) [])
+                IO.hFlush IO.stderr
+
+-- | One report at a time. A package's modules compile in parallel, and two
+-- that failed together printed word by word over each other (geng-lang
+-- @releasing.md@ §RL18.5).
+{-# NOINLINE depErrorLock #-}
+depErrorLock :: MVar ()
+depErrorLock =
+  unsafePerformIO (newMVar ())
 
 getInterface :: Result -> Maybe I.Interface
 getInterface result =

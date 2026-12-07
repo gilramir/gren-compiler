@@ -229,8 +229,7 @@ what each operation costs.
 
 - No user-defined operators; the compiler defines them all.
 - An `exposing` list names what it exposes or brings in. `exposing (..)` is
-  not refused yet, and a later compiler will refuse it
-  (`geng help hint imports`).
+  refused, with the list to write instead (`geng help hint imports`).
 - Arguments, fields and array elements are evaluated left to right.
 - There is no REPL.
 

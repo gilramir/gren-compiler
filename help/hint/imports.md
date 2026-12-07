@@ -48,16 +48,17 @@ Do not write `exposing (..)` on an import. With it, the names in your module
 depend on the version of a dependency: a package adding a function in a minor
 release can make a name of yours ambiguous and break your build without you
 or its author doing anything wrong. Geng's rule is that an import names what
-it brings in; this compiler does not refuse `exposing (..)` yet, and a later
-one will. `exposing (Type(..))` stays allowed, since a type's constructors
-change only in a major release:
+it brings in, and the compiler refuses `exposing (..)` with the list of names
+the module uses from it. `exposing (Type(..))` stays allowed, since a type's
+constructors change only in a major release:
 
 ```geng
 import Maybe exposing (Maybe(..))
 ```
 
 A module's own header lists what it exposes too, by the same rule:
-`module Main exposing (main)`, not `module Main exposing (..)`.
+`module Main exposing (main)`, not `module Main exposing (..)`, which is
+refused with everything the module declares.
 
 ## Names that are not found
 

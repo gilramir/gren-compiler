@@ -33,6 +33,7 @@ import Data.Map qualified as Map
 import Data.Set qualified as Set
 import Data.Maybe qualified as Maybe
 import Data.Name qualified as Name
+import Data.OneOrMore qualified as OneOrMore
 import Gren.Interface qualified as I
 import Gren.ModuleName qualified as ModuleName
 import Gren.Package qualified as Pkg
@@ -51,7 +52,149 @@ type Result i w a =
 -- MODULES
 
 canonicalize :: Pkg.Name -> Map.Map ModuleName.Raw I.Interface -> Src.Module -> Result i [W.Warning] Can.Module
-canonicalize pkg ifaces modul@(Src.Module _ exports docs imports valuesWithSourceOrder classes instances unions _ (_, binops) _ _ capabilities inlines affines measuresWithSource candidates) =
+canonicalize pkg ifaces modul =
+  case exposingEverything pkg ifaces modul of
+    [] ->
+      canonicalizeBody Set.empty pkg ifaces modul
+    e : es ->
+      List.foldl' (\acc err -> acc <* Result.throw err) (Result.throw e) es
+
+-- EXPOSING EVERYTHING
+
+-- | The refusals of a written @exposing (..)@, on the module's header and on
+-- each import (geng-lang @releasing.md@ Dnene121, @syntax.md@ S6, S7).
+--
+-- The implicit imports are 'Src.Open' too, @Basics@ among them, and so is a
+-- module with no header: neither was written, so neither is refused. A
+-- written import is told apart by its exposing comments, which only the
+-- parser fills in, and a written header by its name.
+exposingEverything :: Pkg.Name -> Map.Map ModuleName.Raw I.Interface -> Src.Module -> [Error.Error]
+exposingEverything pkg ifaces modul =
+  let header =
+        case (Src._name modul, Src._exports modul) of
+          (Just (A.At _ name), A.At region Src.Open) ->
+            [Error.ModuleExposesEverything region name (declaredNames modul)]
+          _ ->
+            []
+      imports =
+        [ openImportError pkg ifaces modul imp
+        | (_, imp@(Src.Import _ _ Src.Open (Just _) _)) <- Src._imports modul
+        ]
+   in header ++ imports
+
+-- | Everything the module declares, as an exposing list would name it: its
+-- types and classes in the order written, its values in the order written,
+-- then its operators. This is what @exposing (..)@ exposed.
+declaredNames :: Src.Module -> [String]
+declaredNames modul =
+  let types =
+        List.sortOn fst $
+          [(order, Name.toChars n ++ "(..)") | (order, A.At _ (Src.Union (A.At _ n) _ _ _ _)) <- Src._unions modul]
+            ++ [(order, Name.toChars n) | (order, A.At _ (Src.Alias (A.At _ n) _ _)) <- Src._aliases modul]
+            ++ [(order, Name.toChars n) | (order, A.At _ (Src.Class (A.At _ n) _ _ _)) <- Src._classes modul]
+      values =
+        List.sortOn fst [(order, Name.toChars n) | (order, A.At _ (Src.Value (A.At _ n) _ _ _ _)) <- Src._values modul]
+      ops =
+        ["(" ++ Name.toChars op ++ ")" | A.At _ (Src.Infix op _ _ _) <- snd (Src._binops modul)]
+   in map snd types ++ map snd values ++ ops
+
+-- | The refusal of one written @import X exposing (..)@, with the list the
+-- module needs in its place.
+--
+-- The list is found by asking the canonicalizer: the module is canonicalized
+-- again with this import exposing only what has been found so far, and each
+-- name it then cannot find, unqualified, that the import's interface does
+-- expose is one the module uses. A failed lookup can stop an expression's
+-- canonicalization before later names in it are looked up, so this repeats
+-- until no new name turns up. It costs nothing on a module that compiles,
+-- since it runs only on the way to an error.
+openImportError :: Pkg.Name -> Map.Map ModuleName.Raw I.Interface -> Src.Module -> Src.Import -> Error.Error
+openImportError pkg ifaces modul (Src.Import (A.At region name) maybeAlias _ _ _) =
+  let alias = fmap fst maybeAlias
+   in case Map.lookup name ifaces of
+        Nothing ->
+          Error.ImportExposesEverything region name alias []
+        Just iface ->
+          Error.ImportExposesEverything region name alias (renderNeeds (settle iface Set.empty (0 :: Int)))
+  where
+    -- A value shadows a method of the same name, so a module could use the
+    -- import's @append@ where @Basics@' @Appendable@ has one too. Closed, the
+    -- import's would give way to the method without a word, and the list would
+    -- leave out a name the module uses (core's @Test.Array@ did, and its
+    -- @pushLast@ test turned around). So those methods are hidden as well, and
+    -- a use falls through to "not found". Every other clash is ambiguous, so
+    -- this is the only name that could change its meaning quietly.
+    settle iface@(I.Interface _ defs _ _ _ _ _ _ _) needs rounds =
+      let closed = modul {Src._imports = map (close needs) (Src._imports modul)}
+          found =
+            case snd (Result.run (canonicalizeBody (Map.keysSet defs) pkg ifaces closed)) of
+              Left errors -> Set.fromList (Maybe.mapMaybe (needOf iface) (OneOrMore.destruct (:) errors))
+              Right _ -> Set.empty
+       in if Set.isSubsetOf found needs || rounds >= 64
+            then needs
+            else settle iface (Set.union needs found) (rounds + 1)
+
+    close needs entry@(comments, Src.Import (A.At r n) a Src.Open exposingComments@(Just _) ic) =
+      if n == name
+        then (comments, Src.Import (A.At r n) a (Src.Explicit (toExposed needs)) exposingComments ic)
+        else entry
+    close _ entry =
+      entry
+
+    needOf iface err =
+      case err of
+        Error.NotFoundVar _ Nothing n _ -> Foreign.needFor iface Foreign.LookVar n
+        Error.NotFoundType _ Nothing n _ -> Foreign.needFor iface Foreign.LookType n
+        Error.NotFoundVariant _ Nothing n _ -> Foreign.needFor iface Foreign.LookVariant n
+        Error.NotFoundClass _ Nothing n _ -> Foreign.needFor iface Foreign.LookClass n
+        Error.NotFoundBinop _ n _ -> Foreign.needFor iface Foreign.LookBinop n
+        _ -> Nothing
+
+-- | A type whose variants are needed is named with @(..)@, and then not
+-- again without it.
+settledNeeds :: Set.Set Foreign.Need -> [Foreign.Need]
+settledNeeds needs =
+  [ need
+  | need <- Set.toList needs,
+    case need of
+      Foreign.NeedType t -> not (Set.member (Foreign.NeedTypeOpen t) needs)
+      _ -> True
+  ]
+
+toExposed :: Set.Set Foreign.Need -> [Src.Exposed]
+toExposed needs =
+  map
+    ( \need ->
+        case need of
+          Foreign.NeedValue n -> Src.Lower (A.At A.zero n)
+          Foreign.NeedType n -> Src.Upper (A.At A.zero n) Src.Private
+          Foreign.NeedTypeOpen n -> Src.Upper (A.At A.zero n) (Src.Public A.zero)
+          Foreign.NeedClass n -> Src.Upper (A.At A.zero n) Src.Private
+          Foreign.NeedOp n -> Src.Operator A.zero n
+    )
+    (settledNeeds needs)
+
+-- | In the order @geng fmt@ puts an import's exposing list in, by character:
+-- operators, then types and classes, then values. A suggestion copied in is
+-- then already formatted.
+renderNeeds :: Set.Set Foreign.Need -> [String]
+renderNeeds needs =
+  List.sort $
+    map
+      ( \need ->
+          case need of
+            Foreign.NeedType n -> Name.toChars n
+            Foreign.NeedTypeOpen n -> Name.toChars n ++ "(..)"
+            Foreign.NeedClass n -> Name.toChars n
+            Foreign.NeedValue n -> Name.toChars n
+            Foreign.NeedOp n -> "(" ++ Name.toChars n ++ ")"
+      )
+      (settledNeeds needs)
+
+-- | The module's canonicalization. @hiddenMethods@ are left out of the methods
+-- in scope, which only 'openImportError' asks for.
+canonicalizeBody :: Set.Set Name.Name -> Pkg.Name -> Map.Map ModuleName.Raw I.Interface -> Src.Module -> Result i [W.Warning] Can.Module
+canonicalizeBody hiddenMethods pkg ifaces modul@(Src.Module _ exports docs imports valuesWithSourceOrder classes instances unions _ (_, binops) _ _ capabilities inlines affines measuresWithSource candidates) =
   do
     checkClassesAreFirstParty pkg (fmap snd classes)
     checkInlinesAreCore pkg inlines
@@ -64,6 +207,7 @@ canonicalize pkg ifaces modul@(Src.Module _ exports docs imports valuesWithSourc
     (env, cunions, caliases, cclasses, (ctorRefinements, ctorElements)) <-
       Local.add modul
         . withOwnMeasures home measures values
+        . (\e -> e {Env._methods = Map.withoutKeys (Env._methods e) hiddenMethods})
         =<< Foreign.createInitialEnv home ifaces (fmap snd imports)
 
     -- Each `meant`'s mark comes up the warning channel (geng-lang
