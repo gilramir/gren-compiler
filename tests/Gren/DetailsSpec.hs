@@ -4,6 +4,7 @@ module Gren.DetailsSpec (spec) where
 
 import Data.ByteString.Char8 qualified as BS
 import Data.Map qualified as Map
+import Data.Set qualified as Set
 import Data.Name qualified as Name
 import Gren.Details qualified as Details
 import Gren.Licenses qualified as Licenses
@@ -18,7 +19,7 @@ spec :: Spec
 spec = do
   describe "A package's artifact fingerprint (D101, D911)" $ do
     let fingerprint exposed platform =
-          let outline = Outline.Pkg (Outline.PkgOutline Pkg.core (Json.fromChars "s") Licenses.bsd3 V.one exposed Map.empty (Json.fromChars "0.1.0 <= v") platform Nothing)
+          let outline = Outline.Pkg (Outline.PkgOutline Pkg.core (Json.fromChars "s") Licenses.bsd3 V.one exposed Map.empty (Json.fromChars "0.1.0 <= v") platform (Outline.Implied "any" Set.empty))
               sources = Map.fromList [(Name.fromChars "A", BS.pack "module A"), (Name.fromChars "B", BS.pack "module B")]
            in Details.packageFingerprints (Map.singleton Pkg.core (Details.Dependency outline sources False)) Map.! Pkg.core
         a = Name.fromChars "A"

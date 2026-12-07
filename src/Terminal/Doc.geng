@@ -1332,7 +1332,7 @@ search style packages word =
 
         _ ->
             if Array.isEmpty matches then
-                { output = "No module or name contains \"" ++ word ++ "\".\n", status = 1 }
+                { output = "No module or name contains \"" ++ word ++ "\"." ++ unread packages ++ "\n", status = 1 }
 
             else
                 { output =
@@ -1385,6 +1385,16 @@ ambiguous style name found =
             }
 
 
+{-| What a lookup or a search that found nothing adds for each package whose
+documentation could not be read, since it was not searched: without it, a
+package whose cache does not decode looks like one with nothing in it. -}
+unread : Array Package -> String
+unread packages =
+    packages
+        |> Array.mapAndKeepJust (\p -> p.problem |> Maybe.map (\why -> " The documentation of " ++ p.name ++ " " ++ p.version ++ " could not be read, so it was not searched: " ++ why ++ "."))
+        |> String.join ""
+
+
 notFound : Style -> { direct : Array String, inProject : Bool } -> Array Package -> String -> Answer
 notFound style scope packages name =
     let
@@ -1392,11 +1402,13 @@ notFound style scope packages name =
             String.split "." name |> Array.last |> Maybe.withDefault name
 
         why =
-            if scope.inProject then
+            (if scope.inProject then
                 "No package this project can reach has a module or name " ++ name ++ "."
 
-            else
+             else
                 "core has no module or name " ++ name ++ ". " ++ noProject
+            )
+                ++ unread packages
     in
     when style is
         Json ->

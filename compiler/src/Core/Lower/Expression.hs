@@ -1384,7 +1384,15 @@ substitute bindings tipe =
     Core.TFun args result ->
       Core.TFun (map (substitute bindings) args) (substitute bindings result)
     Core.TRecord fields ext ->
-      Core.TRecord [(name, substitute bindings t) | (name, t) <- fields] ext
+      let substituted = [(name, substitute bindings t) | (name, t) <- fields]
+       in case (Core.recordAlias tipe, ext) of
+            -- A closed record keeps the alias it was written as, so that a
+            -- constructor's argument bound by a pattern is still of that
+            -- alias, and the refinement checker knows its invariant there
+            -- as it does of an argument (geng-lang m4-refine-t1.md TO31,
+            -- Dnene67; the ohnotype wishlist's item 10).
+            (Just alias, Nothing) -> Core.namedRecord alias substituted
+            _ -> Core.TRecord substituted ext
     Core.TForall vars constraints body ->
       -- Not produced by this pass, but a substitution that ignored shadowing
       -- would be a trap for whoever adds one.

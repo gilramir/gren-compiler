@@ -329,6 +329,7 @@ Test-Suite gren-tests
         Generate.JavaScript.LiteralSpec
         Gren.DetailsSpec
         Gren.PackageSpec
+        Json.DecodeSpec
         Generate.VLQSpec
         Nitpick.PatternMatchesSpec
         Nitpick.PatternUsefulnessSpec

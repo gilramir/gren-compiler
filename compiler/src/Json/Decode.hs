@@ -147,7 +147,15 @@ customString parser toBadEnd =
   Decoder $ \(A.At region ast) ok err ->
     case ast of
       String snippet ->
-        case P.fromSnippet parser toBadEnd snippet of
+        -- A string's contents are parsed as a text of their own, from row 1
+        -- and column 1, not from where the string sits in the JSON. The
+        -- parser's rows and columns are 16 bits, and the JSON a dependency's
+        -- documentation is cached as is one line of hundreds of kilobytes,
+        -- so a type string with a token at column 65,536 had it at column 0
+        -- once the column wrapped, where no token may start, and the type did
+        -- not parse (geng-lang geng-doc.md §DC16; found when `core`'s
+        -- documentation grew; tests/Json/DecodeSpec.hs).
+        case P.fromSnippet parser toBadEnd snippet {P._offRow = 1, P._offCol = 1} of
           Right a -> ok a
           Left x -> err (Failure region x)
       _ ->
