@@ -997,7 +997,13 @@ function _TaskPrim_always(task) {
 // `makeAnswer` is called once per run, not once per task value: a `Task` is a
 // value and may be run twice, so the counting a `concurrent` does cannot live
 // out here.
-function _TaskPrim_scope(tasks, makeAnswer) {
+//
+// `isRace` makes each child able to commit the scope (Dnene122, geng-lang
+// releasing.md §RL19): a child that steps a reader's own answer has taken
+// something, and its siblings are cancelled then, so that none is killed
+// later holding what it took. What their cancellations leave to do, release
+// handlers, waits for the settle, which is when it ran before.
+function _TaskPrim_scope(tasks, makeAnswer, isRace) {
   return _TaskPrim_binding(function (callback) {
     const answer = makeAnswer();
     let procs;
@@ -1005,12 +1011,17 @@ function _TaskPrim_scope(tasks, makeAnswer) {
     // any more because this task was itself cancelled.
     let settled = false;
     let abandoned = false;
+    // A child has taken something, and its siblings are cancelled; `left`
+    // is what their cancellations left to do.
+    let committed = false;
+    let left = [];
 
     // Cancel every task and hand back what those cancellations have left to
     // do. Killing a process that already finished takes nothing and returns
     // nothing, so this is also how the successful siblings are disposed of.
     function cancelAll() {
-      const steps = [];
+      const steps = left;
+      left = [];
       for (let i = 0; i < procs.length; i++) {
         const pending = _TaskPrim_rawKill(procs[i]);
         if (pending) {
@@ -1018,6 +1029,21 @@ function _TaskPrim_scope(tasks, makeAnswer) {
         }
       }
       return _TaskPrim_inOrder(steps);
+    }
+
+    function commit(winner) {
+      if (committed || settled || abandoned) {
+        return;
+      }
+      committed = true;
+      for (let i = 0; i < procs.length; i++) {
+        if (procs[i] !== winner) {
+          const pending = _TaskPrim_rawKill(procs[i]);
+          if (pending) {
+            left.push(_TaskPrim_always(pending));
+          }
+        }
+      }
     }
 
     // The first failure cancels the siblings — and this task does not answer
@@ -1041,6 +1067,9 @@ function _TaskPrim_scope(tasks, makeAnswer) {
         _TaskPrim_andThen(function (_) {
             if (!abandoned) {
               callback(outcome);
+            } else if (outcome.giveBack) {
+              // Nobody takes the answer, so what it carries goes back.
+              outcome.giveBack();
             }
             return _TaskPrim_succeed({});
           },
@@ -1051,8 +1080,12 @@ function _TaskPrim_scope(tasks, makeAnswer) {
 
     procs = tasks.map((task, i) => {
       function onSuccess(res) {
+        // What the child holds of a reader's answer it did only pure work
+        // after, which a race's answer carries on (Dnene122).
+        const held = _TaskPrim_current.held;
+        _TaskPrim_current.held = null;
         // Null means "not yet": a `concurrent` still waiting on a sibling.
-        const outcome = answer(i, res);
+        const outcome = answer(i, res, held);
         if (outcome) {
           settle(outcome);
         }
@@ -1062,7 +1095,11 @@ function _TaskPrim_scope(tasks, makeAnswer) {
       }
       const success = _TaskPrim_andThen(onSuccess, task);
       const handled = _TaskPrim_onError(onError, success);
-      return _TaskPrim_rawSpawn(handled);
+      const proc = _TaskPrim_rawSpawn(handled);
+      if (isRace) {
+        proc.commit = commit;
+      }
+      return proc;
     });
 
     // Cancelled from outside: no answer is owed any more, but the children
@@ -1095,12 +1132,24 @@ function _TaskPrim_concurrent(tasks) {
 // fails, so a `race` that waited for a success could never time out. The first
 // task is apart from the rest, as in `Task.race` (D110), so there is always at
 // least one and this always has an answer to give.
+//
+// Dnene122: a child that steps a reader's answer commits the race (see
+// `_TaskPrim_scope`), and a child that answers with only pure work after a
+// reader's answer has its give-back carried on in the race's answer, so a race
+// killed before its answer is stepped hands the item back too. A carried
+// answer gives back but does not commit the race around it: a commit is the
+// race's directly around the read.
 function _TaskPrim_race(first, rest) {
   return _TaskPrim_scope([first].concat(_Arr_flat(rest)), function () {
-    return function (i, res) {
-      return _TaskPrim_succeed(res);
+    return function (i, res, held) {
+      var node = _TaskPrim_succeed(res);
+      if (held) {
+        node.giveBack = held;
+        node.carried = true;
+      }
+      return node;
     };
-  });
+  }, true);
 }
 
 // D477 (geng-lang m2-beam-toptier.md §TT46): `Task.map` is a primitive, which
@@ -1152,6 +1201,10 @@ function _TaskPrim_rawSpawn(task) {
     wait: null,
     cancel: null,
     context: _TaskPrim_current ? _TaskPrim_current.context : [],
+    // The give-back of the reader's answer this process last stepped, until
+    // it next waits (Dnene122), and the race it is a branch of, to commit.
+    held: null,
+    commit: null,
   };
 
   _TaskPrim_enqueue(proc);
@@ -1363,9 +1416,15 @@ function _TaskPrim_stepIn(proc) {
     if (rootTag === 0 || rootTag === 1) {
       // A `Source` answer is read from here on, so a kill from inside the
       // continuation below, which a race's reader reaches by winning, must not
-      // give it back as well (D377).
+      // give it back as well (D377). The process holds it instead, for a race
+      // to carry while only pure work follows, and a reader's own answer
+      // commits the race this process is a branch of (Dnene122).
       if (proc.root.giveBack) {
+        proc.held = proc.root.giveBack;
         proc.root.giveBack = null;
+        if (proc.commit && !proc.root.carried) {
+          proc.commit(proc);
+        }
       }
       while (proc.stack && proc.stack.$ !== rootTag) {
         // A release frame matches neither tag, so it is reached on both, which
@@ -1392,6 +1451,7 @@ function _TaskPrim_stepIn(proc) {
       // Without that, a killed process ran on once an operation with no
       // cancel function finished, and unwound into release frames its kill
       // had already emptied (m1b-source.md §SO22.3).
+      proc.held = null;
       var wait = {};
       proc.wait = wait;
       proc.cancel = null;
