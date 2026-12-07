@@ -139,9 +139,9 @@ lookupDocs target root outline sources dependencies details =
             _ -> Json.null
         dependency (pkg, bytes) =
           case (Map.lookup pkg dependencies, D.fromByteString Docs.decoder bytes) of
-            (Just (Details.Dependency (Outline.Pkg o) _), Right docs) ->
+            (Just (Details.Dependency (Outline.Pkg o) _ _), Right docs) ->
               Just (packageEntry o [("modules", Docs.encode (Docs.withTargets pkg cores docs))])
-            (Just (Details.Dependency (Outline.Pkg o) _), Left problem) ->
+            (Just (Details.Dependency (Outline.Pkg o) _ _), Left problem) ->
               Just (packageEntry o [("problem", Json.chars (decodeProblem problem))])
             _ ->
               Nothing

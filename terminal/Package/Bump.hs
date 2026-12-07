@@ -9,6 +9,7 @@ where
 
 import Build qualified
 import Command qualified
+import Core.AST qualified as Core
 import Data.List qualified as List
 import Data.Map (Map)
 import Data.NonEmptyList qualified as NE
@@ -17,9 +18,11 @@ import Deps.Refinements qualified as Refinements
 import Deps.Package qualified as Package
 import Gren.Details qualified as Details
 import Gren.Magnitude qualified as M
+import Gren.ModuleName qualified as ModuleName
 import Gren.Outline qualified as Outline
 import Gren.Package qualified as Pkg
 import Gren.Version qualified as V
+import Nitpick.Debug qualified as Nitpick
 import Reporting qualified
 import Reporting.Doc ((<+>))
 import Reporting.Doc qualified as D
@@ -72,6 +75,11 @@ suggestVersion :: Flags -> Outline.PkgOutline -> Outline.PkgOutline -> Task.Task
 suggestVersion flags@(Flags _ root _ (Command.ProjectInfo _ currentSources currentDeps) (Command.ProjectInfo _ publishedSources publishedDeps)) currentOutline@(Outline.PkgOutline _ _ _ vsn _ _ _ _ _) publishedOutline =
   do
     new <- generateDocs root currentOutline currentSources currentDeps
+    -- The version about to be tagged may not call @Debug@ (geng-lang
+    -- Dnene102); the published one is not asked, it is already out.
+    case [ModuleName._module (Core._moduleName core) | core <- versionCores new, Nitpick.hasDebugUses core] of
+      [] -> return ()
+      m : ms -> Task.throw (Exit.BumpDebugUses m ms)
     old <- generateDocs root publishedOutline publishedSources publishedDeps
     outcome <- Task.io $ Refinements.decide True old new
     case outcome of
@@ -117,6 +125,10 @@ generateDocs root outline@(Outline.PkgOutline _ _ _ _ exposed _ _ _ _) sources s
       e : es ->
         (\(docs, cores) -> Refinements.Version docs cores details)
           <$> Task.eio Exit.BumpBadBuild (Build.fromExposed Reporting.silent root details sources Build.KeepDocsAndCore (NE.List e es))
+
+versionCores :: Refinements.Version -> [Core.Module]
+versionCores (Refinements.Version _ cores _) =
+  cores
 
 -- CHANGE VERSION
 

@@ -140,7 +140,7 @@ type alias MakeFlags =
     , entryPoints : Array ModuleName
     , outline : Outline
     , rootSources : Dict String SourceFile
-    , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+    , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String, local : Bool }
     }
 
 
@@ -160,7 +160,7 @@ type alias DocsFlags =
     , projectPath : Path
     , outline : Outline
     , rootSources : Dict String SourceFile
-    , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+    , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String, local : Bool }
     }
 
 
@@ -183,12 +183,12 @@ type alias PackageValidateFlags =
         Maybe
             { outline : Outline
             , rootSources : Dict String SourceFile
-            , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+            , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String, local : Bool }
             }
     , currentVersion :
         { outline : Outline
         , rootSources : Dict String SourceFile
-        , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+        , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String, local : Bool }
         }
     }
 
@@ -200,12 +200,12 @@ type alias PackageBumpFlags =
     , publishedVersion :
         { outline : Outline
         , rootSources : Dict String SourceFile
-        , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+        , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String, local : Bool }
         }
     , currentVersion :
         { outline : Outline
         , rootSources : Dict String SourceFile
-        , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+        , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String, local : Bool }
         }
     }
 
@@ -216,12 +216,12 @@ type alias PackageDiffFlags =
     , firstPackage :
         { outline : Outline
         , rootSources : Dict String SourceFile
-        , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+        , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String, local : Bool }
         }
     , secondPackage :
         { outline : Outline
         , rootSources : Dict String SourceFile
-        , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+        , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String, local : Bool }
         }
     }
 
@@ -400,12 +400,13 @@ sourceFileToJson pathToString sourceFile =
         ]
 
 
-depsToJson : (Path -> String) -> { path : Path, outline : Outline.PkgOutline, sources : Dict String String } -> Json.Value
+depsToJson : (Path -> String) -> { path : Path, outline : Outline.PkgOutline, sources : Dict String String, local : Bool } -> Json.Value
 depsToJson pathToString dep =
     Json.object
         [ { key = "path", value = Json.string (pathToString dep.path) }
         , { key = "outline", value = Outline.toJson Dict.empty (Outline.Pkg dep.outline) }
         , { key = "sources", value = Json.dict identity Json.string dep.sources }
+        , { key = "local", value = Json.bool dep.local }
         ]
 
 

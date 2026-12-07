@@ -17,6 +17,10 @@
 -- makes it @ECrash (Todo place message)@, so the walk for globals stopped
 -- seeing it and @--optimize@ began to accept a program stock refuses. D346 asks
 -- for it by name: a module with a 'Core.Todo' crash is a @Debug@ use.
+--
+-- __Except @Debug@ itself__, whose @log@ calls its own primitive and whose
+-- @todo@ is a 'Core.Todo' crash. The question is asked of dependencies too
+-- (geng-lang Dnene102), and @core@ is one.
 module Nitpick.Debug
   ( hasDebugUses,
   )
@@ -29,6 +33,11 @@ import Gren.ModuleName qualified as ModuleName
 
 hasDebugUses :: Core.Module -> Bool
 hasDebugUses modul =
+  Core._moduleName modul /= ModuleName.debug
+    && hasUses modul
+
+hasUses :: Core.Module -> Bool
+hasUses modul =
   any isDebug (Set.toList (Refs._refGlobals (foldMap bindRefs (Core._moduleDefs modul))))
     || any (hasTodo . Core._bindValue) (Core._moduleDefs modul)
 

@@ -151,7 +151,7 @@ make target details sources artifacts request =
     backend <- checkTarget target details artifacts
     case _requestMode request of
       Dev -> return ()
-      Prod -> checkForDebugUses artifacts
+      Prod -> checkForDebugUses details artifacts
     case Stage.readFrom of
       Just (Stage.Passed, dir) ->
         do
@@ -1154,8 +1154,19 @@ externFiles target sources program =
 -- module into @Can.VarDebug@, and "Core.Lower.Expression" lowers that to an
 -- @EGlobal@ whose home is 'ModuleName.debug'. One walk over the module's
 -- bindings finds them.
-checkForDebugUses :: Build.Artifacts -> Task ()
-checkForDebugUses artifacts =
-  case Map.keys (Map.filter Nitpick.hasDebugUses (ownCore artifacts)) of
-    [] -> return ()
-    m : ms -> Task.throw (Exit.GenerateCannotOptimizeDebugValues m ms)
+--
+-- The dependencies are asked too (geng-lang Dnene102). One reached by a
+-- version cannot get here with a use, since "Gren.Details" refuses it, so what
+-- this finds in them is a package taken from a @[sources]@ path, which a
+-- development build lets call @Debug@ and an optimized one does not.
+checkForDebugUses :: Details.Details -> Build.Artifacts -> Task ()
+checkForDebugUses details artifacts =
+  let own = [ModuleName.toChars name | (name, core) <- Map.toList (ownCore artifacts), Nitpick.hasDebugUses core]
+      deps =
+        [ ModuleName.toChars name ++ " (" ++ Pkg.toChars pkg ++ ")"
+        | (ModuleName.Canonical pkg name, core) <- Map.toList (Details.loadCores details),
+          Nitpick.hasDebugUses core
+        ]
+   in case own ++ deps of
+        [] -> return ()
+        m : ms -> Task.throw (Exit.GenerateCannotOptimizeDebugValues m ms)

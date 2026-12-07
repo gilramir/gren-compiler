@@ -89,7 +89,7 @@ type alias PackageResolution =
     { projectPath : Path
     , outline : Outline
     , rootSources : Dict String Compiler.Backend.SourceFile
-    , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
+    , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String, local : Bool }
     , didDownload : Bool
     , lock : Lock
     , standardRefused : Array StandardLibrary.Refused
@@ -959,7 +959,7 @@ finish env { projectPath, outline } isCore state =
                     |> Task.map
                         (\core ->
                             Dict.singleton (PackageName.toString PackageName.core)
-                                { path = core.path, outline = core.outline, sources = core.sources }
+                                { path = core.path, outline = core.outline, sources = core.sources, local = False }
                         )
     in
     when Array.first (Dependencies.check state.graph selection) is
@@ -1012,7 +1012,17 @@ finish env { projectPath, outline } isCore state =
                                                         Array.foldl
                                                             (\loaded dict ->
                                                                 Dict.set (PackageName.toString loaded.name)
-                                                                    { path = loaded.path, outline = loaded.outline, sources = loaded.sources }
+                                                                    { path = loaded.path
+                                                                    , outline = loaded.outline
+                                                                    , sources = loaded.sources
+                                                                    , local =
+                                                                        when loaded.origin is
+                                                                            Lock.Local _ ->
+                                                                                True
+
+                                                                            _ ->
+                                                                                False
+                                                                    }
                                                                     dict
                                                             )
                                                             coreDependency
@@ -1130,8 +1140,8 @@ withStandardLibrary :
     -> (Runtime -> Bool)
     -> Outline
     -> Dict String { path : Path, data : String }
-    -> Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }
-    -> Task PackageInstallError { outline : Outline, deps : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String }, refused : Array StandardLibrary.Refused }
+    -> Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String, local : Bool }
+    -> Task PackageInstallError { outline : Outline, deps : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String, local : Bool }, refused : Array StandardLibrary.Refused }
 withStandardLibrary config everyUsable usable outline rootSources resolved =
     when Path.parentPath config.corePath is
         Nothing ->

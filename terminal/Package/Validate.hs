@@ -20,9 +20,11 @@ import Generate qualified
 import Gren.Details qualified as Details
 import Gren.Docs qualified as Docs
 import Gren.Magnitude qualified as M
+import Gren.ModuleName qualified as ModuleName
 import Gren.Outline qualified as Outline
 import Gren.Package qualified as Pkg
 import Gren.Version qualified as V
+import Nitpick.Debug qualified as Nitpick
 import Reporting qualified
 import Reporting.Exit qualified as Exit
 import Reporting.Task qualified as Task
@@ -72,11 +74,16 @@ validate (Flags root knownVersions (Command.ProjectInfo currentOutline currentSo
 -- refinement checker (geng-lang @m4-refine.md@ §RF30, D858): its Core goes to
 -- @own@ under @GENG_REFINE_STAGE@, the first run stops, and the CLI checks it
 -- and refuses the version on a goal not proved. 'False' is that stop. The
--- previous version is not checked; it is already published.
+-- previous version is not checked; it is already published. Nor is it
+-- asked about @Debug@, which the version being published may not call
+-- (geng-lang Dnene102).
 buildChecked :: FilePath -> Outline.PkgOutline -> Build.Sources -> Map Pkg.Name Details.Dependency -> Task.Task Exit.Validate (Refinements.Version, Bool)
 buildChecked root pkgOutline sources solution =
   do
     (details, (docs, cores)) <- buildWith root pkgOutline sources solution
+    case [ModuleName._module (Core._moduleName core) | core <- cores, Nitpick.hasDebugUses core] of
+      [] -> return ()
+      m : ms -> Task.throw (Exit.ValidateDebugUses m ms)
     goesOn <- Task.mapError Exit.ValidateBadGenerate (Generate.packageCut "own" details cores)
     return (Refinements.Version docs cores details, goesOn)
 

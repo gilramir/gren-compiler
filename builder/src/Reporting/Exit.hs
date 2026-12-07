@@ -170,6 +170,7 @@ data Bump
   | BumpNoExposed
   | BumpBadBuild BuildProblem
   | BumpCannotFindDocs Pkg.Name V.Version DocsProblem
+  | BumpDebugUses ModuleName.Raw [ModuleName.Raw]
 
 bumpToReport :: Bump -> Help.Report
 bumpToReport bump =
@@ -279,6 +280,8 @@ bumpToReport bump =
     BumpCannotFindDocs _ vsn problem ->
       toDocsProblemReport problem $
         "I need the docs for " ++ V.toChars vsn ++ " to compute the next version number"
+    BumpDebugUses m ms ->
+      packageDebugReport (m : ms)
 
 -- DOCS
 
@@ -383,6 +386,7 @@ data Validate
   | ValidateNoGit
   | ValidateLocalChanges V.Version
   | ValidateBadGenerate Generate
+  | ValidateDebugUses ModuleName.Raw [ModuleName.Raw]
 
 validateToReport :: Validate -> Help.Report
 validateToReport validate =
@@ -681,6 +685,8 @@ validateToReport validate =
         ]
     ValidateBadGenerate generateProblem ->
       toGenerateReport generateProblem
+    ValidateDebugUses m ms ->
+      packageDebugReport (m : ms)
     ValidateLocalChanges version ->
       let vsn = V.toChars version
        in Help.docReport
@@ -828,6 +834,9 @@ data DetailsBadDep
     BD_BadBuild Pkg.Name (Maybe V.Version) (Maybe String)
   | BD_UnsignedBuild Pkg.Name V.Version
   | BD_TargetDrift TargetDrift
+  | -- | A package reached by a version whose modules call @Debug@ (geng-lang
+    -- Dnene102), with them.
+    BD_DebugUses Pkg.Name V.Version [ModuleName.Raw]
 
 -- | A package whose declared @target@ is not what its externs serve (D50,
 -- D318): the package, what it declares, what is derived, and for each target
@@ -876,6 +885,23 @@ toDetailsReport details =
                 ]
             BD_TargetDrift drift ->
               targetDriftReport drift
+            BD_DebugUses pkg vsn modules ->
+              Help.report
+                "DEBUG IN A DEPENDENCY"
+                Nothing
+                "This package, which the project depends on, calls `Debug` in the modules under it:"
+                [ D.indent 4 $ D.red $ D.fromChars $ Pkg.toChars pkg ++ " " ++ V.toChars vsn,
+                  D.indent 8 $ D.vcat $ map (D.fromChars . ModuleName.toChars) modules,
+                  D.reflow
+                    "A package reached by a version may not call `Debug`. `Debug.log` and\
+                    \ `Debug.todo` are impure calls typed as pure ones, and this project could\
+                    \ not remove them. A version of the package without them is the fix, and\
+                    \ its author is the one to ask.",
+                  D.toSimpleNote $
+                    "While you work on a library yourself, take it from a directory with a\
+                    \ [sources] path. A development build allows `Debug` there, and an optimized\
+                    \ build does not."
+                ]
             BD_UnsignedBuild pkg vsn ->
               Help.report
                 "PROBLEM BUILDING DEPENDENCIES (UNSIGNED KERNEL CODE)"
@@ -888,6 +914,22 @@ toDetailsReport details =
                   D.toSimpleNote $
                     "To help with the root problem, please report this to the package author."
                 ]
+
+-- | A package's own modules call @Debug@, found by @geng package validate@ or
+-- @bump@ before a version is tagged (geng-lang Dnene102).
+packageDebugReport :: [ModuleName.Raw] -> Help.Report
+packageDebugReport modules =
+  Help.report
+    "DEBUG IN A PACKAGE"
+    Nothing
+    "These modules of the package call `Debug`:"
+    [ D.indent 4 $ D.red $ D.vcat $ map (D.fromChars . ModuleName.toChars) modules,
+      D.reflow
+        "A package may not call `Debug`, since a project that depends on a version of it\
+        \ is refused it. Remove the calls before tagging a version, or use `inspect`,\
+        \ which is pure and works everywhere.",
+      D.link "Hint" "Read" "optimize" "for more."
+    ]
 
 -- TARGETS
 
@@ -1612,7 +1654,8 @@ toModuleNameConventionTable srcDir names =
 
 data Generate
   = GenerateCannotLoadArtifacts
-  | GenerateCannotOptimizeDebugValues ModuleName.Raw [ModuleName.Raw]
+  | -- | The modules that call @Debug@, a dependency's with its package.
+    GenerateCannotOptimizeDebugValues String [String]
   | GenerateExternUnimplemented [(ModuleName.Raw, N.Name, FilePath)]
   | GenerateTargetRefused Target.Target [Target.Refusal]
   | GenerateNoBackend Target.Target
@@ -1754,7 +1797,7 @@ toGenerateReport problem =
         "DEBUG REMNANTS"
         Nothing
         "There are uses of the `Debug` module in the following modules:"
-        [ D.indent 4 $ D.red $ D.vcat $ map (D.fromChars . ModuleName.toChars) (m : ms),
+        [ D.indent 4 $ D.red $ D.vcat $ map D.fromChars (m : ms),
           D.reflow "But the --optimize flag only works if all `Debug` functions are removed!",
           D.toSimpleNote $
             "`Debug.log` and `Debug.todo` are impure functions typed as pure ones. An\

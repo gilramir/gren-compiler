@@ -7,7 +7,11 @@ for code not written yet. Both are impure functions typed as pure ones. An
 optimized build may move a pure call out of a loop, run it once instead of a
 thousand times, or delete it when its answer is unused: in exactly the
 places you would want a log, it would stop working. So `geng make --optimize`
-refuses a program that uses `Debug`, and a package may not use it at all.
+refuses a program that uses `Debug`, and a package may not use it at all:
+`geng package validate` and `bump` refuse a version that does, and a build
+refuses a dependency reached by a version that does. A package taken from a
+`[sources]` path may use it in a development build, so a library can be
+debugged from an application; an optimized build refuses it there too.
 
 Before an optimized build:
 

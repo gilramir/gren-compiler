@@ -64,6 +64,7 @@ import Gren.Outline qualified as Outline
 import Gren.Package qualified as Pkg
 import Gren.Platform qualified as P
 import Gren.Version qualified as V
+import Nitpick.Debug qualified as Nitpick
 import Parse.Module qualified as Parse
 import Reporting.Annotation qualified as A
 import Reporting.Doc qualified as D
@@ -130,9 +131,17 @@ data ValidOutline
     ValidPkg P.Platform Pkg.Name [ModuleName.Raw] Outline.TargetRule
   deriving (Eq)
 
+-- | A package of the solution, as the front end resolved it.
+--
+-- '_dep_local' says it was taken from a directory, a @[sources]@ path, rather
+-- than reached by a version. Only such a package may call @Debug@ (geng-lang
+-- Dnene102): it is a library being worked on from an application, and
+-- 'build' refuses a @Debug@ use in any other. It is not in the fingerprint,
+-- since it changes nothing that compiling the package produces.
 data Dependency = Dependency
   { _dep_outline :: Outline,
-    _dep_sources :: Map ModuleName.Raw ByteString
+    _dep_sources :: Map ModuleName.Raw ByteString,
+    _dep_local :: Bool
   }
   deriving (Show)
 
@@ -350,7 +359,7 @@ packageFingerprints solution =
   where
     prints = Map.mapWithKey one solution
 
-    one pkg (Dependency outline sources) =
+    one pkg (Dependency outline sources _) =
       let named = FP.chars (Pkg.toChars pkg) FP.empty
           versioned = FP.chars (V.toChars (versionOf outline)) named
           manifested = manifestOf outline versioned
@@ -590,7 +599,7 @@ writeDepArtifacts path (DepArtifacts ifaces cores kernels docs) =
 -- shared cache is a slow build and not a wrong one: 'File.readBinary' answers
 -- 'Nothing' for anything it cannot decode, and this compiles it again.
 build :: Dirs.ArtifactCache -> MVar (Map.Map Pkg.Name (MVar Dep)) -> Fingerprint -> Pkg.Name -> Dependency -> IO Dep
-build cache depsMVar fingerprint pkg (Dependency outline sources) =
+build cache depsMVar fingerprint pkg (Dependency outline sources local) =
   case outline of
     (Outline.App _) ->
       do
@@ -599,12 +608,28 @@ build cache depsMVar fingerprint pkg (Dependency outline sources) =
       do
         let path = Dirs.packageArtifacts cache pkg version fingerprint
         cached <- readDepArtifacts path
-        case cached of
-          Just artifacts ->
-            return $ case targetDrift pkg declared (_cores artifacts) of
-              Just drift -> Left (Just (Exit.BD_TargetDrift drift))
-              Nothing -> Right artifacts
-          Nothing -> compileDep path depsMVar pkg version sources exposed deps platform declared
+        built <-
+          case cached of
+            Just artifacts ->
+              return $ case targetDrift pkg declared (_cores artifacts) of
+                Just drift -> Left (Just (Exit.BD_TargetDrift drift))
+                Nothing -> Right artifacts
+            Nothing -> compileDep path depsMVar pkg version sources exposed deps platform declared
+        return (built >>= refuseDebug local pkg version)
+
+-- | A package reached by a version may not call @Debug@ (geng-lang Dnene102,
+-- @syntax.md@ S8): its user did not write that call and cannot remove it, and
+-- an impure call typed as pure is not something a release may carry. Asked of
+-- the artifacts, cached or not, as 'targetDrift' is, so that a package's
+-- refusal does not depend on whether it happened to be in the cache. A
+-- package taken from a @[sources]@ path may, in a development build; an
+-- optimized build refuses it there ('Generate.checkForDebugUses').
+refuseDebug :: Bool -> Pkg.Name -> V.Version -> DepArtifacts -> Dep
+refuseDebug local pkg version artifacts =
+  case Map.keys (Map.filter Nitpick.hasDebugUses (_cores artifacts)) of
+    m : ms
+      | not local -> Left (Just (Exit.BD_DebugUses pkg version (m : ms)))
+    _ -> Right artifacts
 
 -- | A package's modules, compiled, and checked against the targets its
 -- @geng.toml@ declares before anything is written to the cache (D50, D321).

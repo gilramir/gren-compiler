@@ -20,7 +20,7 @@ spec = do
     let fingerprint exposed platform =
           let outline = Outline.Pkg (Outline.PkgOutline Pkg.core (Json.fromChars "s") Licenses.bsd3 V.one exposed Map.empty (Json.fromChars "0.1.0 <= v") platform Nothing)
               sources = Map.fromList [(Name.fromChars "A", BS.pack "module A"), (Name.fromChars "B", BS.pack "module B")]
-           in Details.packageFingerprints (Map.singleton Pkg.core (Details.Dependency outline sources)) Map.! Pkg.core
+           in Details.packageFingerprints (Map.singleton Pkg.core (Details.Dependency outline sources False)) Map.! Pkg.core
         a = Name.fromChars "A"
         b = Name.fromChars "B"
 

@@ -140,6 +140,9 @@ makeDependencyDecoder =
   Details.Dependency
     <$> Json.field (BS.pack "outline") (Json.mapError (const InvalidInput) Outline.decoder)
     <*> Json.field (BS.pack "sources") (Json.dict (ModuleName.keyDecoder (\_ _ -> InvalidInput)) (fmap Utf8.toByteString Json.stringUnescaped))
+    -- Absent from a front end older than geng-lang Dnene102, the bootstrap's
+    -- among them, which is read as reached by a version: the strict answer.
+    <*> Json.oneOf [Json.field (BS.pack "local") Json.bool, Json.succeed False]
 
 docsDecoder :: Json.Decoder CommandDecoderError DocsFlags
 docsDecoder =

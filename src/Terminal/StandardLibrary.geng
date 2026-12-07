@@ -33,13 +33,16 @@ import Set exposing (Set)
 import Task exposing (Task)
 
 
-{-| What a build is handed for each package: where it is, its manifest and its
-sources by module name.
+{-| What a build is handed for each package: where it is, its manifest, its
+sources by module name, and whether it was taken from a `[sources]` path, which
+alone may call `Debug` (geng-lang Dnene102). A standard package was not: it
+is the toolchain's, at the toolchain's version.
 -}
 type alias Dependency =
     { path : Path
     , outline : Outline.PkgOutline
     , sources : Dict String String
+    , local : Bool
     }
 
 
@@ -476,6 +479,7 @@ loadSources fs entry =
                         (\{ moduleName, source } acc -> Dict.set (ModuleName.toString moduleName) source acc)
                         Dict.empty
                         files
+                , local = False
                 }
             )
 
