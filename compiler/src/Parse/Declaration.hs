@@ -628,8 +628,9 @@ chompClassMethods methods@(lastMethod :| rest) commentsBefore end =
 -- under the class, and to whatever follows the declaration when they are not
 -- -- the same split `chompVariants` makes for a custom type's last variant.
 withTrailingComments :: Src.ClassMethod -> [Src.Comment] -> Src.ClassMethod
-withTrailingComments (commentsBefore, name, Src.Annotation context tipe typeComments) trailing =
+withTrailingComments (commentsBefore, doc, name, Src.Annotation context tipe typeComments) trailing =
   ( commentsBefore,
+    doc,
     name,
     Src.Annotation context tipe typeComments {SC._afterValueType = trailing}
   )
@@ -637,13 +638,25 @@ withTrailingComments (commentsBefore, name, Src.Annotation context tipe typeComm
 chompClassMethod :: [Src.Comment] -> Space.Parser E.DeclClass (Src.ClassMethod, [Src.Comment])
 chompClassMethod commentsBefore =
   do
+    -- a method's own doc comment, on the rows above its name and at its
+    -- column (geng-lang @geng-doc.md@ Dnene128): the alignment check keeps
+    -- a declaration in column 1 after a stray doc from becoming a method
+    doc <-
+      oneOfWithFallback
+        [ do
+            d <- Space.docComment E.ClassMethodName E.ClassSpace
+            _ <- Space.chomp E.ClassSpace
+            Space.checkAligned E.ClassMethodAlignment
+            return (Just d)
+        ]
+        Nothing
     name@(A.At _ methodName) <- addLocation (Var.lower E.ClassMethodName)
     commentsAfterName <- Space.chompAndCheckIndent E.ClassSpace E.ClassIndentMethodColon
     word1 0x3A {-:-} E.ClassMethodColon
     commentsAfterColon <- Space.chompAndCheckIndent E.ClassSpace E.ClassIndentMethodType
     ((maybeContext, tipe, commentsAfterTipe), end) <- specialize (E.ClassMethodType methodName) Type.annotation
     let typeComments = SC.ValueTypeComments commentsAfterName commentsAfterColon []
-    return (((commentsBefore, name, Src.Annotation maybeContext tipe typeComments), commentsAfterTipe), end)
+    return (((commentsBefore, doc, name, Src.Annotation maybeContext tipe typeComments), commentsAfterTipe), end)
 
 -- INSTANCE DECLARATIONS
 

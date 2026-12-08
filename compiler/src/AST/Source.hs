@@ -316,8 +316,10 @@ data Value = Value (A.Located Name) [([Comment], Pattern)] Expr (Maybe Annotatio
 data Class = Class (A.Located Name) (A.Located Name) [ClassMethod] SC.ClassComments
   deriving (Show)
 
+-- | A method: the comments before it, its doc comment if it has one
+-- (geng-lang @geng-doc.md@ Dnene128), its name and its annotation.
 type ClassMethod =
-  ([Comment], A.Located Name, Annotation)
+  ([Comment], Maybe DocComment, A.Located Name, Annotation)
 
 -- | @instance Eq a => Eq (Array a) where@ and the definitions under it.
 --

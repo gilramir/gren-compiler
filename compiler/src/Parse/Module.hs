@@ -180,7 +180,10 @@ getDocComments decls comments =
         Decl.Inline c (A.At _ (Src.Value n _ _ _ _)) -> getDocComments otherDecls (addComment c n comments)
         Decl.Measure c (A.At _ (Src.Value n _ _ _ _)) _ -> getDocComments otherDecls (addComment c n comments)
         Decl.Candidate c (A.At _ (Src.Value n _ _ _ _)) -> getDocComments otherDecls (addComment c n comments)
-        Decl.Class c (A.At _ (Src.Class n _ _ _)) -> getDocComments otherDecls (addComment c n comments)
+        Decl.Class c (A.At _ (Src.Class n _ methods _)) ->
+          -- a method's doc comment by the method's name, which is unique
+          -- among the module's values (geng-lang @geng-doc.md@ Dnene128)
+          getDocComments otherDecls (foldr (\(_, d, m, _) -> addComment d m) (addComment c n comments) methods)
         Decl.Instance _ _ -> getDocComments otherDecls comments
         Decl.Union c (A.At _ (Src.Union n _ _ _ _)) -> getDocComments otherDecls (addComment c n comments)
         Decl.Affine c (A.At _ (Src.Union n _ _ _ _)) -> getDocComments otherDecls (addComment c n comments)

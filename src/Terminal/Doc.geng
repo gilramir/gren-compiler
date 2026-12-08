@@ -307,17 +307,43 @@ aliasEntry home =
             )
 
 
+{-| A class: its signature, a line per method, and a note for each method
+with a doc comment of its own (geng-lang `geng-doc.md` Dnene128). -}
 classEntry : String -> Decoder Entry
 classEntry home =
     Decode.map2 (\param methods -> { param = param, methods = methods })
         (Decode.field "param" Decode.string)
-        (Decode.field "methods" (Decode.array (Decode.map2 (\n t -> "    " ++ n ++ " : " ++ unqualify t) (Decode.field "name" Decode.string) (Decode.field "type" Decode.string))))
+        (Decode.field "methods"
+            (Decode.array
+                (Decode.map3 (\n t c -> { line = "    " ++ n ++ " : " ++ unqualify t, note = methodNote n c })
+                    (Decode.field "name" Decode.string)
+                    (Decode.field "type" Decode.string)
+                    (Decode.maybe (Decode.field "comment" Decode.string))
+                )
+            )
+        )
         |> Decode.andThen
             (\c ->
                 makeEntry Class
-                    (\name -> Array.pushFirst ("class " ++ name ++ " " ++ c.param ++ " where") c.methods)
-                    (Decode.succeed [])
+                    (\name -> Array.pushFirst ("class " ++ name ++ " " ++ c.param ++ " where") (Array.map (\m -> m.line) c.methods))
+                    (Decode.succeed (Array.mapAndKeepJust (\m -> m.note) c.methods))
             )
+
+
+{-| `method area: How much room it covers.`, for a method whose doc comment
+has words. -}
+methodNote : String -> Maybe String -> Maybe String
+methodNote name comment =
+    when Maybe.map String.trim comment is
+        Just words ->
+            if words == "" then
+                Nothing
+
+            else
+                Just ("method " ++ name ++ ": " ++ words)
+
+        Nothing ->
+            Nothing
 
 
 instanceDecoder : Decoder Instance

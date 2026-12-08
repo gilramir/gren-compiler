@@ -146,7 +146,7 @@ collectVars (Src.Module _ _ _ _ values classes _ _ _ _ _ _ _ _ _ _ _) canClasses
         Dups.insert name region (Env.TopLevel region) dict
       addMethod dict (A.At _ (Src.Class _ _ methods _)) =
         List.foldl' addOneMethod dict methods
-      addOneMethod dict (_, A.At region name, _) =
+      addOneMethod dict (_, _, A.At region name, _) =
         Dups.insert name region (Env.TopLevel region) dict
       dups =
         List.foldl'
@@ -250,7 +250,7 @@ canonicalizeMethod ::
   Name.Name ->
   Src.ClassMethod ->
   Result i w (Name.Name, Can.Annotation)
-canonicalizeMethod env home className param (_, A.At region methodName, Src.Annotation maybeContext srcType _) =
+canonicalizeMethod env home className param (_, _, A.At region methodName, Src.Annotation maybeContext srcType _) =
   do
     (Can.Forall freeVars tipe) <- Type.toAnnotation Error.InMethod env maybeContext srcType
     if Map.member param freeVars

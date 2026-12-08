@@ -140,7 +140,7 @@ type Context = [(Name.Name, Name.Name)]
 -- | An exposed class: its comment, its parameter, and each method with its
 -- signature (Dgmk43). A method has no comment of its own; the class's
 -- describes them.
-data Class = Class Comment Name.Name [(Name.Name, Type.Type)]
+data Class = Class Comment Name.Name [(Name.Name, Type.Type, Comment)]
 
 -- | An instance a reader can meet: its class by public name, the type it is
 -- for, its context, how it came to be, and its words (Dgmk46). A written
@@ -414,15 +414,23 @@ encodeClass (name, Class comment param methods) =
     [ "name" ==> E.name name,
       "comment" ==> E.string comment,
       "param" ==> E.name param,
-      "methods" ==> E.list (\(m, t) -> E.object ["name" ==> E.name m, "type" ==> Type.encode t]) methods
+      "methods" ==> E.list encodeMethod methods
     ]
+
+-- | A method's doc comment is written only when it has one (Dnene128), so a
+-- class whose methods have none is encoded as before.
+encodeMethod :: (Name.Name, Type.Type, Comment) -> E.Value
+encodeMethod (m, t, comment) =
+  E.object $
+    ["name" ==> E.name m, "type" ==> Type.encode t]
+      ++ ["comment" ==> E.string comment | not (Json.isEmpty comment)]
 
 classDecoder :: D.Decoder Error Class
 classDecoder =
   Class
     <$> D.field "comment" D.string
     <*> D.field "param" nameDecoder
-    <*> D.field "methods" (D.list ((,) <$> D.field "name" nameDecoder <*> D.field "type" typeDecoder))
+    <*> D.field "methods" (D.list ((,,) <$> D.field "name" nameDecoder <*> D.field "type" typeDecoder <*> D.oneOf [D.field "comment" D.string, pure (Json.fromChars "")]))
 
 encodeInstance :: Instance -> E.Value
 encodeInstance (Instance cls tipe context origin comment) =
@@ -951,8 +959,12 @@ checkExport info name (A.At region export) =
         Just (Can.ClassDecl param methods) ->
           do
             comment <- getComment region name info
+            let methodComment n =
+                  case Map.lookup n (_iComments info) of
+                    Just (Src.DocComment snippet) -> methodCommentText snippet
+                    Nothing -> Json.fromChars ""
             Result.ok $ \m ->
-              m {_classes = Map.insert name (Class comment param [(n, Extract.fromAnnotation a) | (n, a) <- Map.toList methods]) (_classes m)}
+              m {_classes = Map.insert name (Class comment param [(n, Extract.fromAnnotation a, methodComment n) | (n, a) <- Map.toList methods]) (_classes m)}
     Can.ExportAlias ->
       do
         let (Can.Alias tvars tipe refinement fieldElements) = _iAliases info ! name
@@ -1071,6 +1083,26 @@ contractsOf info ctors =
         names = refinement ++ elements,
     not (null names)
   ]
+
+-- | A method's doc comment, with the method's indent taken off its later
+-- rows (Dnene128): a method sits four columns in, and its comment's rows
+-- would otherwise reach a reader as markdown's indented code. The text is
+-- 'Json.fromComment''s, escaped, so a row starts after each @\\n@ and a
+-- backslash is always followed by the character it escapes.
+methodCommentText :: P.Snippet -> Comment
+methodCommentText snippet@(P.Snippet _ _ _ _ col) =
+  let indent = max 0 (fromIntegral col - 4)
+      dedent text =
+        case text of
+          '\\' : 'n' : rest -> '\\' : 'n' : dedent (dropSpaces indent rest)
+          '\\' : c : rest -> '\\' : c : dedent rest
+          c : rest -> c : dedent rest
+          [] -> []
+      dropSpaces n text =
+        case text of
+          ' ' : rest | n > 0 -> dropSpaces (n - 1 :: Int) rest
+          _ -> text
+   in Json.fromChars (dedent (Json.toChars (Json.fromComment snippet)))
 
 getComment :: A.Region -> Name.Name -> Info -> Result.Result i w E.DefProblem Comment
 getComment region name info =

@@ -140,7 +140,8 @@ largest items =
 - Only the packages the toolchain ships may declare a class or an instance
   for now. Your own types get theirs from their structure or `@derive`.
 
-`geng doc Basics.Ord` shows a class with its methods and instances.
+`geng doc Basics.Ord` shows a class with its methods and instances, and
+the words of each method that has a doc comment of its own.
 
 ## `inspect` and `Debug`
 

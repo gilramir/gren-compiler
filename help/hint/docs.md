@@ -14,6 +14,17 @@ docs` writes it out as `docs.json`, and refuses a package with a gap:
   line lists is refused, and so is a `@docs` name the module does not expose.
 - **A comment on each exposed value, type, alias and class**, directly above
   it. Start with what it is for, and show a call with its answer.
+- **A comment on a class's method, if it needs its own.** The class's
+  comment is required, and a method may have one too, on the rows above
+  its name and starting at its column. `geng doc` shows it with the
+  class:
+
+  ```geng
+  class Area a where
+      {-| How much room it covers, in square units. -}
+      area : a -> Float
+  ```
+
 - **A type annotation on each exposed value.** `geng doc` shows the type as
   you wrote it, so use type variable names that say something.
 - **A comment on each written instance.** An instance can mean anything
