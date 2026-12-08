@@ -92,6 +92,10 @@ data CommandDecoderError
   | InvalidInput
   deriving (Show)
 
+-- | Every path the front end sends is read with its JSON escapes undone
+-- (`Json.stringUnescaped`). `Json.string` keeps them, which is right for text
+-- written back out as JSON but not for a path: a Windows path's `\\` reached
+-- the file system and every report doubled (geng-lang releasing.md RL20, 08).
 commandDecoder :: Json.Decoder CommandDecoderError Command
 commandDecoder =
   do
@@ -117,7 +121,7 @@ makeDecoder =
     <*> Json.field (BS.pack "output") (maybeDecoder makeOutputDecoder)
     <*> Json.field (BS.pack "report-json") Json.bool
     <*> Json.field (BS.pack "entry-points") (Json.list (Json.mapError (const InvalidInput) ModuleName.decoder))
-    <*> Json.field (BS.pack "project-path") (fmap Utf8.toChars Json.string)
+    <*> Json.field (BS.pack "project-path") (fmap Utf8.toChars Json.stringUnescaped)
     <*> Json.field (BS.pack "project-outline") (Json.mapError (const InvalidInput) Outline.decoder)
     <*> Json.field (BS.pack "sources") (Json.dict (ModuleName.keyDecoder (\_ _ -> InvalidInput)) sourceFileDecoder)
     <*> Json.field (BS.pack "dependencies") (Json.dict (Package.keyDecoder (\_ _ -> InvalidInput)) makeDependencyDecoder)
@@ -130,9 +134,9 @@ makeOutputDecoder =
     case commandStr of
       "stdout" -> Json.succeed Make.DevStdOut
       "null" -> Json.succeed Make.DevNull
-      "html" -> Make.Html <$> Json.field (BS.pack "path") (fmap Utf8.toChars Json.string)
-      "js" -> Make.JS <$> Json.field (BS.pack "path") (fmap Utf8.toChars Json.string)
-      "exe" -> Make.Exe <$> Json.field (BS.pack "path") (fmap Utf8.toChars Json.string)
+      "html" -> Make.Html <$> Json.field (BS.pack "path") (fmap Utf8.toChars Json.stringUnescaped)
+      "js" -> Make.JS <$> Json.field (BS.pack "path") (fmap Utf8.toChars Json.stringUnescaped)
+      "exe" -> Make.Exe <$> Json.field (BS.pack "path") (fmap Utf8.toChars Json.stringUnescaped)
       _ -> Json.failure InvalidInput
 
 makeDependencyDecoder :: Json.Decoder CommandDecoderError Details.Dependency
@@ -149,7 +153,7 @@ docsDecoder =
   DocsFlags
     <$> Json.field (BS.pack "output") (maybeDecoder docsOutputDecoder)
     <*> Json.field (BS.pack "report-json") Json.bool
-    <*> Json.field (BS.pack "project-path") (fmap Utf8.toChars Json.string)
+    <*> Json.field (BS.pack "project-path") (fmap Utf8.toChars Json.stringUnescaped)
     <*> Json.field (BS.pack "project-outline") (Json.mapError (const InvalidInput) Outline.decoder)
     <*> Json.field (BS.pack "sources") (Json.dict (ModuleName.keyDecoder (\_ _ -> InvalidInput)) sourceFileDecoder)
     <*> Json.field (BS.pack "dependencies") (Json.dict (Package.keyDecoder (\_ _ -> InvalidInput)) makeDependencyDecoder)
@@ -162,15 +166,15 @@ docsOutputDecoder =
     case commandStr of
       "stdout" -> Json.succeed Docs.DevStdOut
       "null" -> Json.succeed Docs.DevNull
-      "lookup" -> Docs.Lookup <$> Json.field (BS.pack "path") (fmap Utf8.toChars Json.string)
-      "json" -> Docs.JSON <$> Json.field (BS.pack "path") (fmap Utf8.toChars Json.string)
+      "lookup" -> Docs.Lookup <$> Json.field (BS.pack "path") (fmap Utf8.toChars Json.stringUnescaped)
+      "json" -> Docs.JSON <$> Json.field (BS.pack "path") (fmap Utf8.toChars Json.stringUnescaped)
       _ -> Json.failure InvalidInput
 
 bumpDecoder :: Json.Decoder CommandDecoderError BumpFlags
 bumpDecoder =
   BumpFlags
     <$> Json.field (BS.pack "interactive") Json.bool
-    <*> Json.field (BS.pack "project-path") (fmap Utf8.toChars Json.string)
+    <*> Json.field (BS.pack "project-path") (fmap Utf8.toChars Json.stringUnescaped)
     <*> Json.field (BS.pack "known-versions") (Json.list versionDecoder)
     <*> Json.field (BS.pack "current-version") projectInfoDecoder
     <*> Json.field (BS.pack "published-version") projectInfoDecoder
@@ -178,7 +182,7 @@ bumpDecoder =
 validateDecoder :: Json.Decoder CommandDecoderError ValidateFlags
 validateDecoder =
   ValidateFlags
-    <$> Json.field (BS.pack "project-path") (fmap Utf8.toChars Json.string)
+    <$> Json.field (BS.pack "project-path") (fmap Utf8.toChars Json.stringUnescaped)
     <*> Json.field (BS.pack "known-versions") (Json.list versionDecoder)
     <*> Json.field (BS.pack "current-version") projectInfoDecoder
     <*> Json.field (BS.pack "previous-version") (maybeDecoder projectInfoDecoder)
@@ -193,14 +197,14 @@ projectInfoDecoder =
 sourceFileDecoder :: Json.Decoder CommandDecoderError Build.Source
 sourceFileDecoder =
   Build.Source
-    <$> Json.field (BS.pack "path") (Json.mapError (const InvalidInput) (fmap Utf8.toChars Json.string))
+    <$> Json.field (BS.pack "path") (Json.mapError (const InvalidInput) (fmap Utf8.toChars Json.stringUnescaped))
     <*> Json.field (BS.pack "data") (fmap Utf8.toByteString Json.stringUnescaped)
 
 diffDecoder :: Json.Decoder CommandDecoderError DiffFlags
 diffDecoder =
   DiffFlags
     <$> Json.field (BS.pack "interactive") Json.bool
-    <*> Json.field (BS.pack "project-path") (fmap Utf8.toChars Json.string)
+    <*> Json.field (BS.pack "project-path") (fmap Utf8.toChars Json.stringUnescaped)
     <*> Json.field (BS.pack "first-package") projectInfoDecoder
     <*> Json.field (BS.pack "second-package") projectInfoDecoder
 

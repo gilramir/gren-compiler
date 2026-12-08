@@ -367,7 +367,9 @@ versionOrFilePathDecoder =
 filePathDecoder :: (Exit.PossibleFilePath err -> Exit.OutlineProblem) -> Decoder (PossibleFilePath val)
 filePathDecoder errorMapper =
   do
-    jsonStr <- D.string
+    -- A path, so its JSON escapes are undone: kept, a Windows path's `\\`
+    -- would reach the file system doubled (geng-lang releasing.md RL20, 08).
+    jsonStr <- D.stringUnescaped
     D.Decoder $ \(A.At errRegion@(A.Region (A.Position row col) _) _) ok err ->
       let filePath = Json.toChars jsonStr
        in if List.isPrefixOf localDepPrefix filePath
@@ -393,7 +395,7 @@ depsDecoder valueDecoder =
 
 dirsDecoder :: Decoder (NE.List SrcDir)
 dirsDecoder =
-  fmap (toSrcDir . Json.toChars) <$> D.nonEmptyList D.string Exit.OP_NoSrcDirs
+  fmap (toSrcDir . Json.toChars) <$> D.nonEmptyList D.stringUnescaped Exit.OP_NoSrcDirs
 
 toSrcDir :: FilePath -> SrcDir
 toSrcDir path =
