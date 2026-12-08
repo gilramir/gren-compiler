@@ -91,3 +91,20 @@ import Char exposing (Char)
 Two imports that expose the same name make it ambiguous wherever it is used
 unqualified. Use the qualified name, `Dict.get` or `Array.get`, or expose it
 from one import only.
+
+## Two modules of one name
+
+An `import` names a module, never a package, so the compiler must find just
+one module of that name:
+
+- A module of your own, or of a package in `[dependencies]`, takes the name
+  over from a standard package's module of that name. A build takes a
+  standard package only for a module that nothing else provides, so a
+  module the standard library adds later never changes what your program
+  already imports.
+- `core` is the exception: it is in every build, so a module of your own
+  named like one of its modules (`Dict`, `Task`) is an error. Rename yours.
+- Two packages in `[dependencies]` that expose a module of one name are an
+  error naming both. Keep one of them.
+- A module of your own and a module of a package in `[dependencies]` with
+  one name are an error. Rename yours.

@@ -731,6 +731,9 @@ opensNothing =
   all $ \arg ->
     case Core._exprValue arg of
       Core.ELam _ _ -> False
+      -- An array is known to a case of it, but opens a call no more than it
+      -- did before that (geng-lang gren-open-issues.md §GI12).
+      Core.EArray _ -> True
       _ -> not (atomic arg) && Maybe.isNothing (knownValue arg)
 
 -- | The locals bound exactly once in a definition, leaving out the names
@@ -1365,6 +1368,7 @@ selectBy matching scrut alts fallback =
     Core.ECrash kind -> Just (Crashes (Core.ECrash kind))
     Core.ECtor _ _ _ -> walk alts
     Core.ELit _ -> walk alts
+    Core.EArray _ -> walk alts
     _ -> Nothing
   where
     walk rest =
@@ -1387,10 +1391,16 @@ knownValue v =
     Core.ECtor _ _ _ -> Just v
     Core.ELit _ -> Just v
     Core.ERecord _ -> Just v
+    -- An array written out, whose length decides a case of it: an inlined
+    -- @when parameters is [] -> ...@ given @[]@ kept a branch @erlc@ says
+    -- cannot match (geng-lang gren-open-issues.md §GI12).
+    Core.EArray _ -> Just v
     Core.ELet _ body ->
       case knownValue body of
         Just (Core.Expr (Core.ECtor q tag args) t sp) ->
           Just (Core.Expr (Core.ECtor q tag [Core.Expr (Core.ECrash Core.Unreachable) (Core.typeOf a) (Core.spanOf a) | a <- args]) t sp)
+        Just (Core.Expr (Core.EArray items) t sp) ->
+          Just (Core.Expr (Core.EArray [Core.Expr (Core.ECrash Core.Unreachable) (Core.typeOf a) (Core.spanOf a) | a <- items]) t sp)
         -- A record's fields are what its access reads, and behind a @let@ they
         -- may name what the @let@ bound, so such a record is not known.
         Just (Core.Expr (Core.ERecord _) _ _) -> Nothing
@@ -1408,6 +1418,8 @@ matchBound var value pattern =
       | tag /= tag' -> NoMatch
       | length subs /= length args -> Unknown
       | otherwise -> maybe Unknown (Match . concat) (traverse field (zip subs args))
+    (Core.PArray subs tailBinder, Core.EArray items) ->
+      arrayMatch subs tailBinder items (traverse field (zip subs items))
     _ -> match value pattern
   where
     field (sub, arg) =
@@ -1430,6 +1442,8 @@ match scrut pattern =
       | float lit || float lit' -> Unknown
       | lit == lit' -> Match []
       | otherwise -> NoMatch
+    (Core.PArray subs tailBinder, Core.EArray items) ->
+      arrayMatch subs tailBinder items (traverse field (zip subs items))
     _ -> Unknown
   where
     field (sub, arg) =
@@ -1445,6 +1459,20 @@ match scrut pattern =
         Core.LFloat _ -> True
         Core.LFloat32 _ -> True
         _ -> False
+
+-- | An array pattern against an array written out: one of another length
+-- never matches, and one of the same length matches when each element's
+-- pattern binds it as 'match' would (@fields@). A pattern with a tail is
+-- left to run, unless the array is shorter than its items.
+arrayMatch :: [Core.Pattern] -> Maybe Core.Binder -> [Core.Expr] -> Maybe [[(Core.Binder, Core.Expr)]] -> Match
+arrayMatch subs tailBinder items fields =
+  case tailBinder of
+    Nothing
+      | length subs /= length items -> NoMatch
+      | otherwise -> maybe Unknown (Match . concat) fields
+    Just _
+      | length subs > length items -> NoMatch
+      | otherwise -> Unknown
 
 -- | @case (let bs in e) of alts@ is @let bs in case e of alts@ (D544). The
 -- bindings were evaluated before a branch was chosen either way, so nothing

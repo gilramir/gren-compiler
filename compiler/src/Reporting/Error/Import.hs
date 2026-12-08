@@ -7,6 +7,7 @@ module Reporting.Error.Import
   )
 where
 
+import Data.List qualified as List
 import Data.Name qualified as Name
 import Data.Set qualified as Set
 import Gren.ModuleName qualified as ModuleName
@@ -134,7 +135,15 @@ toReport source (Error region name unimportedModules problem) =
                     "them."
                   ],
                 D.reflow $
-                  "Try changing the name of the locally defined module to clear up the ambiguity?"
+                  if pkg == Pkg.core
+                    then
+                      "Rename your module. The core package is in every build, so its module names\
+                      \ are taken; a module of yours takes its name over only from the rest of\
+                      \ the standard library."
+                    else
+                      "Rename your module, or drop the package from [dependencies] if you do not\
+                      \ need it. A module of yours takes its name over only from the standard\
+                      \ library, whose packages are never listed."
               ]
           )
     AmbiguousLocal path1 path2 paths ->
@@ -166,24 +175,20 @@ toReport source (Error region name unimportedModules problem) =
               "You are trying to import a `" ++ ModuleName.toChars name ++ "` module:",
             D.stack
               [ D.reflow $
-                  "But multiple packages in your \"dependencies\" that expose a module that name:",
+                  "But more than one of the packages in your [dependencies] exposes a module of\
+                  \ that name:",
                 D.dullyellow $
                   D.indent 4 $
                     D.vcat $
-                      map (D.fromChars . Pkg.toChars) (pkg1 : pkg2 : pkgs),
+                      map (D.fromChars . Pkg.toChars) (List.sort (pkg1 : pkg2 : pkgs)),
                 D.reflow $
-                  "There is no way to disambiguate in cases like this right now. Of the known name\
-                  \ clashes, they are usually for packages with similar purposes, so the current\
-                  \ recommendation is to pick just one of them.",
+                  "An import cannot say which package it means, so keep only one of them in\
+                  \ [dependencies], or ask the author of one to rename the module.",
                 D.toSimpleNote $
-                  "It seems possible to resolve this with new syntax in imports, but that is\
-                  \ more complicated than it sounds. Right now, our module names are tied to GitHub\
-                  \ repos, but we may want to get rid of that dependency for a variety of reasons.\
-                  \ That would in turn have implications for our package infrastructure, hosting\
-                  \ costs, and possibly on how package names are specified. The particular syntax\
-                  \ chosen seems like it would interact with all these factors in ways that are\
-                  \ difficult to predict, potentially leading to harder problems later on. So more\
-                  \ design work and planning is needed on these topics."
+                  "A standard package outside core is never ambiguous in this way: a build takes\
+                  \ it only for a module that nothing in your project or its [dependencies]\
+                  \ provides, so a module added to the standard library later never changes a\
+                  \ program that already has one of that name."
               ]
           )
 
