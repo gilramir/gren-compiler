@@ -27,6 +27,7 @@ import Task exposing (Task)
 import UInt8
 import Terminal
 import Terminal.BackendWorker
+import Terminal.Color
 import Terminal.Beam
 import Terminal.Checks
 import Terminal.Decisions
@@ -162,6 +163,7 @@ start env =
     Task.await Node.getEnvironmentVariables <| \envVars ->
     Task.await (FileSystem.homeDirectory fsPermission) <| \homeDir ->
     Task.await (findCore fsPermission env envVars) <| \corePath ->
+    Task.await (Terminal.Color.useColor envVars) <| \useColor ->
         let
             interactiveTerminal =
                 terminalConfig /= Nothing
@@ -204,7 +206,7 @@ start env =
                 , stderr = env.stderr
                 , stdin = env.stdin
                 , interactive = interactiveTerminal
-                , useColor = interactiveTerminal && not (Dict.member "NO_COLOR" envVars)
+                , useColor = useColor
                 , cacheRoot = cacheRoot
                 , corePath = corePath
                 , backendPath = backendPath
@@ -1033,7 +1035,7 @@ commandRun context compilerPath opts =
                                         Terminal.Beam.libraryEnvironment context.pathToString
                                             context.envVars
                                             (Terminal.Beam.libraries compiling.resolution.projectPath compiling.resolution.outline)
-                                    , arguments = []
+                                    , arguments = opts.arguments
                                     }
                                     |> Task.mapError Terminal.Run.prettifyError
 
@@ -2235,16 +2237,30 @@ talkHeld context { headless, encodedCommand } verdict child =
                     Stream.Log.line context.stderr ("Something went wrong when communicating with compiler backend: " ++ Stream.errorToString error)
                         |> Task.map (\_ -> Nothing)
             in
-            Task.concurrent
-                [ Stream.write encodedCommand streams.input
-                    |> Task.map (\_ -> Nothing)
-                    |> Task.onError logged
-                , watchFor stagedLine streams.output shown answer
-                    |> Task.onError logged
-                , copy streams.error context.stderr
-                    |> Task.map (\_ -> Nothing)
-                    |> Task.onError logged
-                ]
+            -- Standard error waits for standard output to close, as in
+            -- `talkWith`: `watchFor` holds back the end of what it has read
+            -- in case it begins the staged line, and a report copied as it
+            -- came landed in that gap, `Detected pr-- TYPE MISMATCH`
+            -- (geng-lang releasing.md RL20, row 07).
+            Task.map2 (\results errorChunks -> { results = results, errorChunks = errorChunks })
+                (Task.concurrent
+                    [ Stream.write encodedCommand streams.input
+                        |> Task.map (\_ -> Nothing)
+                        |> Task.onError logged
+                    , watchFor stagedLine streams.output shown answer
+                        |> Task.onError logged
+                    ]
+                )
+                (collect streams.error []
+                    |> Task.onError (\error -> logged error |> Task.map (\_ -> []))
+                )
+                |> Task.andThen
+                    (\relayed ->
+                        writeAll context.stderr relayed.errorChunks
+                            |> Task.map (\_ -> Nothing)
+                            |> Task.onError logged
+                            |> Task.map (\_ -> relayed.results)
+                    )
                 |> Task.andThen
                     (\results ->
                         exited
@@ -2458,7 +2474,8 @@ and everything it wrote has been passed on.
 Its standard output and error are copied to ours until each closes, and
 `waitForExit` answers when it exits, so those three run concurrently and all of
 them end. Our standard input is copied to the backend's for as long as the
-backend runs, which is what the REPL reads. That copy ends only when our input
+backend runs, which is what `geng package bump` and `diff` read when they ask
+a question. That copy ends only when our input
 closes, and at a terminal it never does, so it races the backend's exit, and
 losing cancels it (D109).
 
@@ -2501,15 +2518,26 @@ talkWith context { headless, encodedCommand, readInput } child =
                             )
                         |> Task.andThen (\_ -> Task.map (\_ -> {}) exited)
             in
-            Task.concurrent
-                [ Task.race input [ Task.map (\_ -> {}) exited ]
-                , if headless then
-                    Task.succeed {}
+            -- The backend's standard error is read as it comes, so a long
+            -- report never fills the pipe, but passed on only once its
+            -- standard output has closed. Copied as they came, the two
+            -- interleaved in our writes: a failed build printed
+            -- `Compiling ...\rDetected pr-- TYPE MISMATCH ...oblems in 1
+            -- module.` (compiler#352; geng-lang releasing.md RL20, row 07).
+            -- What the backend writes there is reports and warnings, never a
+            -- question, which `ask` puts on standard output.
+            Task.map2 (\_ errorChunks -> errorChunks)
+                (Task.concurrent
+                    [ Task.race input [ Task.map (\_ -> {}) exited ]
+                    , if headless then
+                        Task.succeed {}
 
-                  else
-                    copy streams.output context.stdout
-                , copy streams.error context.stderr
-                ]
+                      else
+                        copy streams.output context.stdout
+                    ]
+                )
+                (collect streams.error [])
+                |> Task.andThen (writeAll context.stderr)
                 |> Task.andThen (\_ -> exited)
                 |> Task.onError
                     (\error ->
@@ -2543,6 +2571,40 @@ copy source target =
                     Nothing ->
                         Task.succeed {}
             )
+
+
+{-| Read `source` until it closes, keeping its chunks in order. -}
+collect : Stream.Readable Bytes -> Array Bytes -> Task Stream.Error (Array Bytes)
+collect source chunks =
+    Stream.read source
+        |> Task.map Just
+        |> Task.onError
+            (\error ->
+                when error is
+                    Stream.Closed ->
+                        Task.succeed Nothing
+
+                    _ ->
+                        Task.fail error
+            )
+        |> Task.andThen
+            (\chunk ->
+                when chunk is
+                    Just bytes ->
+                        collect source (Array.pushLast bytes chunks)
+
+                    Nothing ->
+                        Task.succeed chunks
+            )
+
+
+{-| Write each chunk to `target`, in order. -}
+writeAll : Stream.Writable Bytes -> Array Bytes -> Task Stream.Error {}
+writeAll target chunks =
+    Array.foldl
+        (\bytes previous -> previous |> Task.andThen (\_ -> Stream.write bytes target |> Task.map (\_ -> {})))
+        (Task.succeed {})
+        chunks
 
 
 resolveProject : Context -> Task Report Terminal.PackageInstall.PackageResolution

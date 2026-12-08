@@ -9,7 +9,8 @@ geng init
 
 It asks before writing anything. `--platform=node` starts a program for
 Node.js, `--platform=browser` (the default) one for the browser, and
-`--package` a package instead of an application.
+`--package` a package instead of an application. A `src/` already there is
+kept, with what is in it.
 
 ## `geng.toml`
 
@@ -17,17 +18,19 @@ The manifest says what the project is and what it depends on:
 
 ```
 [application]
-geng = "0.6.0 <= v < 0.7.0"
+geng = "0.6.0 <= v"
 runtime = "node"
-target = "js"
+source-directories = ["src"]
 
 [dependencies]
-"github.com/geng-language/node" = "6.1.3 <= v < 7.0.0"
 ```
 
 - `runtime` is where the program runs: `browser`, `node`, `beam` or `os`.
-- `target` is what it is built to: `js`, `beam`, `native` or `wasm`.
-- `[dependencies]` lists packages by name with the versions you accept.
+- `target` is what it is built to: `js`, `beam`, `native` or `wasm`; without
+  it, `js`.
+- `[dependencies]` lists packages by name with the versions you accept. The
+  standard packages, `node` and `browser` among them, come with `geng` and are
+  never listed.
   `geng package install NAME` adds one; `geng.lock`, which `geng` writes, holds
   the versions chosen, and is committed with an application.
 - `[sources]` takes a package from a path, for one you are working on beside
@@ -44,5 +47,6 @@ Your modules go here, one file each, named as the module is: `Main` is
 geng make Main
 ```
 
-builds the module `Main` and what it imports. `geng run` builds and runs it.
-`geng help language` shows what goes in the files.
+builds the module `Main` and what it imports. `geng run Main` builds and runs
+it, and `geng run Main -- a b` passes it the arguments after `--`, each as
+written. `geng help language` shows what goes in the files.

@@ -226,10 +226,17 @@ buildLoop chan held done =
                   _ <- swapMVar slot (Just message)
                   return ()
               _ ->
-                putStrLn $
-                  if length message < width
-                    then '\r' : replicate width ' ' ++ '\r' : message
-                    else '\r' : message
+                -- Flushed, so the line is out before a report on stderr: to
+                -- a pipe, as the front end reads it, @putStrLn@ held it until
+                -- exit, after the report, and a terminal showed the report
+                -- run into "Compiling ..." (compiler#352; geng-lang
+                -- releasing.md RL20, row 07).
+                putStrFlush $
+                  ( if length message < width
+                      then '\r' : replicate width ' ' ++ '\r' : message
+                      else '\r' : message
+                  )
+                    ++ "\n"
 
 toFinalMessage :: Int -> BResult a -> [Char]
 toFinalMessage done result =

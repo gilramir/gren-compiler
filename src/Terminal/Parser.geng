@@ -107,6 +107,7 @@ type alias DocsFlags =
 type alias RunOptions =
     { moduleName : ModuleName
     , package : Maybe PackageName
+    , arguments : Array String
     , erlc : Maybe String
     , escript : Maybe String
     , debugInfo : Bool
@@ -465,7 +466,7 @@ parser =
             |> Cli.Parser.withCommand
                 { word = "run"
                 , arguments =
-                    Cli.Parser.oneArg moduleNameParser
+                    Cli.Parser.oneArgThenRest moduleNameParser
                 , flags =
                     Cli.Parser.initFlags 
                         (\package erlc escript debugInfo ->
@@ -487,21 +488,22 @@ parser =
                     PP.verticalBlock
                         [ PP.words "For example:"
                         , PP.empty
-                        , PP.words "geng run Main"
+                        , PP.words "geng run Main -- input.txt --verbose"
                             |> PP.indent
                             |> PP.color PP.Green
                         , PP.empty
                         , PP.words
                             """
-                            This tries to compile a Geng file named src/Main.geng, and then runs what it built.
+                            This tries to compile a Geng file named src/Main.geng, and then runs what it built, with what follows the -- as its arguments, each passed as it is written and never through a shell.
                             The file must have a `main`. For a project built for the beam target this builds the program the way geng make does, and what runs is the escript. For the native target it builds the executable the way geng make does, but compiles the C at -O0, and runs it.
                             """
                         ]
                 , builder =
-                    (\arg flags ->
+                    (\args flags ->
                         Run
-                            { moduleName = arg
+                            { moduleName = args.first
                             , package = flags.package
+                            , arguments = args.rest
                             , erlc = flags.erlc
                             , escript = flags.escript
                             , debugInfo = flags.debugInfo

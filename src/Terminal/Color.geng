@@ -1,0 +1,40 @@
+module Terminal.Color exposing (useColor)
+
+{-| Whether the front end, and the backend it starts, write color (geng-lang
+`releasing.md` RL20, row 12; compiler-node#20).
+
+`NO_COLOR` set to anything but the empty string turns it off, as
+<https://no-color.org> says; otherwise `FORCE_COLOR` set to anything but the
+empty string and `0` turns it on; otherwise there is color when standard
+output and standard error are both terminals. It was decided from standard
+output and input alone, so a report to a file from a terminal had escape
+codes, and an empty `NO_COLOR` turned color off.
+-}
+
+import Dict exposing (Dict)
+import Task exposing (Task)
+
+
+useColor : Dict String String -> Task x Bool
+useColor envVars =
+    let
+        set name =
+            when Dict.get name envVars is
+                Just value ->
+                    value /= ""
+
+                Nothing ->
+                    False
+    in
+    if set "NO_COLOR" then
+        Task.succeed False
+
+    else if set "FORCE_COLOR" && Dict.get "FORCE_COLOR" envVars /= Just "0" then
+        Task.succeed True
+
+    else
+        outputsAreTerminals
+
+
+@extern(js, "TerminalColor", "outputsAreTerminals")
+outputsAreTerminals : Task x Bool
