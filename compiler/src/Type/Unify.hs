@@ -8,6 +8,7 @@ module Type.Unify
   )
 where
 
+import Data.Bits ((.&.))
 import Data.Map.Strict qualified as Map
 import Data.Name qualified as Name
 import Gren.ModuleName qualified as ModuleName
@@ -27,7 +28,7 @@ unify :: Variable -> Variable -> IO Answer
 unify v1 v2 =
   case guardedUnify v1 v2 of
     Unify k ->
-      k [] onSuccess $ \vars () ->
+      k (UState [] [] 0) onSuccess $ \(UState vars _ _) () ->
         do
           (t1, t2) <- Type.toErrorTypePair v1 v2
           -- A shared class (a closed alias's, `m4-compiler-ram.md` §CR7)
@@ -43,8 +44,8 @@ unify v1 v2 =
             (True, True) -> return ()
           return (Err vars t1 t2)
 
-onSuccess :: [Variable] -> () -> IO Answer
-onSuccess vars () =
+onSuccess :: UState -> () -> IO Answer
+onSuccess (UState vars _ _) () =
   return (Ok vars)
 
 errorDescriptor :: Descriptor
@@ -53,12 +54,32 @@ errorDescriptor =
 
 -- CPS UNIFIER
 
+-- | What a unification carries along: the variables it made, and the pairs it
+-- is unifying now, outermost last. Meeting a pair again while it is still being
+-- unified means the two types are cyclic, and the pair is taken as equal for
+-- that inner meeting, the way recursive types are compared coinductively. The
+-- two are merged once their parts agree, and the let's occurs check then
+-- reports the INFINITE TYPE. Before, the fields were unified before the merge
+-- and the same pair was met again forever: two cyclic records grew the
+-- compiler's memory until it was killed, with nothing printed (compiler#97,
+-- elm/compiler#2241; geng-lang gren-open-issues.md §GI3, §GI9).
+--
+-- The pairs are searched only at depths that are powers of two, the third
+-- field being the depth. Searching at every depth was quadratic in how deep a
+-- type is: a function of 256 arguments is 256 nested arrows, and the scaling
+-- gate's @source/arity@ series grew 9 times over a fourfold step. Searching at
+-- 1, 2, 4, 8 … costs at most twice the depth in all. A cycle is still found:
+-- an endless descent meets finitely many pairs, so past some depth its pairs
+-- repeat with some period, and the next power of two past that depth and the
+-- period finds its pair already on the stack.
+data UState = UState [Variable] [(Variable, Variable)] !Int
+
 newtype Unify a
   = Unify
       ( forall r.
-        [Variable] ->
-        ([Variable] -> a -> IO r) ->
-        ([Variable] -> () -> IO r) ->
+        UState ->
+        (UState -> a -> IO r) ->
+        (UState -> () -> IO r) ->
         IO r
       )
 
@@ -97,10 +118,10 @@ instance Monad Unify where
 
 register :: IO Variable -> Unify Variable
 register mkVar =
-  Unify $ \vars ok _ ->
+  Unify $ \(UState vars inProgress depth) ok _ ->
     do
       var <- mkVar
-      ok (var : vars) var
+      ok (UState (var : vars) inProgress depth) var
 
 mismatch :: Unify a
 mismatch =
@@ -152,17 +173,44 @@ fresh (Context _ (Descriptor _ rank1 _ _) _ (Descriptor _ rank2 _ _)) content =
 
 guardedUnify :: Variable -> Variable -> Unify ()
 guardedUnify left right =
-  Unify $ \vars ok err ->
+  Unify $ \state@(UState vars inProgress depth) ok err ->
     do
       equivalent <- UF.equivalent left right
-      if equivalent
-        then ok vars ()
+      again <-
+        if depth .&. (depth - 1) == 0
+          then anyM (meets left right) inProgress
+          else return False
+      if equivalent || again
+        then ok state ()
         else do
           leftDesc <- UF.get left
           rightDesc <- UF.get right
           case actuallyUnify (Context left leftDesc right rightDesc) of
             Unify k ->
-              k vars ok err
+              k
+                (UState vars ((left, right) : inProgress) (depth + 1))
+                (\(UState vars1 _ _) () -> ok (UState vars1 inProgress depth) ())
+                err
+
+-- | Whether @(left, right)@ is the pair being unified, either way round.
+meets :: Variable -> Variable -> (Variable, Variable) -> IO Bool
+meets left right (a, b) =
+  do
+    sameA <- UF.equivalent left a
+    sameB <- UF.equivalent right b
+    if sameA && sameB
+      then return True
+      else do
+        crossA <- UF.equivalent left b
+        crossB <- UF.equivalent right a
+        return (crossA && crossB)
+
+anyM :: (a -> IO Bool) -> [a] -> IO Bool
+anyM _ [] = return False
+anyM p (x : xs) =
+  do
+    hit <- p x
+    if hit then return True else anyM p xs
 
 subUnify :: Variable -> Variable -> Unify ()
 subUnify var1 var2 =
@@ -359,7 +407,7 @@ unifyAlias context home name args realVar otherContent =
     Error ->
       mergeError context
 
-unifyAliasArgs :: [Variable] -> Context -> [(Name.Name, Variable)] -> [(Name.Name, Variable)] -> ([Variable] -> () -> IO r) -> ([Variable] -> () -> IO r) -> IO r
+unifyAliasArgs :: UState -> Context -> [(Name.Name, Variable)] -> [(Name.Name, Variable)] -> (UState -> () -> IO r) -> (UState -> () -> IO r) -> IO r
 unifyAliasArgs vars context args1 args2 ok err =
   case args1 of
     (_, arg1) : others1 ->
@@ -438,7 +486,7 @@ unifyStructure context flatType content otherContent =
 
 -- UNIFY ARGS
 
-unifyArgs :: [Variable] -> Context -> [Variable] -> [Variable] -> ([Variable] -> () -> IO r) -> ([Variable] -> () -> IO r) -> IO r
+unifyArgs :: UState -> Context -> [Variable] -> [Variable] -> (UState -> () -> IO r) -> (UState -> () -> IO r) -> IO r
 unifyArgs vars context args1 args2 ok err =
   case args1 of
     arg1 : others1 ->

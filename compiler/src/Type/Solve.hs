@@ -12,6 +12,7 @@ import Control.Monad
 import Core.AST qualified as Core
 import Data.Map.Strict ((!))
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.IntMap.Strict qualified as IntMap
 import Data.Map.Strict qualified as Map
 import Data.Maybe qualified as Maybe
 import Data.Name qualified as Name
@@ -21,10 +22,7 @@ import Data.Vector.Mutable qualified as MVector
 import Gren.ModuleName qualified as ModuleName
 import Reporting.Annotation qualified as A
 import Reporting.Error.Type qualified as Error
-import Reporting.Render.Type qualified as RT
-import Reporting.Render.Type.Localizer qualified as L
 import Type.Class qualified as Class
-import Type.Error qualified as ET
 import Type.Occurs qualified as Occurs
 import Type.Type as Type
 import Type.Unify qualified as Unify
@@ -38,10 +36,18 @@ run constraint =
     pools <- MVector.replicate 8 []
     closed <- newIORef Map.empty
 
-    (State env mark errors nodes literals _) <-
+    (State env mark errors regionedNodes literals _) <-
       solve Map.empty outermostRank pools (emptyState closed) constraint
+    let nodes = Map.map snd regionedNodes
 
-    case errors of
+    -- A cycle the lets' occurs checks did not see, before anything below
+    -- walks the node types, which would never end (see 'Occurs.cyclic').
+    infinite <-
+      case errors of
+        [] -> firstCyclic (Map.elems regionedNodes)
+        _ -> return Nothing
+
+    case maybe errors (: errors) infinite of
       [] ->
         do
           -- The second of defaulting's two moments; see 'defaultAmbiguous'.
@@ -63,6 +69,45 @@ run constraint =
           return (Right (Solved annotations nodeTypes coreNodeTypes defaults widths))
       e : es ->
         return $ Left (NE.List e es)
+
+-- | The first node whose type holds a cycle, as an INFINITE TYPE at its
+-- region ('Occurs.cyclic'). Every node shares one table, so each class is
+-- walked once.
+firstCyclic :: [(A.Region, Type)] -> IO (Maybe Error.Error)
+firstCyclic regioned =
+  do
+    table <- newIORef mempty
+    let check [] = return Nothing
+        check ((region, tipe) : rest) =
+          do
+            found <- firstCyclicVar table (typeVariables tipe)
+            case found of
+              Just var ->
+                do
+                  errorType <- Type.toErrorType var
+                  return (Just (Error.InfiniteType region (Name.fromChars "this expression") errorType))
+              Nothing ->
+                check rest
+    check regioned
+
+firstCyclicVar :: IORef (IntMap.IntMap Int) -> [Variable] -> IO (Maybe Variable)
+firstCyclicVar _ [] = return Nothing
+firstCyclicVar table (var : vars) =
+  do
+    found <- Occurs.cyclic table var
+    if found then return (Just var) else firstCyclicVar table vars
+
+-- | The variables a constraint-level type mentions, its only way to a cycle.
+typeVariables :: Type -> [Variable]
+typeVariables tipe =
+  case tipe of
+    PlaceHolder _ -> []
+    VarN var -> [var]
+    AliasN _ _ args real -> concatMap (typeVariables . snd) args ++ typeVariables real
+    AppN _ _ args -> concatMap typeVariables args
+    FunN a b -> typeVariables a ++ typeVariables b
+    EmptyRecordN _ -> []
+    RecordN fields ext -> concatMap typeVariables (Map.elems fields) ++ typeVariables ext
 
 -- | What a successful solve produces.
 --
@@ -120,7 +165,7 @@ data State = State
     -- | The constraint-level type recorded for each expression node, zonked
     -- once at the end of the solve rather than as it is recorded — a node's
     -- type is not final until everything that can unify with it has run.
-    _nodes :: Map.Map Can.NodeId Type,
+    _nodes :: Map.Map Can.NodeId (A.Region, Type),
     -- | 'CLiteral's, newest first; reversed once at the end so that a module's
     -- errors come out in source order.
     _literals :: [(LiteralSite, A.Region, Integer, Type)],
@@ -147,11 +192,11 @@ solve env rank pools state constraint =
         case answer of
           Unify.Ok vars ->
             do
-              introduce rank pools vars
+              introduceUnified rank pools vars
               return state
           Unify.Err vars actualType expectedType ->
             do
-              introduce rank pools vars
+              introduceUnified rank pools vars
               return $
                 addError state $
                   Error.BadExpr region category actualType $
@@ -164,11 +209,11 @@ solve env rank pools state constraint =
         case answer of
           Unify.Ok vars ->
             do
-              introduce rank pools vars
+              introduceUnified rank pools vars
               return state
           Unify.Err vars actualType expectedType ->
             do
-              introduce rank pools vars
+              introduceUnified rank pools vars
               return $
                 addError state $
                   Error.BadExpr region (Error.Local name) actualType $
@@ -181,11 +226,11 @@ solve env rank pools state constraint =
         case answer of
           Unify.Ok vars ->
             do
-              introduce rank pools vars
+              introduceUnified rank pools vars
               return state
           Unify.Err vars actualType expectedType ->
             do
-              introduce rank pools vars
+              introduceUnified rank pools vars
               return $
                 addError state $
                   Error.BadExpr region (Error.Foreign name) actualType $
@@ -198,11 +243,11 @@ solve env rank pools state constraint =
         case answer of
           Unify.Ok vars ->
             do
-              introduce rank pools vars
+              introduceUnified rank pools vars
               return state
           Unify.Err vars actualType expectedType ->
             do
-              introduce rank pools vars
+              introduceUnified rank pools vars
               return $
                 addError state $
                   Error.BadPattern
@@ -213,10 +258,10 @@ solve env rank pools state constraint =
     CLiteral site region value tipe ->
       -- Recorded and not checked: the type is a variable until the solve ends.
       return state {_literals = (site, region, value, tipe) : _literals state}
-    CNode nid tipe ->
+    CNode nid region tipe ->
       -- Recording only. Nothing is unified and no variable is allocated, so a
       -- CNode cannot change what typechecks or what generalizes.
-      return state {_nodes = Map.insert nid tipe (_nodes state)}
+      return state {_nodes = Map.insert nid (region, tipe) (_nodes state)}
     CAnd constraints ->
       foldM (solve env rank pools) state constraints
     CLet [] flexs _ headerCon CTrue ->
@@ -274,33 +319,53 @@ solveLet restricted env rank pools state rigids flexs header headerCon subCon =
         -- close the ambiguous constrained variables (`classes.md` §0)
         defaultAmbiguous headerMark (map A.toValue (Map.elems locals)) generalized
 
-        -- check that things went well
-        mapM_ isGeneric rigids
+        -- An annotation's variables must have generalized. One that did not
+        -- was tied to a variable of an enclosing rank: the definition uses
+        -- something the enclosing definition fixed. That is the program's
+        -- mistake, and it was an `error` here that ended the compiler's
+        -- thread (compiler#105, #187; geng-lang gren-open-issues.md §GI3).
+        tooGeneral <- notGeneric rigids
+        reported <- traverse (tooGeneralError header) tooGeneral
+        let errors1 = reverse (Maybe.catMaybes reported) ++ errors
 
         let newEnv = Map.union env (Map.map A.toValue locals)
-        let tempState = State savedEnv finalMark errors nodes literals closed
+        let tempState = State savedEnv finalMark errors1 nodes literals closed
         newState <- solve newEnv rank nextPools tempState subCon
 
         foldM occurs newState (Map.toList locals)
 
--- Check that a variable has rank == noRank, meaning that it can be generalized.
-isGeneric :: Variable -> IO ()
-isGeneric var =
-  do
-    (Descriptor _ rank _ _) <- UF.get var
-    if rank == noRank
-      then return ()
-      else do
-        tipe <- Type.toErrorType var
-        error $
-          "You ran into a compiler bug. Here are some details for the developers:\n\n"
-            ++ "    "
-            ++ show (ET.toDoc L.empty RT.None tipe)
-            ++ " [rank = "
-            ++ show rank
-            ++ "]\n\n"
-            ++ "Please create an <http://sscce.org/> and then report it\n\
-               \at <https://github.com/gren-lang/compiler/issues>\n\n"
+-- | The annotation's variables that did not generalize (rank /= noRank), each
+-- once, with its name, and made 'Error' so that nothing after reports them
+-- again.
+notGeneric :: [Variable] -> IO [Name.Name]
+notGeneric rigids =
+  fmap Maybe.catMaybes $
+    forM rigids $ \var ->
+      do
+        (Descriptor content rank _ _) <- UF.get var
+        if rank == noRank
+          then return Nothing
+          else do
+            UF.set var (Descriptor Error noRank noMark Nothing)
+            return $
+              case content of
+                RigidVar name -> Just name
+                RigidSuper _ name -> Just name
+                _ -> Just (Name.fromChars "a")
+
+-- | The report for one such variable, at the let's annotated definition: the
+-- header's one name, as a typed definition's let has.
+tooGeneralError :: Map.Map Name.Name (A.Located Type) -> Name.Name -> IO (Maybe Error.Error)
+tooGeneralError header variable =
+  return $
+    case Map.toList header of
+      (name, A.At region _) : _ ->
+        Just (Error.AnnotationTooGeneral region name variable)
+      [] ->
+        error
+          "You ran into a compiler bug: an annotation's type variable did not\
+          \ generalize in a let with no definition. Please report it at\
+          \ <https://github.com/geng-language/geng/issues>."
 
 -- EXPECTATIONS TO VARIABLE
 
@@ -646,6 +711,24 @@ adjustRankContent youngMark visitMark groupRank content =
           return groupRank
 
 -- REGISTER VARIABLES
+
+-- | The variables a unification made, into this rank's pool. Each was made at
+-- the lower of the two sides' ranks, and may since have been merged into a
+-- class of a lower rank still, so it keeps a lower rank than this one. Setting
+-- it to this rank, as 'introduce' does a new variable, raised that class's
+-- rank above the pool that held it. When that pool's 'generalize' sorted its
+-- variables by rank, the class's rank was past the end of the table:
+-- "index out of bounds (3,3)" and a compiler that stopped with "thread blocked
+-- indefinitely in an MVar operation", on programs with a type error in a
+-- record update or a field access in a `let` (compiler#105; geng-lang
+-- gren-open-issues.md §GI3, §GI9). A variable with no rank yet takes this one.
+introduceUnified :: Int -> Pools -> [Variable] -> IO ()
+introduceUnified rank pools variables =
+  do
+    MVector.modify pools (variables ++) rank
+    forM_ variables $ \var ->
+      UF.modify var $ \(Descriptor content old mark copy) ->
+        Descriptor content (if old == noRank then rank else min old rank) mark copy
 
 introduce :: Int -> Pools -> [Variable] -> IO ()
 introduce rank pools variables =

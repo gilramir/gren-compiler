@@ -38,7 +38,7 @@ type RTV =
 
 constrain :: RTV -> Can.Expr -> Expected Type -> IO Constraint
 constrain rtv (Can.Expr nid region expression) expected =
-  recordNodeType nid expected <$> constrainHelp rtv nid region expression expected
+  recordNodeType nid region expected <$> constrainHelp rtv nid region expression expected
 
 -- | Attach the node's type to the constraint it generates.
 --
@@ -49,9 +49,9 @@ constrain rtv (Can.Expr nid region expression) expected =
 -- cannot be added without its type being recorded, which is the property that
 -- lets the Core lowering demand a type for every node instead of tolerating a
 -- `Maybe`.
-recordNodeType :: Can.NodeId -> Expected Type -> Constraint -> Constraint
-recordNodeType nid expected constraint =
-  CAnd [CNode nid (expectedType expected), constraint]
+recordNodeType :: Can.NodeId -> A.Region -> Expected Type -> Constraint -> Constraint
+recordNodeType nid region expected constraint =
+  CAnd [CNode nid region (expectedType expected), constraint]
 
 -- | Attach an untyped definition's type to the constraints it generates.
 --
@@ -67,9 +67,9 @@ recordNodeType nid expected constraint =
 -- by which time the enclosing `CLet` has generalized whatever it generalizes,
 -- so the arrows peel off to the same types the argument patterns were checked
 -- against.
-recordDefType :: Can.NodeId -> Type -> Constraint -> Constraint
-recordDefType nid tipe constraint =
-  CAnd [CNode nid tipe, constraint]
+recordDefType :: Can.NodeId -> A.Region -> Type -> Constraint -> Constraint
+recordDefType nid region tipe constraint =
+  CAnd [CNode nid region tipe, constraint]
 
 -- | A numeric literal directly under a @Negate@, with the sign folded into it.
 --
@@ -576,7 +576,7 @@ constrainDef rtv def bodyCon =
         -- generalizes no class-constrained variable (`classes.md` §0.3).
         let restrict = if null args then CRestrict else id
         return $
-          recordDefType nid tipe $
+          recordDefType nid region tipe $
             restrict $
               CLet
                 { _rigidVars = [],
@@ -904,7 +904,7 @@ recDefsWith restricted rtv defs bodyCon rigidInfo flexInfo =
             recDefsWith restricted rtv otherDefs bodyCon rigidInfo $
               Info
                 { _vars = newFlexVars ++ flexVars,
-                  _cons = recordDefType nid tipe defCon : flexCons,
+                  _cons = recordDefType nid region tipe defCon : flexCons,
                   _headers = Map.insert name (A.At region tipe) flexHeaders
                 }
         Can.TypedDef (A.At region name) freeVars typedArgs expr srcResultType refinements ->

@@ -204,7 +204,10 @@ setup config { projectPath, outline } =
                         identity
 
                     else
-                        Dict.set "GIT_SSH_COMMAND" "ssh -o BatchMode=yes"
+                        -- An unreachable host is given up on: without a
+                        -- timeout, ssh waits for the kernel's (geng-lang
+                        -- gren-open-issues.md §GI9).
+                        Dict.set "GIT_SSH_COMMAND" "ssh -o BatchMode=yes -o ConnectTimeout=15"
                    )
                 -- git's own transports only: a source URL in a project being
                 -- built cannot name a remote helper (`<helper>::`, `fd::`),

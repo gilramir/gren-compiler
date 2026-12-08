@@ -79,7 +79,7 @@ data Constraint
     -- constraint that recorded by allocating a variable at the current rank
     -- could change what generalization sees, and this pass has to be
     -- observationally invisible to inference (`docs/m1a-node-types.md`).
-    CNode Can.NodeId Type
+    CNode Can.NodeId A.Region Type
   | -- | Record a numeric literal's value and the type it was constrained
     -- against, for D63's range check (@syntax.md@ S5, @docs\/m1b-int.md@ §I20).
     --
@@ -846,8 +846,18 @@ termToErrorType term =
                   ET.Record errFields (ET.FlexOpen ext)
                 ET.RigidVar ext ->
                   ET.Record errFields (ET.RigidOpen ext)
+                ET.FlexSuper _ ext ->
+                  ET.Record errFields (ET.FlexOpen ext)
+                ET.RigidSuper _ ext ->
+                  ET.Record errFields (ET.RigidOpen ext)
+                -- A row that ended in something no record can end in: a type
+                -- variable that is both a record's row and a field's type, as
+                -- in `{ a | a : a }`, met a `String` (compiler#106). The type
+                -- is in error already, and this is only how it is shown: the
+                -- fields the record has, closed. It was an `error` that ended
+                -- the compiler while it wrote the report.
                 _ ->
-                  error "Used toErrorType on a type that is not well-formed"
+                  ET.Record errFields ET.Closed
         return $
           case end of
             Just (Refined home name) -> ET.Alias home name [] record

@@ -242,6 +242,9 @@ rootCore modules root =
 getStyle :: Maybe Output -> Bool -> IO Reporting.Style
 getStyle maybeOutput report =
   case (maybeOutput, report) of
+    -- JSON first: it is silent on success too, so the program on standard
+    -- output stays clean, and a failure is still reported as asked.
+    (_, True) -> return Reporting.json
     (Just DevStdOut, _) -> return Reporting.silent
     (_, False) ->
       do
@@ -249,7 +252,6 @@ getStyle maybeOutput report =
         -- (D844): the CLI prints the refusal, or the run after it the build.
         stage <- Env.lookupEnv "GENG_REFINE_STAGE"
         if maybe False (/= "") stage then Reporting.heldTerminal else Reporting.terminal
-    (_, True) -> return Reporting.json
 
 getMode :: Bool -> Task Generate.Mode
 getMode optimize =

@@ -44,6 +44,11 @@ data Error
   = BadExpr A.Region Category T.Type (Expected T.Type)
   | BadPattern A.Region PCategory T.Type (PExpected T.Type)
   | InfiniteType A.Region Name.Name T.Type
+  | -- | A let's annotation names a type variable its definition cannot be
+    -- general in: the definition uses something whose type the enclosing
+    -- definition fixed. The region and name are the annotated definition's,
+    -- the second name the type variable's (compiler#105, #187).
+    AnnotationTooGeneral A.Region Name.Name Name.Name
 
 -- EXPRESSION EXPECTATIONS
 
@@ -158,6 +163,8 @@ toReport source localizer nominals err =
       toPatternReport source localizer region category tipe expected
     InfiniteType region name overallType ->
       toInfiniteReport source localizer region name overallType
+    AnnotationTooGeneral region name variable ->
+      toTooGeneralReport source region name variable
 
 -- TO PATTERN REPORT
 
@@ -927,7 +934,7 @@ toExprReport source localizer exprRegion category tipe expected =
                           "But this update needs it to be compatable with:",
                           [ D.reflow
                               "Do you mind creating an <http://sscce.org/> that produces this error message and\
-                              \ sharing it at <https://github.com/gren/error-message-catalog/issues> so we\
+                              \ sharing it at <https://github.com/geng-language/geng/issues> so we\
                               \ can try to give better advice here?"
                           ]
                         )
@@ -1863,6 +1870,33 @@ badEquality localizer op tipe expected =
             else D.reflow "Different types can never be equal though! Which side is messed up?"
         ]
     )
+
+-- ANNOTATIONS TOO GENERAL
+
+toTooGeneralReport :: Code.Source -> A.Region -> Name.Name -> Name.Name -> Report.Report
+toTooGeneralReport source region name variable =
+  Report.Report "ANNOTATION TOO GENERAL" region [] $
+    Code.toSnippet
+      source
+      region
+      Nothing
+      ( D.reflow $
+          "The type annotation for `" <> Name.toChars name <> "` says it works for any type `"
+            <> Name.toChars variable
+            <> "`:",
+        D.stack
+          [ D.reflow $
+              "But its definition uses something from outside the `let` whose type is\
+              \ not general: it is one type for the whole of the enclosing definition, so\
+              \ `" <> Name.toChars name <> "` can only ever be that one type.",
+            D.toSimpleNote $
+              "A type variable in an annotation inside a `let` is a new one: it is not the\
+              \ same as a variable of the same name in the enclosing annotation, so it\
+              \ cannot stand for a type that definition already fixed. Remove this\
+              \ annotation and I will work the type out, or write the type itself if it\
+              \ is a concrete one."
+          ]
+      )
 
 -- INFINITE TYPES
 

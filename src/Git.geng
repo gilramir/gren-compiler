@@ -69,7 +69,7 @@ type Error
     | NoSuchRepo
     | NoSuchRepoOrVersion SemanticVersion
     | FailedCommand { args : Array String, message : String }
-    | NoRepository { identifier : String, tried : Array String }
+    | NoRepository { identifier : String, tried : Array { url : String, why : String } }
     | NoSuchTag { repository : String, tag : String }
     | MovedTag { repository : String, tag : String, locked : String, found : String }
     | CacheError FileSystem.Error
@@ -136,7 +136,17 @@ report title context err =
             ( PP.verticalBlock
                 [ PP.words (context ++ ", but no git server answered for " ++ identifier ++ ". I tried:")
                 , PP.empty
-                , PP.verticalBlock (Array.map PP.text tried)
+                , PP.verticalBlock
+                    (Array.map
+                        (\attempt ->
+                            if attempt.why == "" then
+                                PP.text attempt.url
+
+                            else
+                                PP.verticalBlock [ PP.text attempt.url, PP.indent (PP.words attempt.why) ]
+                        )
+                        tried
+                    )
                     |> PP.indent
                 , PP.empty
                 , PP.words
@@ -417,29 +427,29 @@ listRefs context root =
 firstAnswer : Context -> String -> Array { root : String, url : String } -> Task Error Remote
 firstAnswer context identifier attempts =
     let
-        tried =
-            Array.map .url attempts
-
-        go remaining =
+        -- Each URL with why it gave no answer, for the report: a host that
+        -- never answers and a repository that is not there are different
+        -- mistakes (geng-lang gren-open-issues.md §GI9).
+        go remaining tried =
             when Array.popFirst remaining is
                 Nothing ->
                     Task.fail (NoRepository { identifier = identifier, tried = tried })
 
                 Just { first, rest } ->
-                    runGit context [ "ls-remote", "--tags", "--", first.url ] Nothing
-                        |> Task.map (\output -> Just { root = first.root, url = first.url, refs = parseRefs output })
-                        |> Task.onError (\_ -> Task.succeed Nothing)
+                    runGitFor listingTimeLimit context [ "ls-remote", "--tags", "--", first.url ] Nothing
+                        |> Task.map (\output -> Ok { root = first.root, url = first.url, refs = parseRefs output })
+                        |> Task.onError (\err -> Task.succeed (Err (whyNoAnswer err)))
                         |> Task.andThen
                             (\answer ->
                                 when answer is
-                                    Just remote ->
+                                    Ok remote ->
                                         Task.succeed remote
 
-                                    Nothing ->
-                                        go rest
+                                    Err why ->
+                                        go rest (Array.pushLast { url = first.url, why = why } tried)
                             )
     in
-    go attempts
+    go attempts []
 
 
 {-| `<commit> TAB refs/tags/<name>` lines. An annotated tag has a second line,
@@ -700,7 +710,7 @@ tryUrls context root known action =
                         |> Task.map (\_ -> {})
                         |> Task.onError (\err -> go rest err)
     in
-    go candidates (NoRepository { identifier = root, tried = candidates })
+    go candidates (NoRepository { identifier = root, tried = Array.map (\url -> { url = url, why = "" }) candidates })
 
 
 headOf : Context -> Path -> Task Error String
@@ -779,7 +789,46 @@ checkoutPath cacheRoot root commit =
 
 
 runGit : Context -> Array String -> Maybe Path -> Task Error String
-runGit context args directory =
+runGit =
+    runGitFor (10 * 60 * 1000)
+
+
+{-| How long listing a repository's tags may take, in milliseconds. A host
+that drops the connection's packets is waited on until the kernel gives up,
+133 seconds here over `https`, which has no connect timeout of its own; and a
+listing is a few kilobytes. (`ssh` is given `ConnectTimeout` by the caller's
+environment, `Terminal.PackageInstall`.)
+-}
+listingTimeLimit : Int
+listingTimeLimit =
+    30 * 1000
+
+
+{-| The first line git wrote to standard error, which is the cause (ssh's
+"connect to host … Connection timed out", curl's "Failed to connect", "remote:
+Repository not found"); the lines after it are git's advice. Or that it was
+stopped.
+-}
+whyNoAnswer : Error -> String
+whyNoAnswer err =
+    when err is
+        FailedCommand { message } ->
+            if String.contains "Exit code: -1" message then
+                "no answer in " ++ String.fromInt (listingTimeLimit // 1000) ++ " seconds"
+
+            else
+                String.lines message
+                    |> Array.map (\line -> String.trim (if String.startsWith "Message: " line then String.dropFirst 9 line else line))
+                    |> Array.keepIf (\line -> line /= "" && not (String.startsWith "Exit code:" line))
+                    |> Array.first
+                    |> Maybe.withDefault "no answer"
+
+        _ ->
+            "no answer"
+
+
+runGitFor : Int -> Context -> Array String -> Maybe Path -> Task Error String
+runGitFor milliseconds context args directory =
     ChildProcess.run
         context.cpPermission
         "git"
@@ -794,7 +843,7 @@ runGit context args directory =
                     ChildProcess.InheritWorkingDirectory
         , environmentVariables = ChildProcess.MergeWithEnvironmentVariables context.environment
         , maximumBytesWrittenToStreams = 64 * 1024 * 1024
-        , runDuration = ChildProcess.Milliseconds (10 * 60 * 1000)
+        , runDuration = ChildProcess.Milliseconds milliseconds
         }
         |> Task.mapError (constructFailedCommand args)
         -- Lossy, so one tag name that is not UTF-8 is one tag that is not a

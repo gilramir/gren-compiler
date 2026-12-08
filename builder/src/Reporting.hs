@@ -112,8 +112,14 @@ attemptWithStyle style toReport work =
               return a
       Left x ->
         case style of
+          -- Silent is for progress only: a build writing its program to
+          -- standard output keeps that clean, but its failure goes to
+          -- standard error. It exited 1 with nothing written (compiler#388;
+          -- geng-lang gren-open-issues.md §GI3).
           Silent ->
-            do Exit.exitFailure
+            do
+              Exit.toStderr (toReport x)
+              Exit.exitFailure
           Json ->
             do
               B.hPutBuilder stderr (Encode.encodeUgly (Exit.toJson (toReport x)))
@@ -331,7 +337,7 @@ putException e = do
           \ version that still triggers this message. Ideally in a single Main.geng and\
           \ geng.toml file.",
         D.reflow $
-          "From there open a NEW issue at https://github.com/gren-lang/compiler/issues with\
+          "From there open a NEW issue at https://github.com/geng-language/geng/issues with\
           \ your reduced example pasted in directly. (Not a link to a repo or gist!) Do not\
           \ worry about if someone else saw something similar. More examples is better!",
         D.reflow $
