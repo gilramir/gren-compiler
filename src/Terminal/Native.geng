@@ -1201,7 +1201,7 @@ pkgConfig config linked kind =
                                         Nothing ->
                                             Task.fail <|
                                                 refuse
-                                                    [ PP.words (linked.name ++ " links " ++ String.join ", " linked.modules ++ ", in its [native] table, and pkg-config " ++ kind ++ " failed with status " ++ String.fromInt err.exitCode ++ ":")
+                                                    [ PP.words (linked.name ++ " links " ++ String.join ", " linked.modules ++ ", in its [native] table, and pkg-config " ++ kind ++ " failed: it " ++ ChildProcess.describeEnding err.ending ++ ":")
                                                     , PP.empty
                                                     , PP.words (String.trim (text err.stderr))
                                                     ]

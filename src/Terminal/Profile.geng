@@ -586,7 +586,7 @@ chainsOfChunk config addresses =
                             "geng profile reads the program's line table with addr2line, from binutils. Install it, or tell me which one to run with the GENG_ADDR2LINE environment variable."
 
                     ChildProcess.ProgramError e ->
-                        Report.create "ADDR2LINE FAILED" Nothing (PP.words (config.addr2line ++ " exited with status " ++ String.fromInt e.exitCode ++ "."))
+                        Report.create "ADDR2LINE FAILED" Nothing (PP.words (config.addr2line ++ " " ++ ChildProcess.describeEnding e.ending ++ "."))
             )
 
 

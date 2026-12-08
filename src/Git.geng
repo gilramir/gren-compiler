@@ -813,13 +813,13 @@ whyNoAnswer : Error -> String
 whyNoAnswer err =
     when err is
         FailedCommand { message } ->
-            if String.contains "Exit code: -1" message then
+            if String.startsWith ("It " ++ ChildProcess.describeEnding ChildProcess.TimedOut) message then
                 "no answer in " ++ String.fromInt (listingTimeLimit // 1000) ++ " seconds"
 
             else
                 String.lines message
                     |> Array.map (\line -> String.trim (if String.startsWith "Message: " line then String.dropFirst 9 line else line))
-                    |> Array.keepIf (\line -> line /= "" && not (String.startsWith "Exit code:" line))
+                    |> Array.keepIf (\line -> line /= "" && not (String.startsWith "It " line) && not (String.startsWith "Exit code:" line))
                     |> Array.first
                     |> Maybe.withDefault "no answer"
 
@@ -893,7 +893,7 @@ clonePackage cpPerm repo name version =
         |> Task.mapError
             (\details ->
                 when details is
-                    ChildProcess.ProgramError { exitCode = 128 } ->
+                    ChildProcess.ProgramError { ending = ChildProcess.ExitedWith 128 } ->
                         NoSuchRepoOrVersion version
 
                     _ ->
@@ -941,7 +941,7 @@ constructFailedCommand args details =
 
                 ChildProcess.ProgramError err ->
                     String.join "\n"
-                        [ "Exit code: " ++ String.fromInt err.exitCode
+                        [ "It " ++ ChildProcess.describeEnding err.ending ++ "."
                         , "Message: " ++ Bytes.toStringLossy err.stderr
                         ]
         }
@@ -987,7 +987,7 @@ fetchVersions cpPerm name =
         |> Task.mapError
             (\details ->
                 when details is
-                    ChildProcess.ProgramError { exitCode = 128 } ->
+                    ChildProcess.ProgramError { ending = ChildProcess.ExitedWith 128 } ->
                         NoSuchRepo
 
                     _ ->
