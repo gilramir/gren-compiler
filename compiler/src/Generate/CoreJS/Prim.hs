@@ -1382,22 +1382,45 @@ type alias Process =
 var _TaskPrim_working = false;
 var _TaskPrim_queue = [];
 
+// A throw out of a step ends the program, on every host (Dnene130; geng-lang
+// gren-open-issues.md §GI6, §GI7). On node the throw reaches D257's handler,
+// which exits. A browser has no such end, so the program ends here: no
+// process is stepped again, and the console says so beside the error. Before,
+// `_TaskPrim_working` stayed set by accident, which stopped every process as
+// well, but without a word, and a page that looked alive did nothing.
+var _TaskPrim_ended = false;
+
 function _TaskPrim_enqueue(proc) {
+  if (_TaskPrim_ended) {
+    return;
+  }
   _TaskPrim_queue.push(proc);
   if (_TaskPrim_working) {
     return;
   }
   _TaskPrim_working = true;
-  // Make sure tasks created during _step are run
-  while (_TaskPrim_queue.length > 0) {
-    const activeProcs = _TaskPrim_queue;
-    _TaskPrim_queue = [];
+  try {
+    // Make sure tasks created during _step are run
+    while (_TaskPrim_queue.length > 0) {
+      const activeProcs = _TaskPrim_queue;
+      _TaskPrim_queue = [];
 
-    for (const proc of activeProcs) {
-      _TaskPrim_step(proc);
+      for (const proc of activeProcs) {
+        _TaskPrim_step(proc);
+      }
     }
+  } catch (e) {
+    _TaskPrim_ended = true;
+    _TaskPrim_queue = [];
+    if (!(typeof process !== "undefined" && process.stdout && process.stderr)) {
+      console.error(
+        "The program has stopped: a task threw, so no task runs again.",
+      );
+    }
+    throw e;
+  } finally {
+    _TaskPrim_working = false;
   }
-  _TaskPrim_working = false;
 }
 
 function _TaskPrim_step(proc) {
