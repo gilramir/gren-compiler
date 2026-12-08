@@ -40,7 +40,22 @@ confirm { stdout, stdin, useColor, interactive, question, defaultValue } =
         PP.block [ question, PP.text legend ]
             |> Cli.Report.prettyPrint { useColor = useColor }
             |> Stream.Log.string stdout
-            |> Task.andThen (\_ -> Stream.readBytesAsString stdin)
+            |> Task.andThen
+                (\_ ->
+                    Stream.readBytesAsString stdin
+                        -- Input that ends before an answer (Ctrl-D, or a
+                        -- closed pipe) is a "no": nothing is done that the
+                        -- person did not agree to.
+                        |> Task.onError
+                            (\err ->
+                                when err is
+                                    Stream.Closed ->
+                                        Task.succeed "n"
+
+                                    _ ->
+                                        Task.fail err
+                            )
+                )
             |> Task.map
                 (\answer ->
                     when String.trim <| String.toLower answer is

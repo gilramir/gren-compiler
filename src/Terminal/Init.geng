@@ -23,8 +23,6 @@ import Compiler.Outline as Outline exposing (Outline)
 import Compiler.License as License
 import Compiler.Paths
 import Terminal.Help
-import Git
-import SemanticVersion exposing (SemanticVersion)
 import SemanticVersionRange
 import Dict
 import Meta
@@ -50,8 +48,6 @@ type Error
     = AlreadyInitialized
     | FileSystemFailure FileSystem.Error
     | PromptError Stream.Error
-    | CouldNotRetrieveVersions { packageName : PackageName, error : Git.Error }
-    | NoVersionFound PackageName
     | InstallError PackageInstall.PackageInstallError
 
 
@@ -116,62 +112,23 @@ run config =
 
 runNonInteractive : Config -> Path -> Task Error Outline
 runNonInteractive config projectPath =
-    let
-        deps =
-            dependenciesForPlatform config.platform
-    in
-    deps
-        |> Array.map
-            (\packageName ->
-                Git.fetchLatestVersion config.cpPermission packageName
-                    |> Task.mapError
-                        (\err ->
-                            CouldNotRetrieveVersions { packageName = packageName, error = err }
-                        )
-                    |> Task.map
-                        (\vsn ->
-                            { name = packageName
-                            , version = vsn
-                            }
-                        )
-            )
-        |> Task.concurrent
-        |> Task.andThen (generateManifest config projectPath)
+    generateManifest config projectPath
 
 
-{-| The packages a new project starts with. `core` is not one of them: every
-project has it and no manifest lists it (K7).
+{-| Write a new `geng.toml` and make `src/`. A new project lists no
+dependencies: every platform's package (`browser`, `node`, `os`, ...) is a
+standard package, which comes with the toolchain and which a manifest may not
+name (geng-lang `releasing.md` Dnene106), and `core` is in every project (K7).
+
+`src/` is made first, and one already there is kept, so a project whose
+sources came before its manifest can be initialized, and a failure to make it
+leaves no `geng.toml` behind (compiler-node#21).
 -}
-dependenciesForPlatform : Platform -> Array PackageName
-dependenciesForPlatform platform =
-  when platform is
-    Platform.Common ->
-        []
-
-    Platform.Host ->
-        []
-
-    Platform.Browser ->
-        [ PackageName.browser ]
-
-    Platform.Node ->
-        [ PackageName.node ]
-
-
-{-| Write a new `geng.toml`, once its dependencies are known to resolve. Each
-dependency is a range from its newest release to the next breaking one, since
-the lower bound is the version a build uses.
--}
-generateManifest : Config -> Path -> Array { name : PackageName, version : SemanticVersion } -> Task Error Outline
-generateManifest config projectPath deps =
+generateManifest : Config -> Path -> Task Error Outline
+generateManifest config projectPath =
     let
         dependencies =
-            Array.foldl
-                (\{ name, version } dict ->
-                    Dict.set (PackageName.toString name) (upToNextBreaking version) dict
-                )
-                Dict.empty
-                deps
+            Dict.empty
 
         -- Open above: every later compiler builds the project until its
         -- author says otherwise, so a release does not put every package
@@ -231,30 +188,16 @@ generateManifest config projectPath deps =
         |> Task.mapError InstallError
         |> Task.andThen
             (\_ ->
-                Path.append (Path.fromPosixString Outline.fileName) projectPath
-                    |> FileSystem.writeFile config.fsPermission (Bytes.fromString (Outline.toToml outline))
+                Path.append (Path.fromPosixString "src") projectPath
+                    |> FileSystem.makeDirectory config.fsPermission { recursive = True }
                     |> Task.andThen
                         (\_ ->
-                            Path.append (Path.fromPosixString "src") projectPath
-                                |> FileSystem.makeDirectory config.fsPermission { recursive = False }
+                            Path.append (Path.fromPosixString Outline.fileName) projectPath
+                                |> FileSystem.writeFile config.fsPermission (Bytes.fromString (Outline.toToml outline))
                         )
                     |> Task.mapError FileSystemFailure
                     |> Task.map (\_ -> outline)
             )
-
-
-upToNextBreaking : SemanticVersion -> SemanticVersionRange.SemanticVersionRange
-upToNextBreaking version =
-    let
-        upper =
-            if version.major == 0 then
-                { major = 0, minor = version.minor + 1, patch = 0 }
-
-            else
-                { major = version.major + 1, minor = 0, patch = 0 }
-    in
-    SemanticVersionRange.of version upper
-        |> Maybe.withDefault (SemanticVersionRange.fromExact version)
 
 
 prettifyError : Error -> Report
@@ -305,28 +248,6 @@ prettifyError err =
                     , PP.words (Stream.errorToString streamError)
                         |> PP.color PP.Red
                         |> PP.indent
-                    , PP.empty
-                    , PP.words "This is most likely a bug. Consider submitting a bug report."
-                    ]
-                )
-
-        CouldNotRetrieveVersions { packageName, error } ->
-            Git.report
-                "FAILED TO LOAD DEPENDENCIES"
-                ("I tried to find the latest compatible versions of the " ++ PackageName.toString packageName)
-                error
-
-        NoVersionFound packageName ->
-            Report.create
-                "FAILED TO LOAD DEPENDENCIES"
-                Nothing
-                (PP.verticalBlock
-                    [ PP.words "I tried to find the latest compatible versions of the"
-                    , PP.text " "
-                    , PP.text (PackageName.toString packageName)
-                        |> PP.color PP.Green
-                    , PP.text " "
-                    , PP.words "but failed to find any versions for that package!"
                     , PP.empty
                     , PP.words "This is most likely a bug. Consider submitting a bug report."
                     ]
