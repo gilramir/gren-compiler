@@ -5552,8 +5552,9 @@ toPatternReport source context pattern startRow startCol =
                   ( D.reflow $
                       "I ran into a minus sign unexpectedly in this pattern:",
                     D.reflow $
-                      "It is not possible to pattern match on negative numbers at this\
-                      \ time. Try using an `if` expression for that sort of thing for now."
+                      "A pattern can match a negative number, with its minus sign right\
+                      \ before the digits, as in `-1 ->`. A minus sign anywhere else is not\
+                      \ a pattern."
                   )
         _ ->
           let surroundings = A.Region (A.Position startRow startCol) (A.Position row col)

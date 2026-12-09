@@ -71,6 +71,20 @@ termHelp start =
             P.Parser $ \(P.State _ _ _ _ row col) _ _ cerr _ ->
               let width = fromIntegral (Utf8.size float)
                in cerr row (col - width) (E.PFloat width),
+      -- A minus sign right before the digits: a negative number, as in an
+      -- expression (Dnene139, ohnotype's wishlist item 5). It was refused
+      -- as "not possible ... at this time" until then.
+      do
+        minusBeforeDigit
+        number <- Number.number E.PStart E.PNumber
+        end <- getPosition
+        case number of
+          Number.Int int intFormat ->
+            return (A.at start end (Src.PInt (negate int) intFormat))
+          Number.Float float ->
+            P.Parser $ \(P.State _ _ _ _ row col) _ _ cerr _ ->
+              let width = fromIntegral (Utf8.size float)
+               in cerr row (col - width) (E.PFloat width),
       do
         (str, _) <- String.string E.PStart E.PString
         addEnd start (Src.PStr str),
@@ -78,6 +92,19 @@ termHelp start =
         chr <- String.character E.PStart E.PChar
         addEnd start (Src.PChr chr)
     ]
+
+-- MINUS
+
+-- | A minus sign with a digit right after it, consumed alone. Only a digit
+-- commits to a number: after a constructor's argument the parser tries for
+-- another, and the @-@ there is a branch's @->@ (Dnene139).
+minusBeforeDigit :: Parser E.Pattern ()
+minusBeforeDigit =
+  P.Parser $ \(P.State src pos end indent row col) cok _ _ eerr ->
+    let !pos1 = plusPtr pos 1
+     in if pos1 < end && P.unsafeIndex pos == 0x2D {---} && Number.isDecimalDigit (P.unsafeIndex pos1)
+          then cok () (P.State src pos1 end indent row (col + 1))
+          else eerr row col E.PStart
 
 -- WILDCARD
 

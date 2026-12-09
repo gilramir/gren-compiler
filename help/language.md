@@ -97,6 +97,25 @@ half n =
     toFloat n / 2
 ```
 
+A pattern matches a number of any integer type, a negative one too, with its
+minus sign right before the digits:
+
+```geng
+sign : Int -> String
+sign n =
+    when n is
+        -1 ->
+            "minus one"
+
+        0 ->
+            "zero"
+
+        _ ->
+            "other"
+```
+
+Gren refuses a negative number in a pattern.
+
 Types never convert on their own (`geng help hint implicit-casts`).
 `Math` holds `round`, `floor`, `sqrt`, `sin` and the rest; each gives the
 same bits on every target. `String.fromFloat 123` is `"123.0"`.

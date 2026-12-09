@@ -8,6 +8,7 @@ module Parse.Number
     Outcome (..),
     chompInt,
     chompHex,
+    isDecimalDigit,
     precedence,
   )
 where

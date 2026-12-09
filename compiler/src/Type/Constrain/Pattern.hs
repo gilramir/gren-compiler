@@ -93,9 +93,9 @@ add (A.At region pattern) expectation state =
         let (State headers vars revCons) = state
         var <- mkFlexNumber
         let intCon = CPattern region E.PInt (T.VarN var) expectation
-        -- No `Negate` to fold: the parser refuses a negative literal pattern
-        -- outright ("It is not possible to pattern match on negative numbers"),
-        -- so a `Can.PInt` is always the magnitude it was written as.
+        -- No `Negate` to fold: the parser reads `-1 ->` as the negative
+        -- value itself (Dnene139), so the range check sees what is matched,
+        -- and a minus on an unsigned type is out of its range.
         return $ State headers (var : vars) (T.CLiteral T.InPattern region value (T.VarN var) : intCon : revCons)
     Can.PStr _ ->
       do
