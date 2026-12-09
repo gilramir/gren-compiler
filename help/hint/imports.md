@@ -98,13 +98,18 @@ An `import` names a module, never a package, so the compiler must find just
 one module of that name:
 
 - A module of your own, or of a package in `[dependencies]`, takes the name
-  over from a standard package's module of that name. A build takes a
-  standard package only for a module that nothing else provides, so a
-  module the standard library adds later never changes what your program
-  already imports.
-- `core` is the exception: it is in every build, so a module of your own
-  named like one of its modules (`Dict`, `Task`) is an error. Rename yours.
+  from the standard library's module of that name, `core`'s included: with
+  a `src/Time.geng` of your own, `import Time` is yours. `core` and the
+  packages that use its `Time` still get theirs, but your modules cannot
+  reach it.
+- The eight default imports keep their names, since every module imports
+  them without writing it: `Basics`, `Array`, `Maybe`, `Result`, `String`,
+  `Char`, `Debug` and `Inspect`. A module of your own by one of those names
+  is an error.
 - Two packages in `[dependencies]` that expose a module of one name are an
-  error naming both. Keep one of them.
+  error naming both, where the module is imported. Keep one of them.
 - A module of your own and a module of a package in `[dependencies]` with
   one name are an error. Rename yours.
+
+So a module added to the standard library later never changes what your
+program already imports.

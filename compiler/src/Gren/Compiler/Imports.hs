@@ -1,5 +1,6 @@
 module Gren.Compiler.Imports
   ( defaults,
+    defaultNames,
   )
 where
 
@@ -26,6 +27,13 @@ defaults =
     import_ ModuleName.string Nothing (typeClosed Name.string),
     import_ ModuleName.char Nothing (typeClosed Name.char)
   ]
+
+-- | The modules every module imports without writing it. They alone keep
+-- core's name when a project or a dependency has a module of one
+-- (geng-lang gren-open-issues.md Dnene137).
+defaultNames :: [Name.Name]
+defaultNames =
+  [name | Src.Import (A.At _ name) _ _ _ _ <- defaults]
 
 import_ :: ModuleName.Canonical -> Maybe Name.Name -> Src.Exposing -> Src.Import
 import_ (ModuleName.Canonical _ name) maybeAlias exposing =

@@ -191,6 +191,9 @@ which targets it builds for, and `geng doc` shows them for each module.
 - `runtime` says where a program runs (`browser`, `node`, `beam`, `os`), and
   `target` what it is built to (`js`, `beam`, `native`, `wasm`).
 - `core` comes with the compiler and is never listed as a dependency.
+- A module of your own may have a standard module's name, `core`'s `Dict`
+  or `Time` included, and your imports get yours. Only the eight default
+  imports keep their names (`geng help hint imports`).
 
 ## Refinement types
 

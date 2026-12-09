@@ -137,13 +137,14 @@ toReport source (Error region name unimportedModules problem) =
                 D.reflow $
                   if pkg == Pkg.core
                     then
-                      "Rename your module. The core package is in every build, so its module names\
-                      \ are taken; a module of yours takes its name over only from the rest of\
-                      \ the standard library."
+                      "Rename your module. Every module imports core's without writing it, and so\
+                      \ the eight default imports keep their names: Basics, Array, Maybe, Result,\
+                      \ String, Char, Debug and Inspect. A module of yours takes any other name\
+                      \ from the standard library."
                     else
                       "Rename your module, or drop the package from [dependencies] if you do not\
-                      \ need it. A module of yours takes its name over only from the standard\
-                      \ library, whose packages are never listed."
+                      \ need it. A module of yours takes its name only from the standard library,\
+                      \ whose packages are never listed."
               ]
           )
     AmbiguousLocal path1 path2 paths ->
@@ -185,10 +186,10 @@ toReport source (Error region name unimportedModules problem) =
                   "An import cannot say which package it means, so keep only one of them in\
                   \ [dependencies], or ask the author of one to rename the module.",
                 D.toSimpleNote $
-                  "A standard package outside core is never ambiguous in this way: a build takes\
-                  \ it only for a module that nothing in your project or its [dependencies]\
-                  \ provides, so a module added to the standard library later never changes a\
-                  \ program that already has one of that name."
+                  "The standard library is never ambiguous in this way: its module gives way to\
+                  \ one of your own or of a package in [dependencies], so a module added to it\
+                  \ later never changes a program that already has one of that name. Only the\
+                  \ eight that every module imports without writing them keep their names."
               ]
           )
 

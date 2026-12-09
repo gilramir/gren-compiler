@@ -10,6 +10,7 @@ module Gren.Details
     Dependency (..),
     Local (..),
     Foreign (..),
+    givesWay,
     load,
     Interfaces,
     loadInterfaces,
@@ -56,6 +57,7 @@ import Gren.Docs qualified as Docs
 import Json.Encode qualified as E
 import Gren.Fingerprint (Fingerprint)
 import Gren.Fingerprint qualified as FP
+import Gren.Compiler.Imports qualified as Imports
 import Gren.Interface qualified as I
 import Gren.Kernel qualified as Kernel
 import Gren.ModuleName qualified as ModuleName
@@ -804,16 +806,34 @@ data ForeignInterface
   = ForeignAmbiguous
   | ForeignSpecific I.Interface
 
+-- | The packages a module name can still mean once core gives way: a module
+-- of core that is not one of the default imports is taken over by any other
+-- module of its name, the importer's own or another dependency's, as a module
+-- of the rest of the standard library is by never being taken into the build
+-- (geng-lang gren-open-issues.md Dnene137). Gren and Elm refuse every such
+-- name, 45 of them for Geng's core. Empty when only core had it.
+givesWay :: ModuleName.Raw -> [Pkg.Name] -> [Pkg.Name]
+givesWay name pkgs
+  | name `elem` Imports.defaultNames = pkgs
+  | otherwise = filter (/= Pkg.core) pkgs
+
 gatherForeignInterfaces :: Map.Map Pkg.Name DepArtifacts -> Map.Map ModuleName.Raw ForeignInterface
 gatherForeignInterfaces directArtifacts =
-  Map.map (OneOrMore.destruct finalize) $
+  Map.mapWithKey (\name -> OneOrMore.destruct (finalize name)) $
     Map.foldrWithKey gather Map.empty directArtifacts
   where
-    finalize :: I.Interface -> [I.Interface] -> ForeignInterface
-    finalize i is =
-      case is of
-        [] -> ForeignSpecific i
-        _ : _ -> ForeignAmbiguous
+    -- Core's module gives way to another dependency's here, and is kept when
+    -- it is the only one, so that 'crawlModule' sees it and lets the
+    -- package's own module take its name.
+    finalize :: ModuleName.Raw -> I.Interface -> [I.Interface] -> ForeignInterface
+    finalize name i is =
+      case filter (\x -> I._home x `elem` givesWay name [I._home x]) (i : is) of
+        [one] -> ForeignSpecific one
+        [] ->
+          case i : is of
+            [one] -> ForeignSpecific one
+            _ -> ForeignAmbiguous
+        _ : _ : _ -> ForeignAmbiguous
 
     gather :: Pkg.Name -> DepArtifacts -> Map.Map ModuleName.Raw (OneOrMore.OneOrMore I.Interface) -> Map.Map ModuleName.Raw (OneOrMore.OneOrMore I.Interface)
     gather _ (DepArtifacts ifaces _ _ _) buckets =
@@ -860,6 +880,9 @@ crawlModule foreignDeps sources mvar pkg docsStatus authorizedForKernelCode impo
         "more than one of its dependencies has a module named " ++ ModuleName.toChars name ++ importedBy importer
     (Just (ForeignSpecific iface), Nothing) ->
       return $ Right (SForeign iface)
+    (Just (ForeignSpecific iface), Just bytes)
+      | null (givesWay name [I._home iface]) ->
+          crawlFile foreignDeps sources mvar pkg docsStatus authorizedForKernelCode name bytes
     (Just (ForeignSpecific _), Just _) ->
       return $ Left $ CrawlCorruption $
         ModuleName.toChars name ++ " is both one of its own modules and a module of one of its dependencies"

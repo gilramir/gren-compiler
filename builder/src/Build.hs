@@ -355,10 +355,12 @@ crawlModule :: Env -> MVar StatusDict -> Sources -> DocsNeed -> ModuleName.Raw -
 crawlModule env@(Env _ _ projectType _ _ _ _ foreigns) mvar sources docsNeed name =
   case Map.lookup name sources of
     Just source ->
-      case Map.lookup name foreigns of
-        Just (Details.Foreign dep deps) ->
+      -- Core's module of the name gives way to this one, unless it is a
+      -- default import (Dnene137).
+      case maybe [] (\(Details.Foreign dep deps) -> Details.givesWay name (dep : deps)) (Map.lookup name foreigns) of
+        dep : deps ->
           return $ SBadImport $ Import.Ambiguous (_source_path source) [] dep deps
-        Nothing ->
+        [] ->
           if Name.isKernel name
             then
               if Parse.isKernel projectType
@@ -368,11 +370,15 @@ crawlModule env@(Env _ _ projectType _ _ _ _ foreigns) mvar sources docsNeed nam
     Nothing ->
       case Map.lookup name foreigns of
         Just (Details.Foreign dep deps) ->
-          case deps of
+          -- Another dependency's module takes the name from core's, as the
+          -- project's own does above; core's is it when it is the only one.
+          case Details.givesWay name (dep : deps) of
             [] ->
               return $ SForeign dep
-            d : ds ->
-              return $ SBadImport $ Import.AmbiguousForeign dep d ds
+            [one] ->
+              return $ SForeign one
+            d1 : d2 : ds ->
+              return $ SBadImport $ Import.AmbiguousForeign d1 d2 ds
         Nothing ->
           return $ SBadImport Import.NotFound
 
