@@ -1,4 +1,4 @@
-module Terminal.Refine exposing (Config, Sources, build, checks, compareVersions, locate, serve, sourcesOf)
+module Terminal.Refine exposing (Config, Sources, build, checks, compareVersions, locate, serve, shorter, sourcesOf)
 
 {-| A build checked by the refinement checker (geng-lang `m4-refine.md`
 §RF24, D833).
@@ -114,6 +114,9 @@ type alias Sources =
     { projectPath : Path
     , root : Dict String { path : Path, data : String }
     , dependencies : Dict String { path : Path, version : String, sources : Dict String String }
+    -- the dependencies that are the project's own code (geng-lang
+    -- `workspaces.md` Dnene126), whose errors read as the application's
+    , own : Dict String {}
     }
 
 
@@ -132,6 +135,7 @@ sourcesOf resolution =
         Dict.map
             (\_ dep -> { path = dep.path, version = SemanticVersion.toString dep.outline.version, sources = dep.sources })
             resolution.dependencies
+    , own = Dict.empty
     }
 
 
@@ -883,11 +887,18 @@ fromOwn config own =
     }
 
 
+{-| A dependency's error, with whose it is; one of the project's own
+packages' reads as the application's (geng-lang `workspaces.md` Dnene126),
+since the project can fix it. -}
 withDependency : Config -> String -> Error.Error -> Error.Error
 withDependency config package error =
     when Dict.get package config.sources.dependencies is
         Just dep ->
-            { error | blocks = Array.pushLast (Error.Prose (dependencyLine package dep.version)) error.blocks }
+            if Dict.member package config.sources.own then
+                error
+
+            else
+                { error | blocks = Array.pushLast (Error.Prose (dependencyLine package dep.version)) error.blocks }
 
         Nothing ->
             error

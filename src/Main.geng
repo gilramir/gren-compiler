@@ -616,12 +616,12 @@ encodeForIn context backendCommand =
 
 {-| A build's run of the binary, checked by the refinement checker (D833);
 `backend` is every other command's. -}
-makeBackendIn : Context -> Path -> { r | projectPath : Path, rootSources : Dict String { s | path : Path, data : String }, dependencies : Dict String { d | path : Path, outline : { o | version : SemanticVersion }, sources : Dict String String } } -> Compiler.Backend.Command -> Task Report Int
+makeBackendIn : Context -> Path -> { r | projectPath : Path, rootSources : Dict String { s | path : Path, data : String }, dependencies : Dict String { d | path : Path, outline : { o | version : SemanticVersion }, sources : Dict String String, local : Bool } } -> Compiler.Backend.Command -> Task Report Int
 makeBackendIn context compilerPath resolution backendCommand =
     checkedBackend context
         compilerPath
         Dict.empty
-        (Terminal.Refine.sourcesOf resolution)
+        resolution
         { headless = False
         , encodedCommand = encodeForIn context backendCommand
         }
@@ -683,7 +683,7 @@ docsBackendIn context compilerPath backendCommand =
 {-| A build with no sources, for a command that reads none. -}
 noSources : Terminal.Refine.Sources
 noSources =
-    { projectPath = Path.empty, root = Dict.empty, dependencies = Dict.empty }
+    { projectPath = Path.empty, root = Dict.empty, dependencies = Dict.empty, own = Dict.empty }
 
 
 {-| Every other command's run of the binary. -}
@@ -948,7 +948,7 @@ commandRun context compilerPath opts =
                         checkedBackend context
                             compilerPath
                             Dict.empty
-                            (Terminal.Refine.sourcesOf compiling.resolution)
+                            compiling.resolution
                             { headless = True
                             , encodedCommand = compiling.encodedCommand
                             }
@@ -1087,7 +1087,7 @@ commandProfile context compilerPath opts =
                             checkedBackend context
                                 compilerPath
                                 Dict.empty
-                                (Terminal.Refine.sourcesOf compiling.resolution)
+                                compiling.resolution
                                 { headless = True
                                 , encodedCommand = compiling.encodedCommand
                                 }
@@ -1190,7 +1190,7 @@ commandTest context compilerPath opts =
                         checkedBackend context
                             compilerPath
                             Dict.empty
-                            (Terminal.Refine.sourcesOf compiling.resolution)
+                            compiling.resolution
                             { headless = True
                             , encodedCommand = compiling.encodedCommand
                             }
@@ -1734,7 +1734,7 @@ beamMake context compilerPath flags resolved ordinary =
                                 checkedBackend context
                                     compilerPath
                                     environment
-                                    (Terminal.Refine.sourcesOf resolved)
+                                    resolved
                                     { headless = flags.headless
                                     , encodedCommand = flags.encodedCommand
                                     }
@@ -1839,7 +1839,7 @@ nativeMakeBuild context compilerPath flags resolved ordinary =
                                 checkedBackend context
                                     compilerPath
                                     environment
-                                    (Terminal.Refine.sourcesOf resolved)
+                                    resolved
                                     { headless = flags.headless
                                     , encodedCommand = flags.encodedCommand
                                     }
@@ -2021,14 +2021,6 @@ checksCommand context compilerPath opts resolved =
         sources =
             Terminal.Refine.sourcesOf resolved
 
-        pathSources =
-            when resolved.outline is
-                Outline.App app ->
-                    app.sources
-
-                Outline.Pkg pkg ->
-                    pkg.sources
-
         -- the manifest's name, or the project's directory under its
         -- repository's: puritty's application is `puritty/app`
         programIn repo =
@@ -2042,56 +2034,21 @@ checksCommand context compilerPath opts resolved =
 
                     else
                         Path.filenameWithExtension repo ++ "/" ++ Path.filenameWithExtension resolved.projectPath
-
-        -- each package taken from a path, where it really is
-        localPackages =
-            Dict.foldl
-                (\name dep acc ->
-                    when Git.sourceFor pathSources name is
-                        Just { source = Outline.LocalPath _ } ->
-                            Array.pushLast
-                                (FileSystem.realPath context.fsPermission dep.path
-                                    |> Task.onError (\_ -> Task.succeed dep.path)
-                                    |> Task.map (\real -> { name = name, path = real })
-                                )
-                                acc
-
-                        _ ->
-                            acc
-                )
-                []
-                resolved.dependencies
-                |> Task.sequence
     in
-    Task.map2 (\repo locals -> { repo = repo, locals = locals }) (repositoryOf context resolved.projectPath) localPackages
+    ownPackagesOf context resolved
         |> Task.andThen
             (\found ->
                 let
-                    inRepo path =
-                        String.startsWith (context.pathToString found.repo ++ "/") (context.pathToString path ++ "/")
-
-                    ownPackages =
-                        Array.foldl
-                            (\dep acc ->
-                                if inRepo dep.path then
-                                    Dict.set dep.name {} acc
-
-                                else
-                                    acc
-                            )
-                            Dict.empty
-                            found.locals
-
                     -- every dependency but those in the repository, and
                     -- core, which the check leaves out of itself
                     notOwn =
                         Dict.keys resolved.dependencies
-                            |> Array.keepIf (\name -> Basics.not (Dict.member name ownPackages))
+                            |> Array.keepIf (\name -> Basics.not (Dict.member name found.own))
                 in
                 Terminal.Refine.checks
                     { fs = context.fsPermission
                     , envVars = context.envVars
-                    , sources = sources
+                    , sources = { sources | own = Dict.map (\_ _ -> {}) found.own }
                     , toString = context.pathToString
                     , fromString = context.pathFromString
                     , script = context.script
@@ -2118,10 +2075,81 @@ checksCommand context compilerPath opts resolved =
             )
 
 
+{-| The project's own packages (geng-lang `workspaces.md` Dnene126): each
+one taken from a path inside the repository the project is in, and not inside
+another repository within it, by where it really is, with the repository. `geng checks` reports on them, and a build
+shows their errors as it shows the application's; a fetched package, a
+standard one and a path outside the repository are someone else's.
+-}
+ownPackagesOf :
+    Context
+    -> { r | projectPath : Path, dependencies : Dict String { d | path : Path, local : Bool } }
+    -> Task Report { repo : Path, own : Dict String Path }
+ownPackagesOf context resolved =
+    let
+        locals =
+            Dict.foldl
+                (\name dep acc ->
+                    if dep.local then
+                        Array.pushLast
+                            (Task.map2 (\real repo -> { name = name, path = real, repo = repo })
+                                (FileSystem.realPath context.fsPermission dep.path
+                                    |> Task.onError (\_ -> Task.succeed dep.path)
+                                )
+                                (repositoryAbove context dep.path)
+                            )
+                            acc
+
+                    else
+                        acc
+                )
+                []
+                resolved.dependencies
+                |> Task.sequence
+    in
+    Task.map2
+        (\repo found ->
+            let
+                -- in the project's repository, and not in one of its own
+                -- inside it, as a vendored checkout is
+                inRepo dep =
+                    when dep.repo is
+                        Just itsRepo ->
+                            context.pathToString itsRepo == context.pathToString repo
+
+                        Nothing ->
+                            String.startsWith (context.pathToString repo ++ "/") (context.pathToString dep.path ++ "/")
+            in
+            { repo = repo
+            , own =
+                Array.foldl
+                    (\dep acc ->
+                        if inRepo dep then
+                            Dict.set dep.name dep.path acc
+
+                        else
+                            acc
+                    )
+                    Dict.empty
+                    found
+            }
+        )
+        (repositoryOf context resolved.projectPath)
+        locals
+
+
 {-| The nearest directory at or above `from` with a `.git` in it, or `from`
 when there is none. -}
 repositoryOf : Context -> Path -> Task Report Path
 repositoryOf context from =
+    repositoryAbove context from
+        |> Task.map (Maybe.withDefault from)
+
+
+{-| The nearest directory at or above `from` with a `.git` in it, where it
+really is, if there is one. -}
+repositoryAbove : Context -> Path -> Task Report (Maybe Path)
+repositoryAbove context from =
     let
         up path =
             FileSystem.checkAccess context.fsPermission [] (Path.append (Path.fromPosixString ".git") path)
@@ -2143,7 +2171,6 @@ repositoryOf context from =
     FileSystem.realPath context.fsPermission from
         |> Task.onError (\_ -> Task.succeed from)
         |> Task.andThen up
-        |> Task.map (Maybe.withDefault from)
 
 
 {-| A build's run of the backend, checked by the refinement checker (geng-lang
@@ -2151,8 +2178,41 @@ repositoryOf context from =
 when the program owes a goal, and tells it to go on when the checker refused
 nothing (§RF37, D876).
 -}
-checkedBackend : Context -> Path -> Dict String String -> Terminal.Refine.Sources -> { headless : Bool, encodedCommand : Bytes } -> Task Report Int
-checkedBackend context compilerPath environment sources talk =
+checkedBackend :
+    Context
+    -> Path
+    -> Dict String String
+    -> { r | projectPath : Path, rootSources : Dict String { s | path : Path, data : String }, dependencies : Dict String { d | path : Path, outline : { o | version : SemanticVersion }, sources : Dict String String, local : Bool } }
+    -> { headless : Bool, encodedCommand : Bytes }
+    -> Task Report Int
+checkedBackend context compilerPath given resolution talk =
+    ownPackagesOf context resolution
+        |> Task.andThen (\found -> checkedBackendWith context compilerPath given (Terminal.Refine.sourcesOf resolution) found.own talk)
+
+
+{-| `checkedBackend` with the project's own packages found: the checker reads
+their errors as the application's, and the binary is told them in
+`GENG_OWN_PACKAGES`, a line for each, its name and its directory from the
+project, so that it prints their compile errors in full (geng-lang
+`workspaces.md` Dnene126).
+-}
+checkedBackendWith : Context -> Path -> Dict String String -> Terminal.Refine.Sources -> Dict String Path -> { headless : Bool, encodedCommand : Bytes } -> Task Report Int
+checkedBackendWith context compilerPath given ordinarySources own talk =
+    let
+        sources =
+            { ordinarySources | own = Dict.map (\_ _ -> {}) own }
+
+        environment =
+            if Dict.isEmpty own then
+                given
+
+            else
+                Dict.set "GENG_OWN_PACKAGES"
+                    (Dict.foldl (\name path acc -> Array.pushLast (name ++ "\t" ++ context.pathToString (Terminal.Refine.shorter ordinarySources.projectPath path)) acc) [] own
+                        |> String.join "\n"
+                    )
+                    given
+    in
     Terminal.Refine.build
         { fs = context.fsPermission
         , envVars = context.envVars
@@ -2452,6 +2512,7 @@ handOffVariables : Array String
 handOffVariables =
     [ "GENG_REFINE_STAGE"
     , "GENG_REFINE_HOLD"
+    , "GENG_OWN_PACKAGES"
     , "GENG_REFINE_CHECKED"
     , "GENG_REFINE_VERDICTS"
     , "GENG_OWN_STAGE"

@@ -679,7 +679,7 @@ compileDep path depsMVar pkg version sources exposed deps platform declared =
                       -- With @GENG_DEP_ERRORS@ set, 'reportDepError' has
                       -- printed them already, and the report says so rather
                       -- than asking for the variable that is set.
-                      shown <- Env.lookupEnv "GENG_DEP_ERRORS"
+                      shown <- depErrorPath pkg
                       let why = fmap (const "one of its modules does not compile, and its errors are above") shown
                       return $ Left $ Just $ Exit.BD_BadBuild pkg (Just version) why
                   Just results ->
@@ -923,7 +923,9 @@ crawlFile foreignDeps sources mvar pkg docsStatus authorizedForKernelCode expect
         -- typecheck, and reaches the user as the same guess about version
         -- ranges. Same escape hatch, same reason.
         reportDepError pkg expectedName bytes (E.BadSyntax err)
-        return $ Left $ CrawlCorruption $ "its module " ++ ModuleName.toChars expectedName ++ " does not parse"
+        shown <- depErrorPath pkg
+        return $ Left $ CrawlCorruption $
+          "its module " ++ ModuleName.toChars expectedName ++ " does not parse" ++ maybe "" (const ", and the error is above") shown
     Right (Src.Module (Just (A.At _ actualName)) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) ->
       return $ Left $ CrawlCorruption $
         "the file of its module " ++ ModuleName.toChars expectedName ++ " says it is module " ++ ModuleName.toChars actualName
@@ -1012,19 +1014,43 @@ compile platform pkg mvar status =
 -- is only trying to build their program, and pages of someone else's type
 -- errors would bury that. For anyone working on `core` it is the only way to
 -- see what is wrong.
+--
+-- The project's own packages are the exception (geng-lang @workspaces.md@
+-- Dnene126): one taken from a path in the project's repository is code the
+-- person building wrote, and its errors are printed as the application's
+-- are, under its file's path, with no variable set.
 reportDepError :: Pkg.Name -> ModuleName.Raw -> ByteString -> E.Error -> IO ()
 reportDepError pkg name bytes err =
   do
-    wanted <- Env.lookupEnv "GENG_DEP_ERRORS"
+    wanted <- depErrorPath pkg
     case wanted of
       Nothing ->
         return ()
-      Just _ ->
-        let path = Pkg.toChars pkg ++ "/" ++ ModuleName.toChars name
-         in withMVar depErrorLock $ \_ ->
-              do
-                D.toAnsi IO.stderr (E.toDoc "." (E.Module name path bytes err) [])
-                IO.hFlush IO.stderr
+      Just pathOf ->
+        withMVar depErrorLock $ \_ ->
+          do
+            D.toAnsi IO.stderr (E.toDoc "." (E.Module name (pathOf name) bytes err) [])
+            IO.hFlush IO.stderr
+
+-- | Whether a dependency's errors are printed, and the path each module's is
+-- printed under: its file's, for one of the project's own packages, which
+-- the frontend names in @GENG_OWN_PACKAGES@, a line for each with its name,
+-- a tab and its directory; the package and module for any other, when
+-- @GENG_DEP_ERRORS@ is set.
+depErrorPath :: Pkg.Name -> IO (Maybe (ModuleName.Raw -> FilePath))
+depErrorPath pkg =
+  do
+    listed <- Env.lookupEnv "GENG_OWN_PACKAGES"
+    let own =
+          lookup (Pkg.toChars pkg)
+            [ (name, drop 1 dir) | line <- lines (Maybe.fromMaybe "" listed), let (name, dir) = break (== '\t') line ]
+    case own of
+      Just dir ->
+        return $ Just $ \name -> dir ++ "/src/" ++ ModuleName.toFilePath name ++ ".geng"
+      Nothing ->
+        do
+          wanted <- Env.lookupEnv "GENG_DEP_ERRORS"
+          return $ fmap (const (\name -> Pkg.toChars pkg ++ "/" ++ ModuleName.toChars name)) wanted
 
 -- | One report at a time. A package's modules compile in parallel, and two
 -- that failed together printed word by word over each other (geng-lang
