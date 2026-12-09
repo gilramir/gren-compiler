@@ -51,6 +51,7 @@ import Compiler.Runtime as Runtime exposing (Runtime)
 import Compiler.Package as Package
 import Git
 import Node
+import Terminal.Workspace as Workspace exposing (Workspace)
 import Stream
 import Stream.Log
 import Task exposing (Task)
@@ -94,8 +95,12 @@ type alias PackageResolution =
     , lock : Lock
     , standardRefused : Array StandardLibrary.Refused
     -- where the build keeps what it knows, when not in the project's
-    -- `.geng/`: a package's tests' (geng-lang `workspaces.md` Dnene123)
+    -- `.geng/`: a package's tests' (geng-lang `workspaces.md` Dnene123), a
+    -- workspace member's (Dnene124)
     , cachePath : Maybe Path
+    -- the `geng.lock` the resolution is written to: the project's, or its
+    -- workspace's (Dnene124)
+    , lockPath : Path
     }
 
 
@@ -110,6 +115,7 @@ type PackageInstallError
     | PackageInstallFileSystemError { package : PackageName, error : FileSystem.Error }
     | PackageInstallInvalidLock { path : Path, message : String }
     | PackageInstallInvalidConfig { path : Path, message : String }
+    | PackageInstallInvalidWorkspace { path : Path, message : String }
     | PackageInstallRootIncompatibleCompiler SemanticVersionRange
     | PackageInstallRootRuntimeNotBuilt Runtime
     | PackageInstallIncompatibleCompiler { package : PackageName, packageCompiler : SemanticVersionRange, isApplication : Bool }
@@ -140,7 +146,7 @@ writeLock : FileSystem.Permission -> PackageResolution -> Task PackageInstallErr
 writeLock fsPermission resolution =
     let
         path =
-            Path.append (Path.fromPosixString Lock.fileName) resolution.projectPath
+            resolution.lockPath
 
         text =
             Lock.encode resolution.lock
@@ -174,6 +180,9 @@ type alias Env =
     , lockPaths : Dict String String
     , oldLock : Lock
     , git : Git.Context
+    -- the workspace the project is a member of (Dnene124)
+    , workspace : Maybe Workspace
+    , lockPath : Path
     }
 
 
@@ -181,6 +190,7 @@ setup : Config -> Options -> Task PackageInstallError Env
 setup config { projectPath, outline } =
     Task.await Node.getEnvironmentVariables <| \envVars ->
     Task.await (FileSystem.homeDirectory config.fsPermission) <| \homeDir ->
+    Task.await (Workspace.find config.fsPermission projectPath |> Task.mapError (\bad -> PackageInstallInvalidWorkspace bad)) <| \workspace ->
     let
         userConfigPath =
             Dict.get "XDG_CONFIG_HOME" envVars
@@ -197,7 +207,22 @@ setup config { projectPath, outline } =
                     pkg.sources
 
         lockPath =
-            Path.append (Path.fromPosixString Lock.fileName) projectPath
+            when workspace is
+                Just ws ->
+                    Workspace.lockFile ws
+
+                Nothing ->
+                    Path.append (Path.fromPosixString Lock.fileName) projectPath
+
+        -- a member's: the workspace's and its members', beside the
+        -- member's own, which win (Dnene124)
+        workspaceSources =
+            when workspace is
+                Just ws ->
+                    Workspace.sourcesFor ws
+
+                Nothing ->
+                    Dict.empty
 
         gitEnvironment =
             -- A git that wants a password or a host key answer would wait for
@@ -244,7 +269,7 @@ setup config { projectPath, outline } =
         sources =
             Dict.union
                 (Dict.map (\_ source -> absolute projectPath source) rootSources)
-                (Dict.map (\_ source -> absolute userBase source) userSources)
+                (Dict.union workspaceSources (Dict.map (\_ source -> absolute userBase source) userSources))
 
         lockPathsFrom base table =
             Dict.foldl
@@ -254,7 +279,7 @@ setup config { projectPath, outline } =
                             Dict.set key
                                 (when source is
                                     Outline.LocalPath written ->
-                                        if written.root == "" && base == projectPath then
+                                        if written.root == "" && base == projectPath && Basics.not (Maybe.isJust workspace) then
                                             Path.toPosixString written
 
                                         else
@@ -275,8 +300,22 @@ setup config { projectPath, outline } =
         { config = config
         , projectPath = projectPath
         , sources = sources
-        , lockPaths = Dict.union (lockPathsFrom projectPath rootSources) (lockPathsFrom userBase userSources)
+        , lockPaths =
+            Dict.union (lockPathsFrom projectPath rootSources)
+                (Dict.union
+                    (when workspace is
+                        Just ws ->
+                            -- written from the root, where the lock is
+                            Dict.map (\_ path -> relativeTo ws.root path) (localPaths workspaceSources)
+
+                        Nothing ->
+                            Dict.empty
+                    )
+                    (lockPathsFrom userBase userSources)
+                )
         , oldLock = oldLock
+        , workspace = workspace
+        , lockPath = lockPath
         , git =
             { cpPermission = config.cpPermission
             , fsPermission = config.fsPermission
@@ -415,13 +454,75 @@ resolve config ({ projectPath, outline } as options) =
                 |> Task.andThen
                     (\env ->
                         resolveLoop env
-                            { graph = { root = rootDeps, pinned = Dict.empty, nodes = [] }
+                            { graph = { root = Dict.foldl Workspace.require rootDeps (besides env), pinned = Dict.empty, nodes = [] }
                             , loaded = Dict.empty
                             , remotes = Dict.empty
                             , roots = Dict.empty
                             }
                             |> Task.andThen (finish env options isCore)
                     )
+
+
+{-| What the project's workspace's members ask for (Dnene124), which its
+resolution takes too, so that every member chooses the same versions. -}
+besides : Env -> Dict String SemanticVersionRange
+besides env =
+    when env.workspace is
+        Just ws ->
+            Workspace.requirements ws
+
+        Nothing ->
+            Dict.empty
+
+
+{-| The absolute path of each source that is a path. -}
+localPaths : Dict String Outline.Source -> Dict String Path
+localPaths table =
+    Dict.foldl
+        (\key source acc ->
+            when source is
+                Outline.LocalPath path ->
+                    Dict.set key path acc
+
+                _ ->
+                    acc
+        )
+        Dict.empty
+        table
+
+
+{-| A path as written from `root`: below it, the part below; elsewhere, with a
+`..` for each step up to where the two part. -}
+relativeTo : Path -> Path -> String
+relativeTo root path =
+    let
+        parts p =
+            Array.pushLast (Path.filenameWithExtension p) p.directory
+                |> Array.keepIf (\part -> part /= "")
+
+        from =
+            parts root
+
+        to =
+            parts path
+
+        common =
+            Array.foldl
+                (\part acc ->
+                    if acc.going && Array.get acc.count to == Just part then
+                        { acc | count = acc.count + 1 }
+
+                    else
+                        { acc | going = False }
+                )
+                { count = 0, going = True }
+                from
+                |> .count
+    in
+    String.join "/"
+        (Array.repeat (Array.length from - common) ".."
+            ++ Array.dropFirst common to
+        )
 
 
 {-| A standard package a manifest lists, `core` among them: none may be listed,
@@ -855,14 +956,76 @@ loadHosted env state0 nameStr version =
             )
 
 
+{-| The dependencies a project's manifest names. -}
+projectDependencies : Outline -> Dict String SemanticVersionRange
+projectDependencies outline =
+    when outline is
+        Outline.App app ->
+            app.dependencies
+
+        Outline.Pkg pkg ->
+            pkg.dependencies
+
+
+{-| The part of a selection the project reaches from its own dependencies,
+through each chosen version's: all of it, unless the resolution took a
+workspace's other members' requirements too (Dnene124). -}
+reachable : Dependencies.Graph -> Dict String SemanticVersionRange -> Dict String SemanticVersion -> Dict String SemanticVersion
+reachable graph roots selection =
+    let
+        reach pending found =
+            when Array.popFirst pending is
+                Nothing ->
+                    found
+
+                Just { first = name, rest } ->
+                    if Dict.member name found then
+                        reach rest found
+
+                    else
+                        when Dict.get name selection is
+                            Just version ->
+                                let
+                                    next =
+                                        Array.findFirst (\node -> node.name == name && node.version == version) graph.nodes
+                                            |> Maybe.map (\{ value } -> Dict.keys value.dependencies)
+                                            |> Maybe.withDefault []
+                                in
+                                reach (rest ++ next) (Dict.set name version found)
+
+                            Nothing ->
+                                reach rest found
+    in
+    reach (Dict.keys roots) Dict.empty
+
+
 finish : Env -> Options -> Bool -> State -> Task PackageInstallError PackageResolution
 finish env { projectPath, outline } isCore state =
     let
         config =
             env.config
 
-        selection =
+        everything =
             Dependencies.select state.graph
+
+        -- what the project reaches: a workspace member's resolution chose
+        -- versions for the other members' requirements too (Dnene124), and
+        -- builds only its own; for any other, everything chosen
+        selection =
+            reachable state.graph (projectDependencies outline) everything
+
+        lockedAll =
+            Dict.foldl
+                (\nameStr version acc ->
+                    when Dict.get (loadedKey nameStr version) state.loaded is
+                        Just loaded ->
+                            Array.pushLast loaded acc
+
+                        Nothing ->
+                            acc
+                )
+                []
+                everything
 
         chosen =
             Dict.foldl
@@ -880,12 +1043,25 @@ finish env { projectPath, outline } isCore state =
         chosenKeys =
             Array.map (\loaded -> loadedKey (PackageName.toString loaded.name) loaded.version) chosen
 
+        lockedKeys =
+            Array.map (\loaded -> loadedKey (PackageName.toString loaded.name) loaded.version) lockedAll
+
         passedOver =
             Dict.values state.loaded
-                |> Array.keepIf (\loaded -> not (Array.member (loadedKey (PackageName.toString loaded.name) loaded.version) chosenKeys))
+                |> Array.keepIf (\loaded -> not (Array.member (loadedKey (PackageName.toString loaded.name) loaded.version) lockedKeys))
 
         entry loaded =
             { name = loaded.name, version = loaded.version, origin = loaded.origin }
+
+        -- a workspace's members are not in its lock: each is the one at its
+        -- path, whichever member's build wrote it (Dnene124)
+        notMember loaded =
+            when env.workspace is
+                Just ws ->
+                    Basics.not (Workspace.isMember ws (PackageName.toString loaded.name))
+
+                Nothing ->
+                    True
 
         { rootRuntime, rootCompiler, allowNewer, isApplication } =
             when outline is
@@ -1043,10 +1219,11 @@ finish env { projectPath, outline } isCore state =
                                                             , dependencies = withStd.deps
                                                             , didDownload = False
                                                             , standardRefused = withStd.refused
-                                                            , cachePath = Nothing
+                                                            , cachePath = Maybe.map (\ws -> Workspace.cacheFor ws projectPath) env.workspace
+                                                            , lockPath = env.lockPath
                                                             , lock =
-                                                                { packages = Array.map entry chosen
-                                                                , read = Array.map entry passedOver
+                                                                { packages = Array.map entry (Array.keepIf notMember lockedAll)
+                                                                , read = Array.map entry (Array.keepIf notMember passedOver)
                                                                 }
                                                             }
                                                         )
@@ -1443,6 +1620,18 @@ prettifyError error =
                         |> PP.indent
                     , PP.empty
                     , PP.words "This file holds a [sources] table that applies to every build on this machine, and nothing else."
+                    ]
+                )
+
+        PackageInstallInvalidWorkspace { path, message } ->
+            Report.create
+                "PROBLEM WITH A WORKSPACE"
+                (Just path)
+                (PP.verticalBlock
+                    [ PP.words "This project is in a workspace, and I could not read this manifest of it. The error is:"
+                    , PP.empty
+                    , PP.words message
+                        |> PP.indent
                     ]
                 )
 
@@ -2041,17 +2230,24 @@ readProjectOutline fsPermission =
                 let
                     manifestPath =
                         Path.append (Path.fromPosixString Outline.fileName) projectPath
-                in
-                Outline.readFromPath fsPermission manifestPath
-                    |> Task.mapError
-                        (\err ->
-                            when err is
-                                Outline.FromPathFileSystemError fsErr ->
-                                    ReadProjectOutlineNoProject fsErr
 
-                                Outline.FromPathInvalidToml tomlErr ->
-                                    ReadProjectOutlineInvalid { path = manifestPath, message = Outline.readErrorToString tomlErr }
-                        )
+                    read workspace =
+                        Outline.readFromPathIn (Maybe.map .gengVersion workspace) fsPermission manifestPath
+                            |> Task.mapError
+                                (\err ->
+                                    when err is
+                                        Outline.FromPathFileSystemError fsErr ->
+                                            ReadProjectOutlineNoProject fsErr
+
+                                        Outline.FromPathInvalidToml tomlErr ->
+                                            ReadProjectOutlineInvalid { path = manifestPath, message = Outline.readErrorToString tomlErr }
+                                )
+                in
+                -- a workspace's member takes its `geng` range when it names
+                -- none (geng-lang `workspaces.md` Dnene124)
+                Workspace.find fsPermission projectPath
+                    |> Task.mapError ReadProjectOutlineInvalid
+                    |> Task.andThen read
                     |> Task.map
                         (\outline ->
                             { projectPath = projectPath
@@ -2066,7 +2262,12 @@ answering what was wrong with it otherwise.
 -}
 readOutline : FileSystem.Permission -> Path -> Task FileSystem.Error (Result String Outline)
 readOutline fsPermission path =
-    Outline.readFromPath fsPermission path
+    -- a workspace's member takes its `geng` range when it names none
+    -- (geng-lang `workspaces.md` Dnene124)
+    Workspace.find fsPermission (Path.parentPath path |> Maybe.withDefault Path.empty)
+        |> Task.map (Maybe.map .gengVersion)
+        |> Task.onError (\_ -> Task.succeed Nothing)
+        |> Task.andThen (\inherited -> Outline.readFromPathIn inherited fsPermission path)
         |> Task.map Ok
         |> Task.onError
             (\err ->
@@ -2124,7 +2325,13 @@ loadPackageFromPath fsPermission name path =
             )
         |> Task.andThen
             (\realPath ->
-                Package.loadFromPath fsPermission realPath
+                -- a workspace's member takes its `geng` range when it names
+                -- none (geng-lang `workspaces.md` Dnene124), whether the
+                -- build is the workspace's or another that names it by path
+                Workspace.find fsPermission realPath
+                    |> Task.map (Maybe.map .gengVersion)
+                    |> Task.onError (\_ -> Task.succeed Nothing)
+                    |> Task.andThen (\inherited -> Package.loadFromPathIn inherited fsPermission realPath)
                     |> Task.mapError (packageFromPathErrorToPackageInstallError name)
                     |> Task.andThen
                         (\package ->

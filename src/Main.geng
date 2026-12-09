@@ -34,6 +34,7 @@ import Terminal.Checks
 import Terminal.Decisions
 import Terminal.Doc
 import Terminal.Format
+import Terminal.Workspace
 import Terminal.Guide
 import Terminal.Help
 import Terminal.Init
@@ -138,6 +139,9 @@ type alias Context =
     , pathFromString : String -> Path
     , envVars : Dict String String
     , script : String
+    -- the program that runs this one, for running it again in a workspace's
+    -- member (Dnene124)
+    , node : String
     , host : Runtime
     }
 
@@ -191,6 +195,7 @@ start env =
             context =
                 { args = Array.dropFirst 2 env.args
                 , script = Array.get 1 env.args |> Maybe.withDefault ""
+                , node = Array.get 0 env.args |> Maybe.withDefault "node"
                 -- The platform a native build is for unless `--platform`
                 -- names one (geng-lang D1074).
                 , host =
@@ -287,8 +292,163 @@ findCore fsPermission env envVars =
                     Task.succeed (core (Path.fromPosixString "std"))
 
 
+{-| A command run in a workspace (geng-lang `workspaces.md` Dnene124).
+`--member=<dir>`, from the root or any member, runs it in that member's
+directory. At the root without one, `test`, `checks` and `fmt` with no paths
+run in every member in turn, each under a heading, and fail if any fails;
+any other command that needs a project asks for a member. Each run is this
+program again, in the member's directory, so a member's command is the same
+whether it was run there or from the root.
+-}
 parseUserArgs : Context -> Path -> Task x Int
 parseUserArgs context compilerPath =
+    let
+        { member, rest } =
+            Array.foldl
+                (\arg acc ->
+                    if String.startsWith "--member=" arg then
+                        { acc | member = Just (String.dropFirst 9 arg) }
+
+                    else
+                        { acc | rest = Array.pushLast arg acc.rest }
+                )
+                { member = Nothing, rest = [] }
+                context.args
+
+        command =
+            Array.first rest |> Maybe.withDefault ""
+
+        positional =
+            Array.dropFirst 1 rest
+                |> Array.any (\arg -> Basics.not (String.startsWith "-" arg))
+
+        everyMember =
+            Array.member command [ "test", "checks" ]
+                || (command == "fmt" && Basics.not positional)
+
+        needsMember =
+            Array.member command [ "make", "run", "profile", "repl", "release", "install", "uninstall", "outdated", "upgrade" ]
+
+        workspace =
+            Compiler.Paths.projectRoot context.fsPermission
+                |> Task.mapError (\_ -> {})
+                |> Task.andThen (\root -> Terminal.Workspace.findAt context.fsPermission root |> Task.mapError (\_ -> {}))
+                |> Task.onError (\_ -> Task.succeed Nothing)
+
+        rerun every directory =
+            rerunWith every directory rest
+
+        -- `checks` over every member names an application's `Main` when the
+        -- command names no module, since an application's checks are of
+        -- what it builds
+        rerunMember one =
+            when one.outline is
+                Outline.App _ ->
+                    if command == "checks" && Basics.not positional then
+                        rerunWith True one.path (Array.pushLast "Main" rest)
+
+                    else
+                        rerun True one.path
+
+                Outline.Pkg _ ->
+                    rerun True one.path
+
+        rerunWith every directory arguments =
+            { (ChildProcess.defaultSpawnOptions ChildProcess.Integrated)
+                | shell = ChildProcess.NoShell
+                , workingDirectory = ChildProcess.SetWorkingDirectory (context.pathToString directory)
+                , environmentVariables =
+                    ChildProcess.MergeWithEnvironmentVariables
+                        (Dict.singleton "GENG_EVERY_MEMBER"
+                            (if every then
+                                "1"
+
+                             else
+                                ""
+                            )
+                        )
+            }
+                |> ChildProcess.spawn context.cpPermission context.node (Array.pushFirst context.script arguments)
+                |> Task.andThen ChildProcess.waitForExit
+                |> Task.map
+                    (\ending ->
+                        when ending is
+                            ChildProcess.ExitedWith code ->
+                                code
+
+                            _ ->
+                                1
+                    )
+                |> Task.onError
+                    (\err ->
+                        Stream.Log.line context.stderr ("I could not run geng again in " ++ context.pathToString directory ++ ": " ++ err.errorCode)
+                            |> Task.map (\_ -> 1)
+                    )
+
+        heading ws memberPath =
+            "-- " ++ Terminal.Workspace.memberName ws memberPath
+    in
+    when member is
+        Just dir ->
+            Compiler.Paths.projectRoot context.fsPermission
+                |> Task.mapError (\_ -> {})
+                |> Task.andThen (\here -> Terminal.Workspace.findFrom context.fsPermission here |> Task.mapError (\_ -> {}))
+                |> Task.onError (\_ -> Task.succeed Nothing)
+                |> Task.andThen
+                    (\found ->
+                        when found is
+                            Just ws ->
+                                when Terminal.Workspace.memberAt ws dir is
+                                    Just memberPath ->
+                                        rerun False memberPath
+
+                                    Nothing ->
+                                        Stream.Log.line context.stderr
+                                            ("The workspace at " ++ context.pathToString ws.root ++ " has no member " ++ dir ++ ". Its members are: " ++ String.join ", " (Terminal.Workspace.memberNames ws) ++ ".")
+                                            |> Task.map (\_ -> 1)
+
+                            Nothing ->
+                                Stream.Log.line context.stderr "--member names a member of a workspace, and this directory is not in one."
+                                    |> Task.map (\_ -> 1)
+                    )
+
+        Nothing ->
+            if everyMember || needsMember then
+                workspace
+                    |> Task.andThen
+                        (\found ->
+                            when found is
+                                Just ws ->
+                                    if everyMember then
+                                        Array.foldl
+                                            (\one soFar ->
+                                                soFar
+                                                    |> Task.andThen
+                                                        (\failed ->
+                                                            Stream.Log.line context.stdout (heading ws one.path)
+                                                                |> Task.andThen (\_ -> rerunMember one)
+                                                                |> Task.map (\code -> failed || code /= 0)
+                                                        )
+                                            )
+                                            (Task.succeed False)
+                                            ws.members
+                                            |> Task.map (\failed -> if failed then 1 else 0)
+
+                                    else
+                                        Stream.Log.line context.stderr
+                                            ("This is a workspace's root, and `geng " ++ command ++ "` acts on one member: run it in the member's directory, or name one with --member=<dir>. The members are: " ++ String.join ", " (Terminal.Workspace.memberNames ws) ++ ".")
+                                            |> Task.map (\_ -> 1)
+
+                                Nothing ->
+                                    parseCommand context compilerPath
+                        )
+
+            else
+                parseCommand context compilerPath
+
+
+parseCommand : Context -> Path -> Task x Int
+parseCommand context compilerPath =
     let
         printOpts =
             printOptsIn context
@@ -1295,6 +1455,18 @@ commandTest context compilerPath opts =
         , useColor = context.useColor
         , pathToString = context.pathToString
         }
+        |> Task.onError
+            (\err ->
+                -- a member with no tests, in `geng test` at a workspace's
+                -- root, is said so and passes (Dnene124)
+                when { err = err, everyMember = Dict.get "GENG_EVERY_MEMBER" context.envVars } is
+                    { err = Terminal.Test.NoTests, everyMember = Just "1" } ->
+                        Stream.Log.line context.stdout "no tests"
+                            |> Task.map (\_ -> [])
+
+                    _ ->
+                        Task.fail err
+            )
         |> Task.mapError Terminal.Test.prettifyError
         |> Task.andThen
             (\mades ->

@@ -1,5 +1,5 @@
 module Terminal.Test exposing
-    ( Error
+    ( Error(..)
     , Made
     , erlBeside
     , make
@@ -149,6 +149,8 @@ make config =
                     |> Task.map (\made -> [ made ])
 
             Outline.Pkg pkg ->
+                -- a package with no `tests/` has no tests, which is said so
+                Task.await (hasTests config projectOutline.projectPath) <| \_ ->
                 Task.await (fromResult (runtimesOf pkg)) <| \runtimes ->
                     runtimes
                         |> Array.map
@@ -159,6 +161,13 @@ make config =
                                     |> Task.map (\made -> { made | runtime = Just (Runtime.toString runtime) })
                             )
                         |> Task.sequence
+
+
+hasTests : Config -> Path -> Task Error {}
+hasTests config packagePath =
+    FileSystem.checkAccess config.fsPermission [] (Path.append (Path.fromPosixString "tests") packagePath)
+        |> Task.map (\_ -> {})
+        |> Task.mapError (\_ -> NoTests)
 
 
 makeOne : Config -> (PackageInstall.PackageResolution -> PackageInstall.PackageResolution) -> { projectPath : Path, outline : Outline } -> Task Error Made
@@ -317,7 +326,15 @@ inPackage : Path -> PackageInstall.PackageResolution -> PackageInstall.PackageRe
 inPackage packagePath resolution =
     { resolution
         | projectPath = packagePath
-        , cachePath = Just (Path.append (Path.fromPosixString ".geng") resolution.projectPath)
+        , cachePath =
+            -- a workspace member's tests keep theirs under the root's
+            -- (Dnene124)
+            when resolution.cachePath is
+                Just _ ->
+                    resolution.cachePath
+
+                Nothing ->
+                    Just (Path.append (Path.fromPosixString ".geng") resolution.projectPath)
         , rootSources = Dict.map (\_ file -> { file | path = normalize file.path }) resolution.rootSources
         , dependencies = Dict.map (\_ dep -> { dep | path = normalize dep.path }) resolution.dependencies
     }
@@ -592,7 +609,7 @@ prettifyError error =
         NoTests ->
             Report.create "NO TESTS"
                 Nothing
-                (PP.words "No module of this project exposes a value named `suites`. Expose a `suites : Array Test.Suite` from each module that has tests, by name.")
+                (PP.words "No module of this project exposes a value named `suites`. Expose a `suites : Array Test.Suite` from each module that has tests, by name. A package's tests are in its tests/ directory, beside src/.")
 
         NameTaken ->
             Report.create "A MODULE HAS THE TEST RUNNER'S NAME"

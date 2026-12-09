@@ -121,17 +121,47 @@ gather : Config -> Task Error (Array { path : Path, display : String })
 gather config =
     when config.sources is
         Project { projectPath, outline } ->
+            let
+                -- a package's tests are its code too (geng-lang
+                -- `workspaces.md` Dnene123)
+                tests =
+                    when outline is
+                        Outline.Pkg _ ->
+                            let
+                                dir =
+                                    Path.append (Path.fromPosixString "tests") projectPath
+                            in
+                            FileSystem.checkAccess config.fsPermission [] dir
+                                |> Task.map (\_ -> True)
+                                |> Task.onError (\_ -> Task.succeed False)
+                                |> Task.andThen
+                                    (\present ->
+                                        if present then
+                                            expandDirectory config dir
+
+                                        else
+                                            Task.succeed []
+                                    )
+
+                        Outline.App _ ->
+                            Task.succeed []
+            in
             Outline.findSourceFiles config.fsPermission outline projectPath
                 |> Task.mapError FailedToFindSources
+                |> Task.andThen
+                    (\files ->
+                        tests
+                            |> Task.map (\testFiles -> Array.map .path files ++ testFiles)
+                    )
                 |> Task.map
                     (\files ->
                         files
                             -- `findSourceFiles` returns kernel JavaScript too.
-                            |> Array.keepIf (\file -> file.path.extension == "geng")
+                            |> Array.keepIf (\path -> path.extension == "geng")
                             |> Array.map
-                                (\file ->
-                                    { path = file.path
-                                    , display = config.pathToString (pathRelativeFrom projectPath file.path)
+                                (\path ->
+                                    { path = path
+                                    , display = config.pathToString (pathRelativeFrom projectPath path)
                                     }
                                 )
                     )

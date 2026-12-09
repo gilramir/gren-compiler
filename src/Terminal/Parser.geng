@@ -299,9 +299,9 @@ parser =
                         [ PP.words
                             """
                             There is one format and there is nothing to configure. With no arguments
-                            this formats every source file in the project; give it files or
-                            directories to format those instead, and a directory is walked all the
-                            way down.
+                            this formats every source file in the project, a package's tests/ too,
+                            and at a workspace's root every member's; give it files or directories
+                            to format those instead, and a directory is walked all the way down.
                             """
                         , PP.empty
                         , PP.words "geng fmt --check"
@@ -404,6 +404,11 @@ parser =
                             """
                             This tries to compile a Geng file named src/Main.geng, generating an index.html
                             file if possible.
+                            """
+                        , PP.empty
+                        , PP.words
+                            """
+                            In a workspace, a member is built with every member's dependencies resolved together, so that all of them build with the same version of a package, and the choice is the root's geng.lock. Run it in the member's directory, or name the member with --member=<dir>.
                             """
                         ]
                 , builder =
@@ -686,6 +691,7 @@ parser =
                         , PP.words
                             """
                             This builds src/Main.geng as geng make does, up to the refinement checker, and has the checker go through all of your own code: the application, and each package it takes from a path inside the same repository. For each function it says what the compiler proved (a refined condition met, a sum that cannot wrap) and each fallback (a Nothing or Err branch, a _ after Just or Ok, a withDefault's default) that it showed never runs, or that can run, with values that reach it. Checks it could not prove are listed as open. Nothing is built.
+                            At a workspace's root it goes through every member in turn, an application's Main when no module is named.
                             """
                         ]
                 , builder =
@@ -744,6 +750,7 @@ parser =
                             They run on the project's target, with test-runner-node on node, test-runner-os natively and test-runner-beam on the beam.
                             On the beam, a project whose manifest names a supervisor is started as its application, so its tree is running before the first test.
                             In a package, the tests are the modules in its tests/ directory, built against the package and its [test-dependencies], which its own code cannot import. They run on the package's runtime, or for a package of runtime any on each runtime its [test] runtimes names, one after another, or on node. Their builds keep their lock and cache in .geng/test/<runtime>/.
+                            In a workspace, geng test at its root runs every member's tests in turn, each under a line naming it, and fails if any fails; --member=<dir> runs one member's, from the root or any member. A member's builds use the workspace's geng.lock, and keep their cache under the root's .geng/members/.
                             """
                         ]
                 , builder =

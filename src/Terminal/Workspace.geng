@@ -1,0 +1,399 @@
+module Terminal.Workspace exposing
+    ( Problem
+    , Workspace
+    , cacheFor
+    , find
+    , findAt
+    , findFrom
+    , isMember
+    , lockFile
+    , memberAt
+    , memberName
+    , memberNames
+    , require
+    , requirements
+    , sourcesFor
+    )
+
+{-| A workspace (geng-lang `workspaces.md` Dnene124): a `geng.toml` with a
+`[workspace]` table, above a project's, that lists the project's directory
+among its members.
+
+    [workspace]
+    members = ["core", "web", "game"]
+    geng = "0.6.0 <= v < 0.7.0"
+
+    [sources]
+    "github.com/someone/i18n" = { path = "../i18n" }
+
+What it gives a member:
+
+  - **its `geng` range,** when the member's manifest names none;
+  - **`[sources]`:** the workspace's, and each package member's directory, so
+    that a member names another in `[dependencies]` with no path;
+  - **one resolution:** every member's requirements, test dependencies among
+    them, are resolved together, whichever member is built, as one graph, so that every
+    member builds with the same version of a package, and the choice is
+    written to one `geng.lock`, at the root, the same whichever member wrote
+    it; the members themselves are not in it, since each is always the one
+    at its own path;
+  - **one `.geng/`:** each member's build keeps its cache under the root's.
+
+The nearest `geng.toml` above the project that has a `[workspace]` table is
+the one asked. A project inside a member's `.geng/` is the member's, as its
+package's tests are (Dnene123). A project it does not list is not a member, and is built as one
+on its own.
+-}
+
+import Compiler.Lock as Lock
+import Compiler.Outline as Outline exposing (Outline)
+import Compiler.PackageName as PackageName
+import Dict exposing (Dict)
+import FileSystem
+import FileSystem.Path as Path exposing (Path)
+import SemanticVersion
+import SemanticVersionRange exposing (SemanticVersionRange)
+import Task exposing (Task)
+
+
+type alias Workspace =
+    { root : Path
+    , gengVersion : SemanticVersionRange
+    -- the workspace's `[sources]`, each path made absolute from the root
+    , sources : Dict String Outline.Source
+    -- each member, where it is and what its manifest says
+    , members : Array { path : Path, outline : Outline }
+    }
+
+
+{-| A workspace manifest, or a member's, that cannot be read: the file and why.
+-}
+type alias Problem =
+    { path : Path
+    , message : String
+    }
+
+
+{-| The workspace a project is a member of, if it is one. -}
+find : FileSystem.Permission -> Path -> Task Problem (Maybe Workspace)
+find fsPermission projectPath =
+    FileSystem.realPath fsPermission projectPath
+        |> Task.onError (\_ -> Task.succeed projectPath)
+        |> Task.andThen
+            (\real ->
+                let
+                    -- a project the build made inside a member's `.geng/`
+                    -- is the member's
+                    owner =
+                        when Array.findFirst (\part -> part == ".geng") real.directory is
+                            Just { index } ->
+                                Path.fromPosixString (String.join "/" (Array.takeFirst index real.directory))
+                                    |> (\p -> { p | root = real.root })
+
+                            Nothing ->
+                                real
+                in
+                when Path.parentPath owner is
+                    Just parent ->
+                        findAbove fsPermission owner parent
+
+                    Nothing ->
+                        Task.succeed Nothing
+            )
+
+
+findAbove : FileSystem.Permission -> Path -> Path -> Task Problem (Maybe Workspace)
+findAbove fsPermission project directory =
+    let
+        manifest =
+            Path.append (Path.fromPosixString Outline.fileName) directory
+
+        up =
+            when Path.parentPath directory is
+                Just parent ->
+                    if Path.toPosixString parent == Path.toPosixString directory then
+                        Task.succeed Nothing
+
+                    else
+                        findAbove fsPermission project parent
+
+                Nothing ->
+                    Task.succeed Nothing
+    in
+    FileSystem.checkAccess fsPermission [] manifest
+        |> Task.map (\_ -> True)
+        |> Task.onError (\_ -> Task.succeed False)
+        |> Task.andThen
+            (\present ->
+                if present then
+                    Outline.readManifest fsPermission manifest
+                        |> Task.mapError (problem manifest)
+                        |> Task.andThen
+                            (\read ->
+                                when read is
+                                    Outline.Workspace outline ->
+                                        if Array.any (\member -> same (Path.append member directory) project) outline.members then
+                                            load fsPermission directory outline
+                                                |> Task.map Just
+
+                                        else
+                                            -- the nearest workspace does not
+                                            -- list it: a project on its own
+                                            Task.succeed Nothing
+
+                                    Outline.Project _ ->
+                                        up
+                            )
+
+                else
+                    up
+            )
+
+
+{-| The workspace a directory is in: the one at it, if its manifest is a
+workspace's, or the one its project is a member of. -}
+findFrom : FileSystem.Permission -> Path -> Task Problem (Maybe Workspace)
+findFrom fsPermission directory =
+    findAt fsPermission directory
+        |> Task.andThen
+            (\atRoot ->
+                when atRoot is
+                    Just _ ->
+                        Task.succeed atRoot
+
+                    Nothing ->
+                        find fsPermission directory
+            )
+
+
+{-| The member whose directory is `written`, as the workspace's manifest
+writes it. -}
+memberAt : Workspace -> String -> Maybe Path
+memberAt workspace written =
+    let
+        wanted =
+            Path.append (Path.fromPosixString written) workspace.root
+    in
+    Array.findFirst (\one -> same one.path wanted) workspace.members
+        |> Maybe.map (\{ value } -> value.path)
+
+
+{-| A member's directory, as the workspace's manifest writes it. -}
+memberName : Workspace -> Path -> String
+memberName workspace path =
+    let
+        parts p =
+            Array.pushLast (Path.filenameWithExtension p) p.directory
+                |> Array.keepIf (\part -> part /= "" && part /= ".")
+    in
+    String.join "/" (Array.dropFirst (Array.length (parts workspace.root)) (parts path))
+
+
+{-| Every member's directory, as the workspace's manifest writes it. -}
+memberNames : Workspace -> Array String
+memberNames workspace =
+    Array.map (\one -> memberName workspace one.path) workspace.members
+
+
+{-| The workspace whose manifest is in `root`, if that is a workspace's: for a
+command run at a workspace's root, which acts on its members. -}
+findAt : FileSystem.Permission -> Path -> Task Problem (Maybe Workspace)
+findAt fsPermission root =
+    let
+        manifest =
+            Path.append (Path.fromPosixString Outline.fileName) root
+    in
+    Outline.readManifest fsPermission manifest
+        |> Task.mapError (problem manifest)
+        |> Task.andThen
+            (\read ->
+                when read is
+                    Outline.Workspace outline ->
+                        FileSystem.realPath fsPermission root
+                            |> Task.onError (\_ -> Task.succeed root)
+                            |> Task.andThen (\real -> load fsPermission real outline)
+                            |> Task.map Just
+
+                    Outline.Project _ ->
+                        Task.succeed Nothing
+            )
+
+
+load : FileSystem.Permission -> Path -> Outline.WorkspaceOutline -> Task Problem Workspace
+load fsPermission root outline =
+    outline.members
+        |> Array.map
+            (\member ->
+                let
+                    path =
+                        Path.append member root
+
+                    manifest =
+                        Path.append (Path.fromPosixString Outline.fileName) path
+                in
+                Outline.readFromPathIn (Just outline.gengVersion) fsPermission manifest
+                    |> Task.mapError (problem manifest)
+                    |> Task.map (\read -> { path = path, outline = read })
+            )
+        |> Task.sequence
+        |> Task.map
+            (\members ->
+                { root = root
+                , gengVersion = outline.gengVersion
+                , sources = Dict.map (\_ source -> fromRoot root source) outline.sources
+                , members = members
+                }
+            )
+
+
+problem : Path -> Outline.ReadFromPathError -> Problem
+problem path error =
+    { path = path
+    , message =
+        when error is
+            Outline.FromPathFileSystemError fsError ->
+                FileSystem.errorToString fsError
+
+            Outline.FromPathInvalidToml tomlError ->
+                Outline.readErrorToString tomlError
+    }
+
+
+fromRoot : Path -> Outline.Source -> Outline.Source
+fromRoot root source =
+    when source is
+        Outline.LocalPath path ->
+            if path.root == "" then
+                Outline.LocalPath (Path.prepend root path)
+
+            else
+                source
+
+        _ ->
+            source
+
+
+same : Path -> Path -> Bool
+same a b =
+    Path.toPosixString (normalize a) == Path.toPosixString (normalize b)
+
+
+normalize : Path -> Path
+normalize path =
+    { path
+        | directory =
+            Array.foldl
+                (\part kept ->
+                    if part == "." || part == "" then
+                        kept
+
+                    else
+                        Array.pushLast part kept
+                )
+                []
+                path.directory
+    }
+
+
+{-| The `[sources]` a member resolves with, beside its own: the workspace's,
+and each package member's directory, every path absolute. A member's own
+entry for a name is the one that applies. -}
+sourcesFor : Workspace -> Dict String Outline.Source
+sourcesFor workspace =
+    Array.foldl
+        (\member acc ->
+            when member.outline is
+                Outline.Pkg pkg ->
+                    Dict.set (PackageName.toString pkg.name) (Outline.LocalPath member.path) acc
+
+                Outline.App _ ->
+                    acc
+        )
+        workspace.sources
+        workspace.members
+
+
+{-| What a workspace's build asks for, beside what its project asks for, so
+that every member's build resolves the same graph and chooses the same
+versions: each package member at its own version, so that it is loaded and
+asks for its dependencies as it would as anyone's dependency; each package
+member's test dependencies; and each application member's dependencies.
+Where two ask for one package, the higher lower bound is kept, since minimal
+version selection would choose it. -}
+requirements : Workspace -> Dict String SemanticVersionRange
+requirements workspace =
+    let
+        addAll table acc =
+            Dict.foldl require acc table
+    in
+    Array.foldl
+        (\one acc ->
+            when one.outline is
+                Outline.Pkg pkg ->
+                    acc
+                        |> require (PackageName.toString pkg.name) (SemanticVersionRange.fromExact pkg.version)
+                        |> addAll pkg.testDependencies
+
+                Outline.App app ->
+                    addAll app.dependencies acc
+        )
+        Dict.empty
+        workspace.members
+
+
+{-| Add a requirement to a table of them: where the table already asks for
+the package, the range with the higher lower bound is kept, since minimal
+version selection would choose that bound. -}
+require : String -> SemanticVersionRange -> Dict String SemanticVersionRange -> Dict String SemanticVersionRange
+require name range table =
+    when Dict.get name table is
+        Just already ->
+            if SemanticVersion.compare (SemanticVersionRange.lowerBound range) (SemanticVersionRange.lowerBound already) == GT then
+                Dict.set name range table
+
+            else
+                table
+
+        Nothing ->
+            Dict.set name range table
+
+
+{-| Whether a package is one of the workspace's members. -}
+isMember : Workspace -> String -> Bool
+isMember workspace name =
+    Array.any
+        (\member ->
+            when member.outline is
+                Outline.Pkg pkg ->
+                    PackageName.toString pkg.name == name
+
+                Outline.App _ ->
+                    False
+        )
+        workspace.members
+
+
+{-| Where a member's build keeps its cache: under the root's `.geng/`, in a
+directory named for the member's path, and its tests' for theirs, as
+`core-test-node`. -}
+cacheFor : Workspace -> Path -> Path
+cacheFor workspace path =
+    let
+        rootParts =
+            Array.pushLast (Path.filenameWithExtension workspace.root) workspace.root.directory
+                |> Array.keepIf (\part -> part /= "")
+
+        parts =
+            Array.pushLast (Path.filenameWithExtension path) path.directory
+                |> Array.keepIf (\part -> part /= "" && part /= ".geng")
+
+        below =
+            Array.dropFirst (Array.length rootParts) parts
+    in
+    Path.append (Path.fromPosixString (".geng/members/" ++ String.join "-" below)) workspace.root
+
+
+{-| The workspace's one `geng.lock`. -}
+lockFile : Workspace -> Path
+lockFile workspace =
+    Path.append (Path.fromPosixString Lock.fileName) workspace.root
