@@ -3,6 +3,7 @@ module Generate
     Shape (..),
     Request (..),
     make,
+    checkForDebugUses,
     refinementCut,
     packageCut,
     packageOwnStage,

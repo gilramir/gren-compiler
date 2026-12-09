@@ -304,8 +304,13 @@ runGlobal config packageName lowerVersion upperVersion =
                             }
                         }
                     )
-                    (installHiddenProject config projectPath packageName lowerVersion)
+                    -- The newer first, as `runLocal` puts the project's own
+                    -- code: the backend diffs the first against the second,
+                    -- and with the lower first it called the newer
+                    -- version's additions removals (geng-lang
+                    -- gren-open-issues.md §GI9, §GI16).
                     (installHiddenProject config projectPath packageName upperVersion)
+                    (installHiddenProject config projectPath packageName lowerVersion)
                     |> Task.mapError GlobalHiddenProjectError
             )
 

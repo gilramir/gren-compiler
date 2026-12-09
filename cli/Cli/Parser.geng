@@ -504,20 +504,31 @@ commandHelpText appName spec =
                 knownFlags
                 |> PP.verticalBlock
                 |> PP.indent
+
+        -- a command with no flags says nothing about them, where it printed
+        -- the heading over an empty list (compiler-node#18)
+        flagsSection =
+            if Dict.isEmpty knownFlags then
+                []
+
+            else
+                [ PP.empty
+                , PP.words "You can customize this command with the following flags:"
+                , PP.empty
+                , flagDocument
+                ]
     in
     PP.verticalBlock
-        [ PP.words spec.summary
-        , PP.empty
-        , PP.words (appName ++ " " ++ spec.word ++ " " ++ argumentType)
+        ([ PP.words spec.summary
+         , PP.empty
+         , PP.words (appName ++ " " ++ spec.word ++ " " ++ argumentType)
             |> PP.indent
             |> PP.color PP.Cyan
-        , PP.empty
-        , spec.example
-        , PP.empty
-        , PP.words "You can customize this command with the following flags:"
-        , PP.empty
-        , flagDocument
-        ]
+         , PP.empty
+         , spec.example
+         ]
+            ++ flagsSection
+        )
 
 
 -- ARGS

@@ -59,9 +59,9 @@ data Output
 type Task a = Task.Task Exit.Make a
 
 run :: Flags -> IO ()
-run flags@(Flags _ _ maybeOutput report _ _ _ _ _) =
+run flags@(Flags optimize _ maybeOutput report _ _ _ _ _) =
   do
-    style <- getStyle maybeOutput report
+    style <- getStyle optimize maybeOutput report
     -- TODO: File locking in frontend
     Reporting.attemptWithStyle style Exit.makeToReport $
       runHelp style flags
@@ -88,6 +88,11 @@ runHelp style flags@(Flags optimize withSourceMaps maybeOutput _ modules root ou
             -- 'False' is a build stopped for the refinement checker, its
             -- Core written for the CLI (D833): nothing to write out.
             goesOn <- Task.mapError Exit.MakeBadGenerate (Generate.refinementCut details artifacts)
+            -- An optimized build's "Success!" waits for its Debug check,
+            -- which printed it before refusing DEBUG REMNANTS (geng-lang
+            -- gren-open-issues.md §GI16). Generate checks again, cheaply.
+            when (goesOn && optimize) $
+              Task.mapError Exit.MakeBadGenerate (Generate.checkForDebugUses details artifacts)
             when goesOn (Task.io (Reporting.releaseHeld style))
             let mains = getMains artifacts
                 -- 'Nothing' is a build that stopped after a stage and wrote
@@ -239,8 +244,8 @@ rootCore modules root =
 
 -- GET INFORMATION
 
-getStyle :: Maybe Output -> Bool -> IO Reporting.Style
-getStyle maybeOutput report =
+getStyle :: Bool -> Maybe Output -> Bool -> IO Reporting.Style
+getStyle optimize maybeOutput report =
   case (maybeOutput, report) of
     -- JSON first: it is silent on success too, so the program on standard
     -- output stays clean, and a failure is still reported as asked.
@@ -250,8 +255,9 @@ getStyle maybeOutput report =
       do
         -- The run the refinement checker may stop holds its "Success!"
         -- (D844): the CLI prints the refusal, or the run after it the build.
+        -- An optimized build holds it too, until its Debug check passes.
         stage <- Env.lookupEnv "GENG_REFINE_STAGE"
-        if maybe False (/= "") stage then Reporting.heldTerminal else Reporting.terminal
+        if optimize || maybe False (/= "") stage then Reporting.heldTerminal else Reporting.terminal
 
 getMode :: Bool -> Task Generate.Mode
 getMode optimize =

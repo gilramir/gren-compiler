@@ -803,13 +803,13 @@ packageCommands =
             , commonDescription =
                 Nothing
             , summary =
-                "The `install` command fetches packages from github for use in your project:"
+                "The `install` command fetches packages from their git repositories for use in your project:"
             , example = 
                 PP.verticalBlock
                     [ PP.words 
                         """
-                        For example, if you want to get access to Web APIs in your project,
-                        you would say:
+                        For example, if you want to parse your program's command line with the
+                        argparse package, you would say:
                         """
                     , PP.empty
                     , PP.text "geng package install github.com/geng-language/argparse"
@@ -818,14 +818,15 @@ packageCommands =
                     , PP.empty
                     , PP.words
                         """
-                        Notice that you must say the AUTHOR name and PROJECT name! After running those
-                        commands, you could say `import Browser` in your code.
+                        Notice that you must say where the package's repository is, not only its
+                        name! After running this command, you could say `import Argparse.Parser`
+                        in your code.
                         """
                     , PP.empty
                     , PP.words
                         """
                         You can also call this command without any arguments to download all dependencies
-                        listed in geng.toml. This can be helpful in Continous Integration setups where
+                        listed in geng.toml. This can be helpful in Continuous Integration setups where
                         you want to cache dependencies between builds.
                         """
                     ]
@@ -847,7 +848,7 @@ packageCommands =
                 PP.verticalBlock
                     [ PP.words 
                         """
-                        For example, if you want to get rid of the browser package in your project,
+                        For example, if you want to get rid of the argparse package in your project,
                         you would say:
                         """
                     , PP.empty
@@ -857,7 +858,8 @@ packageCommands =
                     , PP.empty
                     , PP.words 
                         """
-                        Notice that you must say the AUTHOR name and PROJECT name!
+                        Notice that you must say the package's whole name, as your geng.toml
+                        lists it!
                         """
                     , PP.empty
                     , PP.words
@@ -1026,7 +1028,7 @@ packageCommands =
                 PP.verticalBlock
                     [ PP.words 
                         """
-                        For example, to see what changed in the Browser package between
+                        For example, to see what changed in the argparse package between
                         versions 1.0.0 and 2.0.0, you can say:
                         """
                     , PP.empty
