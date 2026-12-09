@@ -19,6 +19,11 @@ packages it uses, and a module added to the standard library never takes a
 name from a project that already has a module by it: the project's own module
 wins.
 
+Two standard packages for different runtimes may expose the same module, as
+`node` and `browser` both expose `HttpClient` (geng-lang `browser.md` §BR18,
+Dnene143). A build never has both, since no runtime can use both, and the
+import is the one the project's runtime can use.
+
 -}
 
 import Compiler.ModuleName as ModuleName
@@ -51,7 +56,7 @@ manifest alone: its sources are read only when a build includes it.
 -}
 type alias Index =
     { packages : Dict String { path : Path, outline : Outline.PkgOutline }
-    , modules : Dict String String
+    , modules : Dict String (Array String)
     }
 
 
@@ -101,7 +106,11 @@ load fs stdPath =
                         { packages = Dict.set name pkg index.packages
                         , modules =
                             Array.foldl
-                                (\moduleName acc -> Dict.set (ModuleName.toString moduleName) name acc)
+                                (\moduleName acc ->
+                                    Dict.update (ModuleName.toString moduleName)
+                                        (\found -> Just (Array.pushLast name (Maybe.withDefault [] found)))
+                                        acc
+                                )
                                 index.modules
                                 (exposed pkg.outline)
                         }
@@ -280,30 +289,25 @@ include config =
                 (\importer source acc ->
                     Array.foldl
                         (\stdModule inner ->
-                            when Dict.get stdModule config.index.modules is
+                            when owner config.index config.usable stdModule is
                                 Nothing ->
                                     inner
 
-                                Just pkgName ->
-                                    when Dict.get pkgName config.index.packages is
-                                        Nothing ->
-                                            inner
+                                Just { name = pkgName, entry } ->
+                                    if config.usable entry.outline.runtime then
+                                        { inner | usable = Array.pushLast pkgName inner.usable }
 
-                                        Just entry ->
-                                            if config.usable entry.outline.runtime then
-                                                { inner | usable = Array.pushLast pkgName inner.usable }
-
-                                            else
-                                                { inner
-                                                    | refused =
-                                                        Array.pushLast
-                                                            { importer = importer
-                                                            , imported = stdModule
-                                                            , package = entry.outline.name
-                                                            , packageRuntime = entry.outline.runtime
-                                                            }
-                                                            inner.refused
-                                                }
+                                    else
+                                        { inner
+                                            | refused =
+                                                Array.pushLast
+                                                    { importer = importer
+                                                    , imported = stdModule
+                                                    , package = entry.outline.name
+                                                    , packageRuntime = entry.outline.runtime
+                                                    }
+                                                    inner.refused
+                                        }
                         )
                         acc
                         (importedFrom config.index ownProvided [ source ])
@@ -336,7 +340,7 @@ include config =
                 (\name dep acc ->
                     let
                         wanted =
-                            needs config.index config.deps (Dict.keys dep.sources) (Dict.keys dep.outline.dependencies) (Dict.values dep.sources)
+                            needs config.index config.usable config.deps (Dict.keys dep.sources) (Dict.keys dep.outline.dependencies) (Dict.values dep.sources)
                     in
                     if Array.isEmpty wanted then
                         acc
@@ -354,11 +358,34 @@ include config =
 {-| The standard packages a set of modules imports that its own modules and its
 listed dependencies do not provide.
 -}
-needs : Index -> Dict String Dependency -> Array String -> Array String -> Array String -> Array String
-needs index deps ownModules listed sources =
+needs : Index -> (Runtime -> Bool) -> Dict String Dependency -> Array String -> Array String -> Array String -> Array String
+needs index usable deps ownModules listed sources =
     importedFrom index (provided deps ownModules listed) sources
-        |> Array.mapAndKeepJust (\moduleName -> Dict.get moduleName index.modules)
+        |> Array.mapAndKeepJust (\moduleName -> owner index usable moduleName |> Maybe.map .name)
         |> unique
+
+
+{-| The standard package a module is imported from: the first that exposes it
+whose runtime fits, or if none fits, the first, for the build to refuse.
+-}
+owner : Index -> (Runtime -> Bool) -> String -> Maybe { name : String, entry : { path : Path, outline : Outline.PkgOutline } }
+owner index usable moduleName =
+    let
+        candidates =
+            Dict.get moduleName index.modules
+                |> Maybe.withDefault []
+                |> Array.mapAndKeepJust
+                    (\name ->
+                        Dict.get name index.packages
+                            |> Maybe.map (\entry -> { name = name, entry = entry })
+                    )
+    in
+    when Array.findFirst (\c -> usable c.entry.outline.runtime) candidates is
+        Just { value = found } ->
+            Just found
+
+        Nothing ->
+            Array.first candidates
 
 
 {-| The modules a set of modules has without the standard library: its own,
@@ -446,7 +473,7 @@ addAll config state names =
                                                 Dict.set name dep state.deps
 
                                             wanted =
-                                                needs config.index deps (Dict.keys dep.sources) listed (Dict.values dep.sources)
+                                                needs config.index config.usable deps (Dict.keys dep.sources) listed (Dict.values dep.sources)
                                         in
                                         when outside is
                                             Just { value = dependency } ->
