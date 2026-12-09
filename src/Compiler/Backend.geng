@@ -294,7 +294,7 @@ commandEncoder interactive pathToString command =
                 , { key = "entry-points", value = Json.array ModuleName.toJson flags.entryPoints }
                 , { key = "project-outline", value = Outline.toJson (chosenVersions flags.dependencies) flags.outline }
                 , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) flags.rootSources }
-                , { key = "dependencies", value = Json.dict identity (depsToJson pathToString) flags.dependencies }
+                , { key = "dependencies", value = Json.dict identity (depsToJson pathToString (chosenVersions flags.dependencies)) flags.dependencies }
                 ]
         
         Docs flags ->
@@ -305,7 +305,7 @@ commandEncoder interactive pathToString command =
                 , { key = "project-path", value = Json.string <| pathToString flags.projectPath }
                 , { key = "project-outline", value = Outline.toJson (chosenVersions flags.dependencies) flags.outline }
                 , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) flags.rootSources }
-                , { key = "dependencies", value = Json.dict identity (depsToJson pathToString) flags.dependencies }
+                , { key = "dependencies", value = Json.dict identity (depsToJson pathToString (chosenVersions flags.dependencies)) flags.dependencies }
                 ]
         
         PackageValidate flags ->
@@ -319,7 +319,7 @@ commandEncoder interactive pathToString command =
                     Json.object
                         [ { key = "project-outline", value = Outline.toJson (chosenVersions flags.currentVersion.dependencies) flags.currentVersion.outline }
                         , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) flags.currentVersion.rootSources }
-                        , { key = "dependencies", value = Json.dict identity (depsToJson pathToString) flags.currentVersion.dependencies }
+                        , { key = "dependencies", value = Json.dict identity (depsToJson pathToString (chosenVersions flags.currentVersion.dependencies)) flags.currentVersion.dependencies }
                         ]
                   }
                 , { key = "previous-version"
@@ -329,7 +329,7 @@ commandEncoder interactive pathToString command =
                             Json.object
                                 [ { key = "project-outline", value = Outline.toJson (chosenVersions package.dependencies) package.outline }
                                 , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) package.rootSources }
-                                , { key = "dependencies", value = Json.dict identity (depsToJson pathToString) package.dependencies }
+                                , { key = "dependencies", value = Json.dict identity (depsToJson pathToString (chosenVersions package.dependencies)) package.dependencies }
                                 ]
                         )
                         flags.previousVersion
@@ -347,7 +347,7 @@ commandEncoder interactive pathToString command =
                     Json.object
                         [ { key = "project-outline", value = Outline.toJson (chosenVersions flags.currentVersion.dependencies) flags.currentVersion.outline }
                         , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) flags.currentVersion.rootSources }
-                        , { key = "dependencies", value = Json.dict identity (depsToJson pathToString) flags.currentVersion.dependencies }
+                        , { key = "dependencies", value = Json.dict identity (depsToJson pathToString (chosenVersions flags.currentVersion.dependencies)) flags.currentVersion.dependencies }
                         ]
                   }
                 , { key = "published-version"
@@ -355,7 +355,7 @@ commandEncoder interactive pathToString command =
                     Json.object
                         [ { key = "project-outline", value = Outline.toJson (chosenVersions flags.publishedVersion.dependencies) flags.publishedVersion.outline }
                         , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) flags.publishedVersion.rootSources }
-                        , { key = "dependencies", value = Json.dict identity (depsToJson pathToString) flags.publishedVersion.dependencies }
+                        , { key = "dependencies", value = Json.dict identity (depsToJson pathToString (chosenVersions flags.publishedVersion.dependencies)) flags.publishedVersion.dependencies }
                         ]
                   }
                 ]
@@ -370,7 +370,7 @@ commandEncoder interactive pathToString command =
                     Json.object
                         [ { key = "project-outline", value = Outline.toJson (chosenVersions flags.firstPackage.dependencies) flags.firstPackage.outline }
                         , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) flags.firstPackage.rootSources }
-                        , { key = "dependencies", value = Json.dict identity (depsToJson pathToString) flags.firstPackage.dependencies }
+                        , { key = "dependencies", value = Json.dict identity (depsToJson pathToString (chosenVersions flags.firstPackage.dependencies)) flags.firstPackage.dependencies }
                         ]
                   }
                 , { key = "second-package"
@@ -378,7 +378,7 @@ commandEncoder interactive pathToString command =
                     Json.object
                         [ { key = "project-outline", value = Outline.toJson (chosenVersions flags.secondPackage.dependencies) flags.secondPackage.outline }
                         , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) flags.secondPackage.rootSources }
-                        , { key = "dependencies", value = Json.dict identity (depsToJson pathToString) flags.secondPackage.dependencies }
+                        , { key = "dependencies", value = Json.dict identity (depsToJson pathToString (chosenVersions flags.secondPackage.dependencies)) flags.secondPackage.dependencies }
                         ]
                   }
                 ]
@@ -400,11 +400,16 @@ sourceFileToJson pathToString sourceFile =
         ]
 
 
-depsToJson : (Path -> String) -> { path : Path, outline : Outline.PkgOutline, sources : Dict String String, local : Bool } -> Json.Value
-depsToJson pathToString dep =
+{-| A dependency for the backend. Its outline is given the build's chosen
+versions, which a dependency written `"workspace"` is encoded as exactly
+(geng-lang `workspaces.md` Dnene145), since the backend reads a package's
+ranges with both bounds.
+-}
+depsToJson : (Path -> String) -> Dict String SemanticVersion -> { path : Path, outline : Outline.PkgOutline, sources : Dict String String, local : Bool } -> Json.Value
+depsToJson pathToString chosen dep =
     Json.object
         [ { key = "path", value = Json.string (pathToString dep.path) }
-        , { key = "outline", value = Outline.toJson Dict.empty (Outline.Pkg dep.outline) }
+        , { key = "outline", value = Outline.toJson chosen (Outline.Pkg dep.outline) }
         , { key = "sources", value = Json.dict identity Json.string dep.sources }
         , { key = "local", value = Json.bool dep.local }
         ]
