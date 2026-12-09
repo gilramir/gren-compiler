@@ -2,6 +2,7 @@ module Main exposing (main)
 
 import Bytes exposing (Bytes)
 import ChildProcess
+import Terminal.Ending as Ending
 import Cli.Parser
 import Cli.PrettyPrinter as PP
 import Cli.Report as Report exposing (Report)
@@ -2197,7 +2198,7 @@ talkHeld : Context -> { headless : Bool, encodedCommand : Bytes } -> Task Report
 talkHeld context { headless, encodedCommand } verdict child =
     let
         exited =
-            ChildProcess.waitForExit child
+            ChildProcess.waitForExit child |> Task.map Ending.status
     in
     when ChildProcess.streams child is
         Nothing ->
@@ -2498,7 +2499,7 @@ talkWith : Context -> { headless : Bool, encodedCommand : Bytes, readInput : Boo
 talkWith context { headless, encodedCommand, readInput } child =
     let
         exited =
-            ChildProcess.waitForExit child
+            ChildProcess.waitForExit child |> Task.map Ending.status
     in
     when ChildProcess.streams child is
         Nothing ->

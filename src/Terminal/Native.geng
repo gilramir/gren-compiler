@@ -114,6 +114,7 @@ know is a report naming the package and the module.
 
 import Bytes
 import ChildProcess
+import Terminal.Ending as Ending
 import Cli.PrettyPrinter as PP
 import Cli.Report as Report exposing (Report)
 import Compiler.Backend
@@ -673,8 +674,8 @@ mergeProfiles config output raws =
             )
         |> Task.andThen ChildProcess.waitForExit
         |> Task.andThen
-            (\exitCode ->
-                if exitCode == 0 then
+            (\ending ->
+                if Ending.status ending == 0 then
                     Task.succeed {}
 
                 else
@@ -682,7 +683,7 @@ mergeProfiles config output raws =
                         Report.create
                             "LLVM-PROFDATA REFUSED THE PROFILE"
                             Nothing
-                            (PP.words (config.tools.profdata ++ " exited with status " ++ String.fromInt exitCode ++ ", and what it printed is above. A profile written by another version of clang than the one that reads it is the likeliest cause."))
+                            (PP.words (config.tools.profdata ++ " " ++ ChildProcess.describeEnding ending ++ ", and what it printed is above. A profile written by another version of clang than the one that reads it is the likeliest cause."))
             )
 
 
@@ -1483,8 +1484,8 @@ cc config args =
             )
         |> Task.andThen ChildProcess.waitForExit
         |> Task.andThen
-            (\exitCode ->
-                if exitCode == 0 then
+            (\ending ->
+                if Ending.status ending == 0 then
                     Task.succeed {}
 
                 else
@@ -1493,7 +1494,7 @@ cc config args =
                             "THE C COMPILER REFUSED THIS PROGRAM"
                             Nothing
                             (PP.verticalBlock
-                                [ PP.words (config.tools.cc ++ " exited with status " ++ String.fromInt exitCode ++ ", and what it printed is above.")
+                                [ PP.words (config.tools.cc ++ " " ++ ChildProcess.describeEnding ending ++ ", and what it printed is above.")
                                 , PP.empty
                                 , PP.words "What is left for it to refuse once the backend has printed every binding is a src/Ext/*.c file of one of your packages, or a defect in the backend."
                                 ]

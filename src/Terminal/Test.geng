@@ -22,6 +22,7 @@ running before the first test.
 
 import Bytes
 import ChildProcess
+import Terminal.Ending as Ending
 import Cli.PrettyPrinter as PP
 import Cli.Report as Report exposing (Report)
 import Compiler.Ast.Source as AST
@@ -363,6 +364,7 @@ runApplication config =
         |> ChildProcess.spawn config.cpPermission config.erl ([ "-noshell", "-pa", config.ebin, "-eval", start, "-extra" ] ++ config.arguments)
         |> Task.mapError CannotStart
         |> Task.andThen ChildProcess.waitForExit
+        |> Task.map Ending.status
 
 
 {-| The `erl` an application's tests are started with: `GENG_ERL`, or the

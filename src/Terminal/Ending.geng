@@ -1,0 +1,75 @@
+module Terminal.Ending exposing (status)
+
+{-| How a program the compiler ran ended, as the status the compiler passes on
+for it: `geng run` and `geng test` end with their program's (Dnene138).
+-}
+
+import ChildProcess
+
+
+{-| A shell's status for an ending: the program's own, or 128 and the number
+of the signal that ended it, as `sh` gives for a program `SIGINT` ended
+(130). A signal this does not know, or an ending with no number, is 1. This
+was -1 for every signal, which a process exits with as 255.
+-}
+status : ChildProcess.ProgramEnding -> Int
+status ending =
+    when ending is
+        ChildProcess.ExitedWith code ->
+            code
+
+        ChildProcess.KilledBy signal ->
+            when signalNumber signal is
+                Just number ->
+                    128 + number
+
+                Nothing ->
+                    1
+
+        _ ->
+            1
+
+
+{-| The signals a program is commonly ended by, numbered as Linux and macOS
+both number them. -}
+signalNumber : String -> Maybe Int
+signalNumber signal =
+    when signal is
+        "SIGHUP" ->
+            Just 1
+
+        "SIGINT" ->
+            Just 2
+
+        "SIGQUIT" ->
+            Just 3
+
+        "SIGILL" ->
+            Just 4
+
+        "SIGTRAP" ->
+            Just 5
+
+        "SIGABRT" ->
+            Just 6
+
+        "SIGFPE" ->
+            Just 8
+
+        "SIGKILL" ->
+            Just 9
+
+        "SIGSEGV" ->
+            Just 11
+
+        "SIGPIPE" ->
+            Just 13
+
+        "SIGALRM" ->
+            Just 14
+
+        "SIGTERM" ->
+            Just 15
+
+        _ ->
+            Nothing

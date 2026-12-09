@@ -41,6 +41,7 @@ a table of its own, so that the totals by kind stay each instruction's own.
 import Bytes
 import Char
 import ChildProcess
+import Terminal.Ending as Ending
 import Cli.PrettyPrinter as PP
 import Cli.Report as Report
 import Dict exposing (Dict)
@@ -141,6 +142,7 @@ runCallgrind config out =
                     "geng profile runs the program under valgrind's callgrind, which is not part of this compiler. Install valgrind, or tell me which one to run with the GENG_VALGRIND environment variable."
             )
         |> Task.andThen ChildProcess.waitForExit
+        |> Task.map Ending.status
 
 
 {-| The program run natively, as it runs outside callgrind, five times

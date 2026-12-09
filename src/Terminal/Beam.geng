@@ -62,6 +62,7 @@ build's Erlang tools — and it goes when the build succeeds.
 
 import Bytes exposing (Bytes)
 import ChildProcess
+import Terminal.Ending as Ending
 import Cli.PrettyPrinter as PP
 import Cli.Report as Report exposing (Report)
 import Compiler.Backend
@@ -1222,7 +1223,7 @@ Under one it is the shell that runs and exits 127, so a `geng make` on a
 machine with no Erlang would report a defect in the backend instead of a
 toolchain that is not installed — which is what it did until this was measured.
 -}
-spawn : Config -> String -> String -> String -> (Int -> Report) -> Array String -> Task Report {}
+spawn : Config -> String -> String -> String -> (ChildProcess.ProgramEnding -> Report) -> Array String -> Task Report {}
 spawn config program envName flagName refused args =
     { (ChildProcess.defaultSpawnOptions ChildProcess.Integrated)
         | shell = ChildProcess.NoShell
@@ -1255,26 +1256,26 @@ spawn config program envName flagName refused args =
             )
         |> Task.andThen ChildProcess.waitForExit
         |> Task.andThen
-            (\exitCode ->
-                if exitCode == 0 then
+            (\ending ->
+                if Ending.status ending == 0 then
                     Task.succeed {}
 
                 else
-                    Task.fail (refused exitCode)
+                    Task.fail (refused ending)
             )
 
 
 {-| `erlc` or `escript` exited with a status that is not 0, having printed why. -}
-toolchainRefused : String -> Int -> Report
-toolchainRefused program exitCode =
+toolchainRefused : String -> ChildProcess.ProgramEnding -> Report
+toolchainRefused program ending =
     Report.create
         "THE BEAM TOOLCHAIN REFUSED THIS PROGRAM"
         Nothing
         (PP.verticalBlock
             [ PP.words
                 (program
-                    ++ " exited with status "
-                    ++ String.fromInt exitCode
+                    ++ " "
+                    ++ ChildProcess.describeEnding ending
                     ++ ", and what it printed is above."
                 )
             , PP.empty

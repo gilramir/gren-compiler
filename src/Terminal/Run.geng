@@ -19,6 +19,7 @@ import Compiler.Backend as Backend
 import Compiler.Paths
 import Bytes exposing (Bytes)
 import ChildProcess
+import Terminal.Ending as Ending
 import Compiler.Backend
 import Compiler.Outline as Outline exposing (Outline)
 import Compiler.Runtime as Runtime
@@ -294,6 +295,7 @@ runExecutable config =
         |> ChildProcess.spawn config.cpPermission (config.pathToString config.path) config.arguments
         |> Task.mapError SpawnError
         |> Task.andThen ChildProcess.waitForExit
+        |> Task.map Ending.status
 
 
 {-| D384's escript, run by the `escript` this build resolved (D390).
@@ -325,6 +327,7 @@ runEscript config escriptProgram =
         |> ChildProcess.spawn config.cpPermission escriptProgram (Array.pushFirst (config.pathToString config.path) config.arguments)
         |> Task.mapError SpawnError
         |> Task.andThen ChildProcess.waitForExit
+        |> Task.map Ending.status
 
 
 runForPlatform : RunConfig -> Task Error Int
@@ -362,6 +365,7 @@ runForPlatform config =
                     |> ChildProcess.spawn config.cpPermission command (Array.pushFirst path config.arguments)
                     |> Task.mapError SpawnError
                     |> Task.andThen ChildProcess.waitForExit
+                    |> Task.map Ending.status
         in
         when projectPlatform is
             Platform.Node ->
