@@ -769,6 +769,7 @@ commandMake context compilerPath flags =
                         , output = flags.output
                         , erlc = flags.erlc
                         , escript = flags.escript
+                        , debugInfo = flags.debugInfo
                         }
                         resolved
                         (makeBackend resolved command)
@@ -868,6 +869,7 @@ commandRelease context compilerPath flags =
                                 , output = output
                                 , erlc = flags.erlc
                                 , escript = flags.escript
+                                , debugInfo = False
                                 }
                                 resolved
                                 (makeBackend resolved command)
@@ -886,7 +888,7 @@ commandRelease context compilerPath flags =
                                                         , toString = context.pathToString
                                                         , tools =
                                                             Terminal.Beam.toolchain context.envVars
-                                                                { erlc = flags.erlc, escript = flags.escript }
+                                                                { erlc = flags.erlc, escript = flags.escript, debugInfo = False }
                                                         , packages = beamPackages context resolved
                                                         , libraries = Terminal.Beam.libraries resolved.projectPath resolved.outline
                                                         , environment =
@@ -942,7 +944,7 @@ commandRun context compilerPath opts =
                 let
                     tools =
                         Terminal.Beam.toolchain context.envVars
-                            { erlc = opts.erlc, escript = opts.escript }
+                            { erlc = opts.erlc, escript = opts.escript, debugInfo = opts.debugInfo }
 
                     ordinary =
                         checkedBackend context
@@ -965,6 +967,7 @@ commandRun context compilerPath opts =
                                             , output = Just compiling.output
                                             , erlc = opts.erlc
                                             , escript = opts.escript
+                                            , debugInfo = opts.debugInfo
                                             }
                                             compiling.resolution
                                             ordinary
@@ -1179,7 +1182,7 @@ commandTest context compilerPath opts =
 
                     tools =
                         Terminal.Beam.toolchain context.envVars
-                            { erlc = opts.erlc, escript = opts.escript }
+                            { erlc = opts.erlc, escript = opts.escript, debugInfo = False }
 
                     environment =
                         Terminal.Beam.libraryEnvironment context.pathToString
@@ -1207,6 +1210,7 @@ commandTest context compilerPath opts =
                                             , output = Just compiling.output
                                             , erlc = opts.erlc
                                             , escript = opts.escript
+                                            , debugInfo = False
                                             }
                                             compiling.resolution
                                             ordinary
@@ -1710,6 +1714,7 @@ beamMake :
         , output : Maybe Compiler.Backend.MakeOutput
         , erlc : Maybe String
         , escript : Maybe String
+        , debugInfo : Bool
         }
     -> Terminal.PackageInstall.PackageResolution
     -> Task Report Int
@@ -1753,7 +1758,7 @@ beamMake context compilerPath flags resolved ordinary =
                                         , toString = context.pathToString
                                         , tools =
                                             Terminal.Beam.toolchain context.envVars
-                                                { erlc = flags.erlc, escript = flags.escript }
+                                                { erlc = flags.erlc, escript = flags.escript, debugInfo = flags.debugInfo }
                                         , packages = beamPackages context resolved
                                         , libraries = Terminal.Beam.libraries resolved.projectPath resolved.outline
                                         , environment =

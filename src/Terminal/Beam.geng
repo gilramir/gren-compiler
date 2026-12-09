@@ -259,6 +259,7 @@ atomOf name =
 type alias Toolchain =
     { erlc : String
     , escript : String
+    , debugInfo : Bool
     }
 
 
@@ -340,10 +341,11 @@ toolchain is a property of the machine and not of the project — which is also
 why there is no `geng.toml` key for it, a committed file being the wrong place
 for one machine's paths — and `GENG_BIN` is the precedent.
 -}
-toolchain : Dict String String -> { erlc : Maybe String, escript : Maybe String } -> Toolchain
+toolchain : Dict String String -> { erlc : Maybe String, escript : Maybe String, debugInfo : Bool } -> Toolchain
 toolchain envVars flags =
     { erlc = chosen flags.erlc (Dict.get "GENG_ERLC" envVars) "erlc"
     , escript = chosen flags.escript (Dict.get "GENG_ESCRIPT" envVars) "escript"
+    , debugInfo = flags.debugInfo
     }
 
 
@@ -1151,8 +1153,11 @@ rebarConfig =
 `accept/prim-coverage`'s 42 modules it is 725,988 bytes of `.beam` against
 379,880 without, so it doubles what a user ships for something no one reads
 yet. `harness/beam.py` keeps it for the runtime it compiles, because D386's
-`dialyzer` will want it there; a build that wants it here can have a flag when
-there is something to point at the result.
+`dialyzer` will want it there.
+
+`--debug-info` asks for it (Dgmk62): Concuerror instruments a module from its
+abstract code, so a program checked with it needs it (geng-lang
+`m4-simulation.md` §SM8).
 -}
 erlc : Config -> Plan -> Array Path -> Task Report {}
 erlc config thePlan externs =
@@ -1173,7 +1178,13 @@ erlc config thePlan externs =
                     "GENG_ERLC"
                     "--erlc"
                     (toolchainRefused config.tools.erlc)
-                    ([ "-o", config.toString thePlan.ebin ]
+                    ((if config.tools.debugInfo then
+                        [ "+debug_info" ]
+
+                      else
+                        []
+                     )
+                        ++ [ "-o", config.toString thePlan.ebin ]
                         ++ Array.map config.toString (sources ++ externs)
                     )
             )
