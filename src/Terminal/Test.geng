@@ -301,6 +301,7 @@ testProject packagePath pkg runtime =
             , sources =
                 Dict.map (\_ source -> fromHere source) pkg.sources
                     |> Dict.set name (Outline.LocalPath up)
+            , fromWorkspace = pkg.fromWorkspace
             }
     }
 

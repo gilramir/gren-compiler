@@ -244,6 +244,55 @@ load fsPermission root outline =
                 , members = members
                 }
             )
+        |> Task.andThen membersNamed
+
+
+{-| Each dependency a member writes `"workspace"` names a package member
+(Dnene145): anything else has no directory to be taken from. -}
+membersNamed : Workspace -> Task Problem Workspace
+membersNamed workspace =
+    let
+        fromWorkspace one =
+            when one.outline is
+                Outline.App app ->
+                    app.fromWorkspace
+
+                Outline.Pkg pkg ->
+                    pkg.fromWorkspace
+
+        stray =
+            workspace.members
+                |> Array.mapAndFlatten (\one -> Array.map (\name -> { member = one, name = name }) (fromWorkspace one))
+                |> Array.findFirst (\{ name } -> Basics.not (isMember workspace name))
+    in
+    when stray is
+        Just { value = { member, name } } ->
+            Task.fail
+                { path = Path.append (Path.fromPosixString Outline.fileName) member.path
+                , message =
+                    "\""
+                        ++ name
+                        ++ "\" = \"workspace\" names a member of the workspace, and no member is that package. The package members are: "
+                        ++ String.join ", " (packageNames workspace)
+                        ++ ". A package from elsewhere names the range of versions it works with."
+                }
+
+        Nothing ->
+            Task.succeed workspace
+
+
+packageNames : Workspace -> Array String
+packageNames workspace =
+    Array.mapAndFlatten
+        (\one ->
+            when one.outline is
+                Outline.Pkg pkg ->
+                    [ PackageName.toString pkg.name ]
+
+                Outline.App _ ->
+                    []
+        )
+        workspace.members
 
 
 problem : Path -> Outline.ReadFromPathError -> Problem

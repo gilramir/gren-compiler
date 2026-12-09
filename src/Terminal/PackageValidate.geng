@@ -56,6 +56,8 @@ type Error
     = IsApplication
     | NoExposedModules
     | Unlicensed
+    | Unversioned
+    | WorkspaceDependency String
     | BadSummary
     | HasLocalDependencies
     | FailedToFetchVersions Git.Error
@@ -101,6 +103,12 @@ run config { projectPath, outline } =
 
             else if Basics.not (License.isPublishable pkgOutline.license) then
                 Task.fail Unlicensed
+
+            else if Basics.not pkgOutline.versioned then
+                Task.fail Unversioned
+
+            else if Basics.not (Array.isEmpty pkgOutline.fromWorkspace) then
+                Task.fail (WorkspaceDependency (String.join ", " pkgOutline.fromWorkspace))
 
             else if hasLocalSources pkgOutline.sources then
                 Task.fail HasLocalDependencies
@@ -301,6 +309,18 @@ prettifyError error =
                         """
                     ]
                 )
+
+        Unversioned ->
+            Report.create
+                "NOT TO BE PUBLISHED"
+                (Just (Path.fromPosixString Outline.fileName))
+                (PP.words "This package's geng.toml names no version, which says it is not to be published: a build takes it as 0.0.0, and a workspace's members use it from its directory. Give it a version, such as version = \"1.0.0\", in its [package] table to publish it.")
+
+        WorkspaceDependency names ->
+            Report.create
+                "A DEPENDENCY ON A WORKSPACE MEMBER"
+                (Just (Path.fromPosixString Outline.fileName))
+                (PP.words ("This package's geng.toml writes \"workspace\" for " ++ names ++ ", which a build in its workspace takes from the member's directory. Someone who depends on the published package has no workspace, so write the range of published versions it works with, such as \"1.0.0 <= v < 2.0.0\"."))
 
         Unlicensed ->
             Report.create

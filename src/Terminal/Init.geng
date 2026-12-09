@@ -154,6 +154,8 @@ generateManifest config projectPath =
                     , sources = Dict.empty
                     , testDependencies = Dict.empty
                     , testRuntimes = []
+                    , versioned = True
+                    , fromWorkspace = []
                     }
 
             else
@@ -172,6 +174,7 @@ generateManifest config projectPath =
                     , allowNewer = []
                     , dependencies = dependencies
                     , sources = Dict.empty
+                    , fromWorkspace = []
                     }
     in
     PackageInstall.run

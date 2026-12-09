@@ -1700,6 +1700,7 @@ withLookup context compilerPath json respond =
                                                 , allowNewer = []
                                                 , dependencies = Dict.empty
                                                 , sources = Dict.empty
+                                                , fromWorkspace = []
                                                 }
                                         }
                                 )
