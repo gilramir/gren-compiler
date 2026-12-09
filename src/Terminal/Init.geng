@@ -152,6 +152,8 @@ generateManifest config projectPath =
                     , gengVersion = compiler
                     , dependencies = dependencies
                     , sources = Dict.empty
+                    , testDependencies = Dict.empty
+                    , testRuntimes = []
                     }
 
             else

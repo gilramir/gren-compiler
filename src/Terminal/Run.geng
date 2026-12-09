@@ -88,7 +88,7 @@ JavaScript. -}
 type Runner
     = Escript String
     | Executable
-    | ByPlatform
+    | ByPlatform Outline
 
 
 type alias RunConfig =
@@ -277,8 +277,8 @@ run config =
         Executable ->
             runExecutable config
 
-        ByPlatform ->
-            runForPlatform config
+        ByPlatform outline ->
+            runForPlatform config outline
 
 
 {-| A native build's executable, started as itself (geng-lang `m3-native.md`
@@ -330,18 +330,11 @@ runEscript config escriptProgram =
         |> Task.map Ending.status
 
 
-runForPlatform : RunConfig -> Task Error Int
-runForPlatform config =
-    let
-        getOutline =
-            config.path
-                -- compiled to [project path]/.geng/filename
-                |> Path.parentPath
-                |> Maybe.andThen Path.parentPath
-                |> Maybe.withDefault (Path.fromPosixString ".")
-                |> getProjectOutline config.fsPermission
-    in
-    Task.await getOutline <| \outline ->
+runForPlatform : RunConfig -> Outline -> Task Error Int
+runForPlatform config outline =
+    -- the build's outline, not the manifest beside its output: a package's
+    -- tests are an application that has none (geng-lang `workspaces.md`
+    -- Dnene123)
     Task.await Node.getPlatform <| \systemPlatform ->
         let
             projectPlatform =

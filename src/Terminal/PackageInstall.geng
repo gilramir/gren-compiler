@@ -93,6 +93,9 @@ type alias PackageResolution =
     , didDownload : Bool
     , lock : Lock
     , standardRefused : Array StandardLibrary.Refused
+    -- where the build keeps what it knows, when not in the project's
+    -- `.geng/`: a package's tests' (geng-lang `workspaces.md` Dnene123)
+    , cachePath : Maybe Path
     }
 
 
@@ -1040,6 +1043,7 @@ finish env { projectPath, outline } isCore state =
                                                             , dependencies = withStd.deps
                                                             , didDownload = False
                                                             , standardRefused = withStd.refused
+                                                            , cachePath = Nothing
                                                             , lock =
                                                                 { packages = Array.map entry chosen
                                                                 , read = Array.map entry passedOver

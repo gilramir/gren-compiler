@@ -43,7 +43,9 @@ decoder toError =
 
 check :: Json.String -> Either [Json.String] License
 check givenCode =
-  if Map.member givenCode osiApprovedSpdxLicenses
+  -- UNLICENSED marks a package that is not published (geng-lang
+  -- workspaces.md, item 13); the front end refuses it at validate.
+  if givenCode == Json.fromChars "UNLICENSED" || Map.member givenCode osiApprovedSpdxLicenses
     then Right (License givenCode)
     else
       let pairs =

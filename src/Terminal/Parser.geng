@@ -743,6 +743,7 @@ parser =
                             This runs the suites of every module in the project that exposes `suites : Array Suite` by name, or the tests the patterns select. A pattern is a glob matched with a test's qualified name, Suite / group / test, and with each name above it: * is any characters and ? one.
                             They run on the project's target, with test-runner-node on node, test-runner-os natively and test-runner-beam on the beam.
                             On the beam, a project whose manifest names a supervisor is started as its application, so its tree is running before the first test.
+                            In a package, the tests are the modules in its tests/ directory, built against the package and its [test-dependencies], which its own code cannot import. They run on the package's runtime, or for a package of runtime any on each runtime its [test] runtimes names, one after another, or on node. Their builds keep their lock and cache in .geng/test/<runtime>/.
                             """
                         ]
                 , builder =

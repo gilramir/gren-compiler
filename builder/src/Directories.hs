@@ -24,7 +24,21 @@ import System.IO.Unsafe (unsafePerformIO)
 
 projectCache :: FilePath -> FilePath
 projectCache root =
-  root </> ".geng" </> artifactKey
+  case projectCacheOverride of
+    Just elsewhere | not (null elsewhere) -> elsewhere </> artifactKey
+    _ -> root </> ".geng" </> artifactKey
+
+-- | Where a build that is not the project's own keeps what it knows, when the
+-- front end says (geng-lang @workspaces.md@ Dnene123): a package's tests are
+-- an application built in the package's directory, so that their errors
+-- name its files as the package's do, and their cache is
+-- @.geng\/test\/<runtime>\/@, so that the package's own build and each
+-- runtime's tests do not overwrite each other's. Read once, as
+-- 'artifactKey' is; the front end hands it to each run of the binary.
+{-# NOINLINE projectCacheOverride #-}
+projectCacheOverride :: Maybe FilePath
+projectCacheOverride =
+  unsafePerformIO (Env.lookupEnv "GENG_PROJECT_CACHE")
 
 -- | What the last build of __this project__ knew: its module list, each
 -- module's imports and fingerprint, and the build numbers (D99).

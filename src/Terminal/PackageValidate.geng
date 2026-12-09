@@ -11,6 +11,7 @@ module Terminal.PackageValidate exposing
 import Bytes
 import ChildProcess
 import Compiler.Backend
+import Compiler.License as License
 import Compiler.PackageName as PackageName exposing (PackageName)
 import Compiler.Paths
 import Compiler.Outline as Outline exposing (Outline)
@@ -54,6 +55,7 @@ type alias Options =
 type Error
     = IsApplication
     | NoExposedModules
+    | Unlicensed
     | BadSummary
     | HasLocalDependencies
     | FailedToFetchVersions Git.Error
@@ -96,6 +98,9 @@ run config { projectPath, outline } =
 
             else if badSummary pkgOutline.summary then
                 Task.fail BadSummary
+
+            else if Basics.not (License.isPublishable pkgOutline.license) then
+                Task.fail Unlicensed
 
             else if hasLocalSources pkgOutline.sources then
                 Task.fail HasLocalDependencies
@@ -296,6 +301,12 @@ prettifyError error =
                         """
                     ]
                 )
+
+        Unlicensed ->
+            Report.create
+                "NOT TO BE PUBLISHED"
+                (Just (Path.fromPosixString Outline.fileName))
+                (PP.words "This package's license is UNLICENSED, which says it is not to be published: a build takes it, and a version to publish is refused. Name the license it is published under, an OSI approved SPDX identifier such as BSD-3-Clause, and put its text in LICENSE.")
 
         BadSummary ->
             Report.create
