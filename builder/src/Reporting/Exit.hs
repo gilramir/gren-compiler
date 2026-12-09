@@ -956,6 +956,7 @@ targetDriftReport (TargetUndeclared pkg runtime implied derived refused) =
               ]
       | not (null refused)
       ]
+        ++ wasmThroughJs derived
         ++ [ D.reflow $
                "A reader of the manifest would take the package to build wherever its runtime does. Write\
                \ target = "
@@ -984,6 +985,7 @@ targetDriftReport (TargetDrift pkg declared derived refused) =
               ]
       | not (null refused)
       ]
+        ++ wasmThroughJs derived
         ++ [ D.reflow $
                "The target is derived from the externs, so writing it down only has it checked. Write\
                \ target = "
@@ -991,6 +993,19 @@ targetDriftReport (TargetDrift pkg declared derived refused) =
                  ++ ", or leave it out (packaging.md K3, D50, D318)."
            ]
     )
+
+-- | Why @wasm@ is among the targets a package's JavaScript externs serve,
+-- said when it is: a package with only @js@ rows reads as a JavaScript
+-- package, and a report that says its externs serve "js and wasm" left its
+-- author asking where wasm came from (ohnotype's wishlist item 7).
+wasmThroughJs :: Set.Set Target.Target -> [D.Doc]
+wasmThroughJs derived =
+  [ D.reflow
+      "Its JavaScript externs serve wasm as well as js: a WebAssembly build reaches\
+      \ its host through a JavaScript import object, and the src/Ext/*.js files are that\
+      \ object (D77). So they cover both."
+  | Set.member Target.Js derived && Set.member Target.Wasm derived
+  ]
 
 -- | A set of targets as a sentence says it.
 targetsToChars :: Set.Set Target.Target -> String
