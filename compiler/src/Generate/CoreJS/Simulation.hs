@@ -103,6 +103,19 @@ engineText =
     setTimeout(run, 0);
   };
   var trace = [];
+  // Faults (§SM21): how many a run may still have, which a simulation sets
+  // when it starts (`Simulation.withFaults`). While one is left, each
+  // operation that can fail asks `fault`, a choice of two whose second option
+  // is the fault, so a bounded search tries the fewest faults first. None
+  // left, it asks nothing, and a run's choices are what they were without.
+  var faultsLeft = 0;
+  var fault = function (label) {
+    if (faultsLeft <= 0) return false;
+    if (choose(2) !== 1) return false;
+    faultsLeft--;
+    trace.push({ at: now, label: "a fault: " + label, of: 1 });
+    return true;
+  };
   var at = function (delay, fire, label) {
     var ev = { at: now + Math.max(0, delay), fire: fire, live: true, sequence: sequence++, label: label || "an event" };
     pending.push(ev);
@@ -138,6 +151,8 @@ engineText =
       return at(delay + lateBy, fire, (label || "a timer") + (lateBy > 0 ? " (" + lateBy + " ms late)" : ""));
     },
     choose: choose,
+    fault: fault,
+    allowFaults: function (n) { faultsLeft = n; },
     now: function () { return now; },
     start: start,
     entropy: function () { return [entropic(), entropic()]; },

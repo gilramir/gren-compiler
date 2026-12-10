@@ -20,6 +20,7 @@ import Bytes exposing (Bytes)
 import SemanticVersion
 import Terminal.Help as Help
 import Terminal.PackageInstall
+import Terminal.WriteWhole as WriteWhole
 import Cli.Report as Report exposing (Report)
 
 
@@ -160,9 +161,8 @@ promptUpdateOutline config projectPath removedPackages edit =
             (\bytes ->
                 when Result.andThen edit (Result.fromMaybe Terminal.PackageInstall.notUtf8 (Bytes.toString bytes)) is
                     Ok newText ->
-                        FileSystem.writeFile config.fsPermission (Bytes.fromString newText) manifestPath
+                        WriteWhole.write config.fsPermission (Bytes.fromString newText) manifestPath
                             |> Task.mapError OutlineWriteError
-                            |> Task.map (\_ -> {})
 
                     Err message ->
                         Task.fail (OutlineEditError message)

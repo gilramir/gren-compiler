@@ -65,6 +65,7 @@ import Cli.Report as Report exposing (Report)
 import Compiler.ModuleName as ModuleName
 import Set
 import Terminal.StandardLibrary as StandardLibrary
+import Terminal.WriteWhole as WriteWhole
 
 
 type alias Config =
@@ -151,8 +152,7 @@ writeLock fsPermission resolution =
                     Task.succeed {}
 
                 else
-                    FileSystem.writeFile fsPermission (Bytes.fromString text) path
-                        |> Task.map (\_ -> {})
+                    WriteWhole.write fsPermission (Bytes.fromString text) path
                         |> Task.mapError (\err -> PackageInstallInvalidLock { path = path, message = FileSystem.errorToString err })
             )
 
@@ -1953,9 +1953,8 @@ promptUpdateOutline config projectPath heading packages edit =
             (\bytes ->
                 when Result.andThen edit (Result.fromMaybe notUtf8 (Bytes.toString bytes)) is
                     Ok newText ->
-                        FileSystem.writeFile config.fsPermission (Bytes.fromString newText) manifestPath
+                        WriteWhole.write config.fsPermission (Bytes.fromString newText) manifestPath
                             |> Task.mapError AddPackageWriteOutlineError
-                            |> Task.map (\_ -> {})
 
                     Err message ->
                         Task.fail (AddPackageEditOutlineError message)
