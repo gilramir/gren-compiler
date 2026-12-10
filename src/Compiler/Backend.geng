@@ -141,6 +141,7 @@ type alias MakeFlags =
     , outline : Outline
     , rootSources : Dict String SourceFile
     , dependencies : Dict String { path : Path, outline : Outline.PkgOutline, sources : Dict String String, local : Bool }
+    , simulate : Bool
     }
 
 
@@ -295,6 +296,7 @@ commandEncoder interactive pathToString command =
                 , { key = "project-outline", value = Outline.toJson (chosenVersions flags.dependencies) flags.outline }
                 , { key = "sources", value = Json.dict identity (sourceFileToJson pathToString) flags.rootSources }
                 , { key = "dependencies", value = Json.dict identity (depsToJson pathToString (chosenVersions flags.dependencies)) flags.dependencies }
+                , { key = "simulate", value = Json.bool flags.simulate }
                 ]
         
         Docs flags ->

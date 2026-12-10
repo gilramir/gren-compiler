@@ -202,6 +202,7 @@ makeOne config handOver projectOutline =
             Terminal.Run.makeProjectWith config
                 { entryPoints = ModuleName.fromString mainModule |> Maybe.map (\m -> [ m ]) |> Maybe.withDefault []
                 , outputName = "test"
+                , simulate = False
                 , prepare =
                     \resolution ->
                         -- `GengTest` imports the runner, a standard package, so

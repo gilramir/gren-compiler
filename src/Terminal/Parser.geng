@@ -10,6 +10,7 @@ module Terminal.Parser exposing
     , HelpOptions
     , ProfileOptions
     , RunOptions
+    , SimulateOptions
     , TestOptions
     , DiffArgs (..)
     , parser
@@ -44,6 +45,7 @@ type Command
     | PackageDiff DiffArgs
     | Paths Paths.Options
     | Run RunOptions
+    | Simulate SimulateOptions
     | Profile ProfileOptions
     | Checks ChecksOptions
     | Decisions DecisionsOptions
@@ -69,6 +71,7 @@ type alias MakeFlags =
     , platform : Maybe Runtime
     , profileGenerate : Bool
     , profileUse : Maybe String
+    , simulate : Bool
     , entryPoints : Array ModuleName
     }
 
@@ -101,6 +104,18 @@ type alias ProtobufFlags =
 type alias DocsFlags =
     { output : Maybe Compiler.Backend.DocsOutput
     , report : Maybe {}
+    }
+
+
+{-| `geng simulate` (geng-lang `m4-simulation.md` §SM14, Dgmk63): the module
+whose `main` runs the simulations, and how to run them.
+-}
+type alias SimulateOptions =
+    { moduleName : ModuleName
+    , budget : Maybe Int
+    , late : Maybe Int
+    , name : Maybe String
+    , replay : Maybe String
     }
 
 
@@ -365,7 +380,7 @@ parser =
                     Cli.Parser.zeroOrMoreArgs moduleNameParser
                 , flags =
                     Cli.Parser.initFlags 
-                        (\optimize sourcemaps output report erlc escript debugInfo platform profileGenerate profileUse ->
+                        (\optimize sourcemaps output report erlc escript debugInfo platform profileGenerate profileUse simulate ->
                             { optimize = optimize
                             , sourcemaps = sourcemaps
                             , output = output
@@ -376,6 +391,7 @@ parser =
                             , platform = platform
                             , profileGenerate = profileGenerate
                             , profileUse = profileUse
+                            , simulate = simulate
                             }
                         )
                         |> Cli.Parser.toggle "optimize" "Turn on optimizations to make code smaller and faster. For example, the compiler renames record fields to be as short as possible and unboxes values to reduce allocation."
@@ -384,10 +400,11 @@ parser =
                         |> Cli.Parser.flag "report" reportParser "You can say --report=json to get error messages as JSON. This is only really useful if you are an editor plugin. Humans should avoid it!"
                         |> Cli.Parser.flag "erlc" programParser "The Erlang compiler a beam build runs. Without this I look for GENG_ERLC, and then for erlc on your PATH."
                         |> Cli.Parser.flag "escript" programParser "The escript runner a beam build writes its program with. Without this I look for GENG_ESCRIPT, and then for escript on your PATH."
-                        |> Cli.Parser.toggle "debug-info" "Put debug information in a native program, for gdb, perf and gcov: the C is compiled with -g, and the directory holding the C and the runtime's sources is kept beside the program. Only the native target reads this."
+                        |> Cli.Parser.toggle "debug-info" "Put debug information in the program. A native program is for gdb, perf and gcov: the C is compiled with -g, and the directory holding the C and the runtime's sources is kept beside the program. A beam program's modules are compiled with +debug_info, which tools such as Concuerror, dialyzer and the debugger read."
                         |> Cli.Parser.flag "platform" platformParser "The operating system a native program is built for, linux or windows. Without this it is the one I am running on. A build for another is a cross build: GENG_CC names the C compiler for it. Only the native target reads this."
                         |> Cli.Parser.toggle "profile-generate" "Build a native program that counts where it goes as it runs, for --profile-use: its runs write the counts into a directory beside it named after it, with .profile on the end. It runs slower; train it on the work the program is for. The C compiler has to be clang. Only the native target reads this."
                         |> Cli.Parser.flag "profile-use" profileParser "Compile a native program with the counts runs of a --profile-generate build wrote: the .profile directory, a .profraw file, or a .profdata file. A directory or .profraw file is merged with llvm-profdata, or the one GENG_LLVM_PROFDATA names. Code the runs never reached is laid out as rarely run, so train on every kind of work that matters. Only the native target reads this."
+                        |> Cli.Parser.toggle "simulate" "Build JavaScript whose effects are simulated: timers, the clock, entropy and the console run on a virtual clock, in an order a seed chooses, so a run can be repeated exactly. Each extern that returns a Task is its package's simulation, src/Ext/Sim/<Module>.js, and the build is refused if one has none. GENG_SIMULATION_SEED chooses the run, and GENG_SIMULATION_LATE how many milliseconds late a timer may fire. Only the js target reads this."
                 , commonDescription =
                     Nothing
                 , summary =
@@ -424,6 +441,7 @@ parser =
                             , platform = flags.platform
                             , profileGenerate = flags.profileGenerate
                             , profileUse = flags.profileUse
+                            , simulate = flags.simulate
                             , entryPoints = args
                             }
                 }
@@ -484,7 +502,7 @@ parser =
                         |> Cli.Parser.flag "package" Cli.Parser.packageNameParser "Run a module in a particular package."
                         |> Cli.Parser.flag "erlc" programParser "The Erlang compiler a beam build runs. Without this I look for GENG_ERLC, and then for erlc on your PATH."
                         |> Cli.Parser.flag "escript" programParser "The escript runner a beam build writes its program with, and runs it with. Without this I look for GENG_ESCRIPT, and then for escript on your PATH."
-                        |> Cli.Parser.toggle "debug-info" "Put debug information in a native program, for gdb, perf and gcov: the C is compiled with -g, and the directory holding the C and the runtime's sources is kept beside the program. Only the native target reads this."
+                        |> Cli.Parser.toggle "debug-info" "Put debug information in the program. A native program is for gdb, perf and gcov: the C is compiled with -g, and the directory holding the C and the runtime's sources is kept beside the program. A beam program's modules are compiled with +debug_info, which tools such as Concuerror, dialyzer and the debugger read."
                 , commonDescription =
                     Nothing
                 , summary =
@@ -609,6 +627,50 @@ parser =
                             { old = args.old
                             , new = args.new
                             , top = flags.top
+                            }
+                }
+            |> Cli.Parser.withCommand
+                { word = "simulate"
+                , arguments =
+                    Cli.Parser.oneArg moduleNameParser
+                , flags =
+                    Cli.Parser.initFlags
+                        (\budget late name replay ->
+                            { budget = budget
+                            , late = late
+                            , name = name
+                            , replay = replay
+                            }
+                        )
+                        |> Cli.Parser.flag "budget" countParser "How many seconds to spend, shared among the simulations. 10 without this."
+                        |> Cli.Parser.flag "late" millisecondsParser "How many milliseconds late a timer may fire, each lateness a choice. 2 without this, since a real timer is often a millisecond late and exact timers hide races."
+                        |> Cli.Parser.flag "name" simulationNameParser "Run only the simulation of this name."
+                        |> Cli.Parser.flag "replay" choicesParser "Run one run again, from the choices a failure printed, and print its events. With more than one simulation, --name says which."
+                , commonDescription =
+                    Nothing
+                , summary =
+                    "The `simulate` command runs a module's simulations on a simulated clock, every order of their events and then by seed:"
+                , example =
+                    PP.verticalBlock
+                        [ PP.words "For example:"
+                        , PP.empty
+                        , PP.words "geng simulate Main"
+                            |> PP.indent
+                            |> PP.color PP.Green
+                        , PP.empty
+                        , PP.words
+                            """
+                            This builds src/Main.geng as geng make --simulate does, so that each effect is its package's simulation on a virtual clock, and runs the simulations its main gives Simulation.run (the github.com/geng-language/simulation package). Each runs many times: every order of its events that departs from the first at most once, then twice and so on, then seeds, until its share of the budget is spent. A run fails when its task fails, crashes or stalls, and the first failure is printed with its events, what it wrote and its choices, which --replay runs again.
+                            """
+                        ]
+                , builder =
+                    \args flags ->
+                        Simulate
+                            { moduleName = args
+                            , budget = flags.budget
+                            , late = flags.late
+                            , name = flags.name
+                            , replay = flags.replay
                             }
                 }
             |> Cli.Parser.withCommand
@@ -1126,6 +1188,48 @@ patternParser =
     , fn = \s -> if String.isEmpty s then Nothing else Just s
     , examples =
         [ "Dict / insert*"
+        ]
+    }
+
+
+millisecondsParser : Cli.Parser.ValueParser Int
+millisecondsParser =
+    { singular = "milliseconds"
+    , plural = "milliseconds"
+    , fn = \s -> String.toInt s |> Maybe.andThen (\n -> if n >= 0 then Just n else Nothing)
+    , examples =
+        [ "2"
+        ]
+    }
+
+
+simulationNameParser : Cli.Parser.ValueParser String
+simulationNameParser =
+    { singular = "name"
+    , plural = "names"
+    , fn = \s -> if String.isEmpty s then Nothing else Just s
+    , examples =
+        [ "both updates are kept"
+        ]
+    }
+
+
+{-| The choices a failed simulation printed: numbers joined by dots, or `-`
+for a run that made none.
+-}
+choicesParser : Cli.Parser.ValueParser String
+choicesParser =
+    { singular = "choices"
+    , plural = "choices"
+    , fn =
+        \s ->
+            if s == "-" || (not (String.isEmpty s) && Array.all (\part -> String.toInt part /= Nothing) (String.split "." s)) then
+                Just s
+
+            else
+                Nothing
+    , examples =
+        [ "0.0.1.0.0"
         ]
     }
 

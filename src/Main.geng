@@ -52,6 +52,7 @@ import Terminal.Profile
 import Terminal.Protobuf
 import Terminal.Refine
 import Terminal.Run
+import Terminal.SimulateRunner
 import Terminal.Test
 
 
@@ -514,6 +515,9 @@ parseCommand context compilerPath =
                 CliParser.Run opts ->
                     commandRun context compilerPath opts
 
+                CliParser.Simulate opts ->
+                    commandSimulate context compilerPath opts
+
                 CliParser.Profile opts ->
                     commandProfile context compilerPath opts
 
@@ -913,6 +917,7 @@ commandMake context compilerPath flags =
                             , outline = resolved.outline
                             , rootSources = resolved.rootSources
                             , dependencies = resolved.dependencies
+                            , simulate = flags.simulate
                             }
                 in
                 -- A `beam` build finishes in this process, because
@@ -929,6 +934,7 @@ commandMake context compilerPath flags =
                         , output = flags.output
                         , erlc = flags.erlc
                         , escript = flags.escript
+                        , debugInfo = flags.debugInfo
                         }
                         resolved
                         (makeBackend resolved command)
@@ -1012,6 +1018,7 @@ commandRelease context compilerPath flags =
                                     Compiler.Backend.Make
                                         { optimize = False
                                         , sourcemaps = False
+                                        , simulate = False
                                         , output = output
                                         , report = Nothing
                                         , projectPath = resolved.projectPath
@@ -1028,6 +1035,7 @@ commandRelease context compilerPath flags =
                                 , output = output
                                 , erlc = flags.erlc
                                 , escript = flags.escript
+                                , debugInfo = False
                                 }
                                 resolved
                                 (makeBackend resolved command)
@@ -1046,7 +1054,7 @@ commandRelease context compilerPath flags =
                                                         , toString = context.pathToString
                                                         , tools =
                                                             Terminal.Beam.toolchain context.envVars
-                                                                { erlc = flags.erlc, escript = flags.escript }
+                                                                { erlc = flags.erlc, escript = flags.escript, debugInfo = False }
                                                         , packages = beamPackages context resolved
                                                         , libraries = Terminal.Beam.libraries resolved.projectPath resolved.outline
                                                         , environment =
@@ -1062,6 +1070,98 @@ commandRelease context compilerPath flags =
                                                 _ ->
                                                     Task.succeed 0
                                     )
+            )
+        |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
+
+
+{-| `geng simulate` (geng-lang `m4-simulation.md` §SM14, Dgmk63): the module
+built with `--simulate` as `.geng/simulate`, then `Terminal.SimulateRunner`'s
+runner written beside it and started with node, which evaluates the program
+once for each run. Its status is the command's: 1 when a simulation failed.
+
+Only a node program: the runner evaluates a node script, and a page or
+another target has no simulation (the backend refuses another target as
+ONLY JAVASCRIPT IS SIMULATED).
+-}
+commandSimulate : Context -> Path -> CliParser.SimulateOptions -> Task x Int
+commandSimulate context compilerPath opts =
+    let
+        endWithErrorReport =
+            endWithErrorReportIn context
+
+        printOpts =
+            printOptsIn context
+
+        notNode =
+            Report.create
+                "ONLY A NODE PROGRAM IS SIMULATED"
+                Nothing
+                (PP.words "geng simulate runs a program for node, and this project's runtime is not node.")
+    in
+    Terminal.Run.makeSimulation
+        { fsPermission = context.fsPermission
+        , cpPermission = context.cpPermission
+        , cacheRoot = context.cacheRoot
+        , corePath = context.corePath
+        , useColor = context.useColor
+        , pathToString = context.pathToString
+        , moduleName = opts.moduleName
+        , package = Nothing
+        }
+        |> Task.mapError Terminal.Run.prettifyError
+        |> Task.andThen
+            (\compiling ->
+                when compiling.output is
+                    Compiler.Backend.Exe _ ->
+                        -- A beam or native project reaches the backend,
+                        -- which refuses it as ONLY JAVASCRIPT IS SIMULATED.
+                        Task.succeed compiling
+
+                    _ ->
+                        Task.fail notNode
+            )
+        |> Task.andThen
+            (\compiling ->
+                checkedBackend context
+                    compilerPath
+                    Dict.empty
+                    compiling.resolution
+                    { headless = True
+                    , encodedCommand = compiling.encodedCommand
+                    }
+                    |> Task.andThen
+                        (\exitCode ->
+                            if exitCode /= 0 then
+                                Task.succeed exitCode
+
+                            else
+                                let
+                                    runnerPath =
+                                        Path.append (Path.fromPosixString Terminal.SimulateRunner.runner.name)
+                                            (Path.parentPath compiling.outputPath |> Maybe.withDefault (Path.fromPosixString "."))
+                                in
+                                FileSystem.writeFile context.fsPermission (Bytes.fromString Terminal.SimulateRunner.runner.text) runnerPath
+                                    |> Task.mapError (\_ -> Report.create "CANNOT WRITE THE RUNNER" Nothing (PP.words ("I could not write " ++ context.pathToString runnerPath)))
+                                    |> Task.andThen
+                                        (\_ ->
+                                            { (ChildProcess.defaultSpawnOptions ChildProcess.Integrated)
+                                                | shell = ChildProcess.NoShell
+                                            }
+                                                |> ChildProcess.spawn context.cpPermission
+                                                    "node"
+                                                    [ context.pathToString runnerPath
+                                                    , context.pathToString compiling.outputPath
+                                                    , ModuleName.toString opts.moduleName
+                                                    , String.fromInt (Maybe.withDefault 10 opts.budget)
+                                                    , String.fromInt (Maybe.withDefault 2 opts.late)
+                                                    , Maybe.withDefault "" opts.name
+                                                    , Maybe.withDefault "" opts.replay
+                                                    ]
+                                                |> Task.mapError (\err -> Report.create "CANNOT START A PROCESS" Nothing (PP.words ("I could not start `node`: " ++ err.errorCode)))
+                                                |> Task.andThen ChildProcess.waitForExit
+                                                |> Task.map Ending.status
+                                        )
+                        )
             )
         |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
 
@@ -1102,7 +1202,7 @@ commandRun context compilerPath opts =
                 let
                     tools =
                         Terminal.Beam.toolchain context.envVars
-                            { erlc = opts.erlc, escript = opts.escript }
+                            { erlc = opts.erlc, escript = opts.escript, debugInfo = opts.debugInfo }
 
                     ordinary =
                         checkedBackend context
@@ -1125,6 +1225,7 @@ commandRun context compilerPath opts =
                                             , output = Just compiling.output
                                             , erlc = opts.erlc
                                             , escript = opts.escript
+                                            , debugInfo = opts.debugInfo
                                             }
                                             compiling.resolution
                                             ordinary
@@ -1325,7 +1426,7 @@ commandTest context compilerPath opts =
 
                 tools =
                     Terminal.Beam.toolchain context.envVars
-                        { erlc = opts.erlc, escript = opts.escript }
+                        { erlc = opts.erlc, escript = opts.escript, debugInfo = False }
 
                 environment =
                     Terminal.Beam.libraryEnvironment context.pathToString
@@ -1353,6 +1454,7 @@ commandTest context compilerPath opts =
                                         , output = Just compiling.output
                                         , erlc = opts.erlc
                                         , escript = opts.escript
+                                        , debugInfo = False
                                         }
                                         compiling.resolution
                                         ordinary
@@ -1917,6 +2019,7 @@ beamMake :
         , output : Maybe Compiler.Backend.MakeOutput
         , erlc : Maybe String
         , escript : Maybe String
+        , debugInfo : Bool
         }
     -> Terminal.PackageInstall.PackageResolution
     -> Task Report Int
@@ -1960,7 +2063,7 @@ beamMake context compilerPath flags resolved ordinary =
                                         , toString = context.pathToString
                                         , tools =
                                             Terminal.Beam.toolchain context.envVars
-                                                { erlc = flags.erlc, escript = flags.escript }
+                                                { erlc = flags.erlc, escript = flags.escript, debugInfo = flags.debugInfo }
                                         , packages = beamPackages context resolved
                                         , libraries = Terminal.Beam.libraries resolved.projectPath resolved.outline
                                         , environment =
@@ -2216,6 +2319,7 @@ checksCommand context compilerPath opts resolved =
             Compiler.Backend.Make
                 { optimize = False
                 , sourcemaps = False
+                , simulate = False
                 , output = Just Compiler.Backend.DevNull
                 , report = Nothing
                 , projectPath = resolved.projectPath

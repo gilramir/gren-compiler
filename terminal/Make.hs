@@ -42,7 +42,8 @@ data Flags = Flags
     _project_path :: String,
     _outline :: Outline,
     _root_sources :: Build.Sources,
-    _dependencies :: Map Package.Name Details.Dependency
+    _dependencies :: Map Package.Name Details.Dependency,
+    _simulate :: Bool
   }
   deriving (Show)
 
@@ -59,7 +60,7 @@ data Output
 type Task a = Task.Task Exit.Make a
 
 run :: Flags -> IO ()
-run flags@(Flags optimize _ maybeOutput report _ _ _ _ _) =
+run flags@(Flags optimize _ maybeOutput report _ _ _ _ _ _) =
   do
     style <- getStyle optimize maybeOutput report
     -- TODO: File locking in frontend
@@ -67,7 +68,7 @@ run flags@(Flags optimize _ maybeOutput report _ _ _ _ _) =
       runHelp style flags
 
 runHelp :: Reporting.Style -> Flags -> IO (Either Exit.Make ())
-runHelp style flags@(Flags optimize withSourceMaps maybeOutput _ modules root outline sources deps) =
+runHelp style flags@(Flags optimize withSourceMaps maybeOutput _ modules root outline sources deps simulate) =
   Task.run $
     do
       desiredMode <- getMode optimize
@@ -101,7 +102,7 @@ runHelp style flags@(Flags optimize withSourceMaps maybeOutput _ modules root ou
                 generate shape =
                   Task.mapError Exit.MakeBadGenerate $
                     Generate.make (targetOf outline) details (Generate.extSources outline sources deps) artifacts $
-                      Generate.Request desiredMode shape (if withSourceMaps then Just (gatherSources flags) else Nothing)
+                      Generate.Request desiredMode shape (if withSourceMaps then Just (gatherSources flags) else Nothing) simulate
                 build shape path names =
                   do
                     result <- generate shape
@@ -377,7 +378,7 @@ getNoMain modules root =
 -- WRITE TO DISK
 
 gatherSources :: Flags -> Map ModuleName.Canonical String
-gatherSources (Flags _ _ _ _ _ _ outline sources deps) =
+gatherSources (Flags _ _ _ _ _ _ outline sources deps _) =
   let mappedSources =
         case outline of
           Outline.App _ ->

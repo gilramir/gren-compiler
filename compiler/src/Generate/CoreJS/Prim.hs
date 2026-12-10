@@ -1524,7 +1524,8 @@ function _TaskPrim_stepIn(proc) {
 |]
 
 -- | The export every program ends with: merge the program's @main@s into
--- @scope.Geng@ (@scope.Gren@ until the rename, releasing.md §RL14.4), refusing a second @init@ under one module name. It was
+-- @scope.Geng@ (@scope.Gren@ until the rename, releasing.md §RL14.4),
+-- refusing a second @init@ under one module name. It was
 -- @_Platform_export@ in @core@'s kernel @Platform.js@, whose other half, JSON at
 -- the host boundary, left with @Sqlite@ (D284, D285).
 exportHelpers :: B.Builder

@@ -1672,6 +1672,10 @@ data Generate
   | -- | The modules that call @Debug@, a dependency's with its package.
     GenerateCannotOptimizeDebugValues String [String]
   | GenerateExternUnimplemented [(ModuleName.Raw, N.Name, FilePath)]
+  | -- | @--simulate@: the effectful externs with no simulation (geng-lang
+    -- @m4-simulation.md@ §SM12), each with what is missing.
+    GenerateExternUnsimulated [(ModuleName.Raw, N.Name, String)]
+  | GenerateSimulateNotJs Target.Target
   | GenerateTargetRefused Target.Target [Target.Refusal]
   | GenerateNoBackend Target.Target
   | GenerateConstrainedRoots [(ModuleName.Raw, N.Name, [N.Name])]
@@ -1725,6 +1729,32 @@ toGenerateReport problem =
             "A `js` extern is implemented by a plain script, `src/Ext/<Module>.js` in the\
             \ package that declares it, which declares the function the attribute names\
             \ (m1b-extern.md §H15, D198)."
+        ]
+    GenerateExternUnsimulated problems ->
+      Help.report
+        "EXTERN HAS NO SIMULATION"
+        Nothing
+        "This is a simulation build, and the program uses these externs, which have effects and no simulation:"
+        [ D.indent 4 $
+            D.vcat
+              [ D.fromChars $ ModuleName.toChars m ++ "." ++ N.toChars name ++ ": " ++ lacking
+              | (m, name, lacking) <- List.sort problems
+              ],
+          D.reflow
+            "A simulation build runs every effect on a virtual clock, in an order chosen by a\
+            \ seed or a search, and a real effect among them would make a run impossible to\
+            \ repeat, so there is no falling back to the real extern. An extern that returns a\
+            \ Task is simulated by src/Ext/Sim/<Module>.js in the package that declares it\
+            \ (geng-lang m4-simulation.md SM12)."
+        ]
+    GenerateSimulateNotJs target ->
+      Help.report
+        "ONLY JAVASCRIPT IS SIMULATED"
+        Nothing
+        ("This program is built for the " ++ Target.toChars target ++ " target, and --simulate builds JavaScript only.")
+        [ D.reflow
+            "A program for the beam target can be checked with Concuerror instead: build it with\
+            \ --debug-info (geng-lang m4-simulation.md SM8)."
         ]
     GenerateTargetRefused target refusals ->
       Help.report

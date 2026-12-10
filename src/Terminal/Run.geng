@@ -6,6 +6,7 @@ module Terminal.Run exposing
     , Runner(..)
     , make
     , makeProjectWith
+    , makeSimulation
     , run
     , prettifyError
     )
@@ -126,19 +127,38 @@ makeProject config =
         { entryPoints = [ config.moduleName ]
         , outputName = "app"
         , prepare = Task.succeed
+        , simulate = False
         }
+
+
+{-| `geng simulate`'s build: the module, with `--simulate`, as `.geng/simulate`
+(geng-lang `m4-simulation.md` §SM14).
+-}
+makeSimulation : MakeConfig -> Task Error Compiling
+makeSimulation config =
+    PackageInstall.readProjectOutline config.fsPermission
+        |> Task.mapError ReadProjectOutlineError
+        |> Task.andThen
+            (makeProjectWith config
+                { entryPoints = [ config.moduleName ]
+                , outputName = "simulate"
+                , prepare = Task.succeed
+                , simulate = True
+                }
+            )
 
 
 {-| What a build is of, besides the project: the modules it starts from, the
 name of the program under the project's `.geng/`, and a step between
 resolving the packages and encoding the command, which `geng test` uses to
 add the module it writes to the sources (geng-lang `m2-beam-toptier.md`
-§TT33).
+§TT33), and whether it is a simulation build (`--simulate`).
 -}
 type alias Build =
     { entryPoints : Array ModuleName
     , outputName : String
     , prepare : PackageResolution -> Task Error PackageResolution
+    , simulate : Bool
     }
 
 
@@ -180,6 +200,7 @@ makeProjectWith config build projectOutline =
                         ( Compiler.Backend.Make
                             { optimize = False
                             , sourcemaps = False
+                            , simulate = build.simulate
                             , output = Just output
                             , report = Nothing
                             , projectPath = packageResolution.projectPath
