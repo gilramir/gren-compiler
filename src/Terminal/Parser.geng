@@ -69,6 +69,7 @@ type alias MakeFlags =
     , platform : Maybe Runtime
     , profileGenerate : Bool
     , profileUse : Maybe String
+    , simulate : Bool
     , entryPoints : Array ModuleName
     }
 
@@ -365,7 +366,7 @@ parser =
                     Cli.Parser.zeroOrMoreArgs moduleNameParser
                 , flags =
                     Cli.Parser.initFlags 
-                        (\optimize sourcemaps output report erlc escript debugInfo platform profileGenerate profileUse ->
+                        (\optimize sourcemaps output report erlc escript debugInfo platform profileGenerate profileUse simulate ->
                             { optimize = optimize
                             , sourcemaps = sourcemaps
                             , output = output
@@ -376,6 +377,7 @@ parser =
                             , platform = platform
                             , profileGenerate = profileGenerate
                             , profileUse = profileUse
+                            , simulate = simulate
                             }
                         )
                         |> Cli.Parser.toggle "optimize" "Turn on optimizations to make code smaller and faster. For example, the compiler renames record fields to be as short as possible and unboxes values to reduce allocation."
@@ -388,6 +390,7 @@ parser =
                         |> Cli.Parser.flag "platform" platformParser "The operating system a native program is built for, linux or windows. Without this it is the one I am running on. A build for another is a cross build: GENG_CC names the C compiler for it. Only the native target reads this."
                         |> Cli.Parser.toggle "profile-generate" "Build a native program that counts where it goes as it runs, for --profile-use: its runs write the counts into a directory beside it named after it, with .profile on the end. It runs slower; train it on the work the program is for. The C compiler has to be clang. Only the native target reads this."
                         |> Cli.Parser.flag "profile-use" profileParser "Compile a native program with the counts runs of a --profile-generate build wrote: the .profile directory, a .profraw file, or a .profdata file. A directory or .profraw file is merged with llvm-profdata, or the one GENG_LLVM_PROFDATA names. Code the runs never reached is laid out as rarely run, so train on every kind of work that matters. Only the native target reads this."
+                        |> Cli.Parser.toggle "simulate" "Build JavaScript whose effects are simulated: timers, the clock, entropy and the console run on a virtual clock, in an order a seed chooses, so a run can be repeated exactly. Each extern that returns a Task is its package's simulation, src/Ext/Sim/<Module>.js, and the build is refused if one has none. GENG_SIMULATION_SEED chooses the run, and GENG_SIMULATION_LATE how many milliseconds late a timer may fire. Only the js target reads this."
                 , commonDescription =
                     Nothing
                 , summary =
@@ -419,6 +422,7 @@ parser =
                             , platform = flags.platform
                             , profileGenerate = flags.profileGenerate
                             , profileUse = flags.profileUse
+                            , simulate = flags.simulate
                             , entryPoints = args
                             }
                 }

@@ -34,8 +34,8 @@ main =
         case Json.fromByteString Command.commandDecoder json of
           Left err ->
             error (show err)
-          Right (Command.Make (Command.MakeFlags optimize sourcemaps output report paths projectPath outline rootSources deps)) ->
-            Make.run $ Make.Flags optimize sourcemaps output report paths projectPath outline rootSources deps
+          Right (Command.Make (Command.MakeFlags optimize sourcemaps output report paths projectPath outline rootSources deps simulate)) ->
+            Make.run $ Make.Flags optimize sourcemaps output report paths projectPath outline rootSources deps simulate
           Right (Command.Docs (Command.DocsFlags output report projectPath outline rootSources deps)) ->
             Docs.run $ Docs.Flags output report projectPath outline rootSources deps
           Right (Command.PackageValidate (Command.ValidateFlags projectPath knownVersions currentVersion maybePreviousVersion)) ->

@@ -753,6 +753,7 @@ commandMake context compilerPath flags =
                             , outline = resolved.outline
                             , rootSources = resolved.rootSources
                             , dependencies = resolved.dependencies
+                            , simulate = flags.simulate
                             }
                 in
                 -- A `beam` build finishes in this process, because
@@ -853,6 +854,7 @@ commandRelease context compilerPath flags =
                                     Compiler.Backend.Make
                                         { optimize = False
                                         , sourcemaps = False
+                                        , simulate = False
                                         , output = output
                                         , report = Nothing
                                         , projectPath = resolved.projectPath
@@ -2014,6 +2016,7 @@ checksCommand context compilerPath opts resolved =
             Compiler.Backend.Make
                 { optimize = False
                 , sourcemaps = False
+                , simulate = False
                 , output = Just Compiler.Backend.DevNull
                 , report = Nothing
                 , projectPath = resolved.projectPath

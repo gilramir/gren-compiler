@@ -166,6 +166,7 @@ Library common
         Generate.CoreJS.Prim
         Generate.CoreJS.Expression
         Generate.CoreJS.Extern
+        Generate.CoreJS.Simulation
         Generate.Html
         Generate.Node
         Generate.JavaScript.Builder

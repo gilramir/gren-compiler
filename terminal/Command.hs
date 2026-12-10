@@ -41,7 +41,9 @@ data MakeFlags = MakeFlags
     _make_project_path :: String,
     _make_outline :: Outline,
     _make_root_sources :: Build.Sources,
-    _make_dependencies :: Map Package.Name Details.Dependency
+    _make_dependencies :: Map Package.Name Details.Dependency,
+    -- | @--simulate@ (geng-lang @m4-simulation.md@ §SM12, Dgmk63).
+    _make_simulate :: Bool
   }
   deriving (Show)
 
@@ -125,6 +127,7 @@ makeDecoder =
     <*> Json.field (BS.pack "project-outline") (Json.mapError (const InvalidInput) Outline.decoder)
     <*> Json.field (BS.pack "sources") (Json.dict (ModuleName.keyDecoder (\_ _ -> InvalidInput)) sourceFileDecoder)
     <*> Json.field (BS.pack "dependencies") (Json.dict (Package.keyDecoder (\_ _ -> InvalidInput)) makeDependencyDecoder)
+    <*> Json.oneOf [Json.field (BS.pack "simulate") Json.bool, Json.succeed False]
 
 makeOutputDecoder :: Json.Decoder CommandDecoderError Make.Output
 makeOutputDecoder =

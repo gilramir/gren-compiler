@@ -180,6 +180,7 @@ makeProjectWith config build projectOutline =
                         ( Compiler.Backend.Make
                             { optimize = False
                             , sourcemaps = False
+                            , simulate = False
                             , output = Just output
                             , report = Nothing
                             , projectPath = packageResolution.projectPath

@@ -14,7 +14,9 @@ where
 
 import Build qualified
 import Control.Exception qualified as Exception
+import Control.Monad (when)
 import Core.AST qualified as Core
+import Core.Extern qualified as Extern
 import Core.Dump qualified as Dump
 import Core.Pass qualified as Pass
 import Core.Pass.Inline qualified as Inline
@@ -39,6 +41,7 @@ import Core.Erase qualified as Erase
 import Canonicalize.Prim qualified as PrimType
 import Generate.CoreJS qualified as CoreJS
 import Generate.CoreJS.Prim qualified as JsPrim
+import Generate.CoreJS.Simulation qualified as Simulation
 import Generate.Html qualified as Html
 import Generate.Mode qualified as Mode
 import Generate.Node qualified as Node
@@ -72,7 +75,11 @@ type Task a =
 data Request = Request
   { _requestMode :: Mode,
     _requestShape :: Shape,
-    _requestSources :: Maybe (Map.Map ModuleName.Canonical String)
+    _requestSources :: Maybe (Map.Map ModuleName.Canonical String),
+    -- | @--simulate@: each effectful extern is its package's simulation, and
+    -- the engine they call comes first (geng-lang @m4-simulation.md@ §SM12,
+    -- Dgmk63). JavaScript's alone.
+    _requestSimulate :: Bool
   }
 
 data Mode = Dev | Prod
@@ -150,6 +157,8 @@ make target details sources artifacts request =
   do
     Task.io Stage.checkPlan
     backend <- checkTarget target details artifacts
+    when (_requestSimulate request && target /= Target.Js) $
+      Task.throw (Exit.GenerateSimulateNotJs target)
     case _requestMode request of
       Dev -> return ()
       Prod -> checkForDebugUses details artifacts
@@ -470,23 +479,25 @@ wholeRoots whole =
 -- An @--optimize@ build fills in the field table and skips the C spike.
 javaScript :: Backend
 javaScript =
-  Backend $ \details sources whole cores (Request mode shape maybeSources) ->
+  Backend $ \details sources whole cores (Request mode shape maybeSources simulate) ->
     do
       let target = Whole._programTarget whole
       kernels <- kernelChunks details
       dumpLink whole kernels cores
       dumpPrimJs
       program <- linkCore whole kernels (_coresPassed cores)
-      exts <- externFiles target sources program
+      exts <- (if simulate then simulatedExternFiles else externFiles) target sources program
       let jsMode =
             case mode of
               Dev -> Mode.Dev
               Prod -> Mode.Prod (CoreJS.shortenFieldNames (CoreJS.fieldNames program))
-          CoreJS.GeneratedResult source sourceMap = CoreJS.generate jsMode program kernels exts
+          CoreJS.GeneratedResult generated sourceMap = CoreJS.generate jsMode program kernels exts
+          (source, engineLines) =
+            if simulate then (Simulation.engine <> generated, Simulation.engineLines) else (generated, 0)
           mapped leadingLines js =
             case maybeSources of
               Nothing -> js
-              Just moduleSources -> SourceMap.generateOnto leadingLines moduleSources sourceMap js
+              Just moduleSources -> SourceMap.generateOnto (leadingLines + engineLines) moduleSources sourceMap js
       return $
         case shape of
           Bare -> mapped 0 source
@@ -1145,6 +1156,48 @@ externFiles target sources program =
    in case [problem | Left problem <- found] of
         [] -> return (Map.fromList [file | Right file <- found])
         problems -> Task.throw (Exit.GenerateExternUnimplemented problems)
+
+-- | 'externFiles' for a simulation build (geng-lang @m4-simulation.md@
+-- §SM12, Dgmk63). A module of whose externs the program reaches a 'Task' one
+-- is its real file and its simulation, @src/Ext/Sim/<Module>.js@ in the same
+-- package ('Simulation.combined'); a module reached only for pure externs is
+-- its real file. A 'Task' extern whose package has no simulation of its module
+-- is refused here, at build time: there is no falling back to the real one,
+-- since a run that mixes real effects with simulated ones is not deterministic
+-- (§SM3).
+simulatedExternFiles :: Target.Target -> ExtSources -> Program.Program -> Task (Map.Map (Pkg.Name, N.Name) BS.ByteString)
+simulatedExternFiles target sources program =
+  do
+    real <- externFiles target sources program
+    let reached =
+          [ (home, (ModuleName._package home, short), function, Core._binderName (Core._externBinder e), isTask e)
+          | (home, e) <- Program._progExterns program,
+            [modul, fn] <- [names | Core.ExternImpl Core.ExternJs names <- Core._externImpls e],
+            let short = N.fromChars (Utf8.toChars modul)
+                function = N.fromChars (Utf8.toChars fn)
+          ]
+        isTask e =
+          case Extern.classify (Core._externPure e) (Core._binderType (Core._externBinder e)) of
+            Right (Extern.Signature _ (Extern.Task _ _)) -> True
+            _ -> False
+        simulation (pkg, short) =
+          Map.lookup (N.fromChars ("Ext.Sim." ++ N.toChars short)) =<< Map.lookup pkg sources
+        missing =
+          List.nub
+            [ (ModuleName._module home, name, "src/Ext/Sim/" ++ N.toChars short ++ ".js")
+            | (home, key@(_, short), _, name, True) <- reached,
+              Maybe.isNothing (simulation key)
+            ]
+        functions key wantTask =
+          List.nub [f | (_, k, f, _, t) <- reached, k == key, t == wantTask]
+        file key@(_, short) bytes =
+          case (functions key True, simulation key) of
+            ([], _) -> bytes
+            (tasks, Just sim) -> Simulation.combined short bytes sim (functions key False) tasks
+            (_, Nothing) -> bytes
+    case missing of
+      [] -> return (Map.mapWithKey file real)
+      problems -> Task.throw (Exit.GenerateExternUnsimulated problems)
 
 -- CHECK FOR DEBUG
 
