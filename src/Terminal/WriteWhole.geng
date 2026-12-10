@@ -1,0 +1,45 @@
+module Terminal.WriteWhole exposing (write)
+
+{-| Replacing a file the user keeps, such as `geng.toml` or `geng.lock`, so
+that a write that fails leaves the old one whole.
+
+A `writeFile` that fails has emptied the file already, since it opens it
+emptied before it writes; a disk that fills up leaves nothing, or a part of
+the new text (geng-lang `m4-simulation.md` §SM21, measured on node 22). An
+empty `geng.lock` stops every build after it until it is deleted. So the new
+text is written beside the file under a name no other writer takes, and
+renamed over it, which either happens whole or not at all. A copy that
+cannot be finished is removed, and one that cannot be removed is left: a
+leak, not a loss.
+
+A link is followed, and its target replaced, so that a `geng.toml` linked
+from elsewhere stays a link. The file's new copy has the default mode.
+-}
+
+import Bytes exposing (Bytes)
+import FileSystem
+import FileSystem.Path as Path exposing (Path)
+import Random
+import Task exposing (Task)
+
+
+write : FileSystem.Permission -> Bytes -> Path -> Task FileSystem.Error {}
+write fs bytes path =
+    Task.await (FileSystem.realPath fs path |> Task.onError (\_ -> Task.succeed path)) <| \target ->
+    Task.await (Random.generate (Random.int 0 999999999)) <| \n ->
+    let
+        copy =
+            Path.append
+                (Path.fromPosixString ("." ++ Path.filenameWithExtension target ++ "." ++ String.fromInt n ++ ".tmp"))
+                (Path.parentPath target |> Maybe.withDefault Path.empty)
+    in
+    FileSystem.writeFile fs bytes copy
+        |> Task.andThen (\_ -> FileSystem.move fs target copy)
+        |> Task.map (\_ -> {})
+        |> Task.onError
+            (\error ->
+                FileSystem.remove fs { recursive = False } copy
+                    |> Task.map (\_ -> {})
+                    |> Task.onError (\_ -> Task.succeed {})
+                    |> Task.andThen (\_ -> Task.fail error)
+            )

@@ -13,14 +13,23 @@
 // (seconds) is spent; then seeds 1, 2, 3 and up for the rest. The first failing
 // run found by the search departs the fewest times, so it is the shortest to
 // read. CHOICES replays one run of NAME and prints it whole.
+//
+// The runs are on a worker thread with a 1 GiB stack, which a backend's
+// worker has in a real build (D645): a simulated program serves its workers'
+// requests on its own thread (§SM23), and the Core it reads is as deep as a
+// real build's.
 "use strict";
 const fs = require("fs");
+const worker_threads = require("worker_threads");
 
-const [program, moduleName, budgetArg, lateArg, onlyName, replay] = process.argv.slice(2);
+const [program, moduleName, budgetArg, lateArg, onlyName, replay] = worker_threads.isMainThread
+  ? process.argv.slice(2)
+  : worker_threads.workerData.argv;
 const budget = Number(budgetArg) * 1000;
 const late = Number(lateArg);
 const eventLimit = 100000;
-const source = fs.readFileSync(program, "utf8").replace(/^#!.*\n/, "");
+// The main thread only starts the worker.
+const source = worker_threads.isMainThread ? "" : fs.readFileSync(program, "utf8").replace(/^#!.*\n/, "");
 // The bundle gets `require`: an extern file sealed beside its simulation loads
 // node's modules at its top, which does nothing a run can see (§SM16).
 const load = new Function("console", "process", "require", source);
@@ -213,4 +222,15 @@ function main() {
   return failed === 0 ? 0 : 1;
 }
 
-process.exitCode = main();
+if (worker_threads.isMainThread) {
+  const worker = new worker_threads.Worker(__filename, {
+    workerData: { argv: process.argv.slice(2) },
+    resourceLimits: { stackSizeMb: 1024 },
+  });
+  let status = null;
+  worker.on("message", (code) => { status = code; });
+  worker.on("error", (e) => { console.log("-- THE RUNNER STOPPED\n\n" + ((e && e.stack) || e)); });
+  worker.on("exit", () => { process.exitCode = status === null ? 1 : status; });
+} else {
+  worker_threads.parentPort.postMessage(main());
+}

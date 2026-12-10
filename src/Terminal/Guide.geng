@@ -48,6 +48,7 @@ topicOrder : Array String
 topicOrder =
     [ "language"
     , "testing"
+    , "simulation"
     , "refinements"
     , "ownership"
     , "checks"

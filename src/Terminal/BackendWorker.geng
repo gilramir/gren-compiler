@@ -2,6 +2,7 @@ module Terminal.BackendWorker exposing
     ( answer
     , call
     , request
+    , serveInProcess
     , stackMb
     )
 
@@ -21,12 +22,19 @@ main thread. See `src/Ext/BackendWorker.js`.
 `geng fmt` is the same shape: `gren-format-lib` recurses once for each level of
 the source, and overflowed node's stack on a record 500 deep, so the files are
 read, formatted, checked and written on a worker too (`Terminal.Format.serve`).
+
+A simulation cannot start the program again, so under `geng simulate` the
+worker's requests are served on the program's own thread instead
+(`serveInProcess`; geng-lang `m4-simulation.md` §SM23, Dgmk67), by the same
+function a worker runs, and the simulation's runner has the worker's stack.
 -}
 
 import Cli.PrettyPrinter as PP
 import Cli.Report as Report exposing (Report)
 import Json.Decode as Decode
 import Json.Encode as Encode
+import Process
+import Source exposing (Source)
 import Task exposing (Task)
 
 
@@ -66,6 +74,48 @@ stopped name why =
             , PP.words "What it wrote on standard error, above, says why. Running out of memory, or out of that stack on a program nested deeper than it holds, is a limit of this compiler; anything else is a defect in it."
             ]
         )
+
+
+{-| In a simulation build, each request `call` makes is served by the
+function given, on this thread, each in a process of its own as workers run
+at once; in a real build, nothing, since a worker serves it. `main` gives the
+function a worker runs.
+-}
+serveInProcess : (String -> Task Never String) -> Task Never {}
+serveInProcess serve =
+    Task.await Source.new <| \requests ->
+    Task.await (inProcess requests (\id text -> { id = id, text = text })) <| \simulated ->
+    if simulated then
+        Process.spawn (serveEach serve requests) |> Task.map (\_ -> {})
+
+    else
+        Task.succeed {}
+
+
+serveEach : (String -> Task Never String) -> Source { id : Int, text : String } -> Task Never {}
+serveEach serve requests =
+    Source.next requests
+        |> Task.andThen
+            (\next ->
+                when next is
+                    Nothing ->
+                        Task.succeed {}
+
+                    Just r ->
+                        Process.spawn (serve r.text |> Task.andThen (servedAnswer r.id))
+                            |> Task.andThen (\_ -> serveEach serve requests)
+            )
+
+
+{-| In a simulation build, the source `run` emits its requests into, with how
+to make one, and whether it will; in a real build, `False`. -}
+@extern(js, "BackendWorker", "inProcess")
+inProcess : Source request -> (Int -> String -> request) -> Task x Bool
+
+
+{-| The answer to the request of this number, served in this process. -}
+@extern(js, "BackendWorker", "servedAnswer")
+servedAnswer : Int -> String -> Task x {}
 
 
 {-| The request this thread was started with, or `""` on the main thread. -}

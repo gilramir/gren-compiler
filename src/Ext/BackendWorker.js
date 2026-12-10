@@ -63,3 +63,13 @@ function run(stackMb, text, succeed, fail) {
     }
   });
 }
+
+// In a real build a worker serves each request (geng-lang m4-simulation.md
+// §SM23): nothing is served on this thread.
+function inProcess(requests, make, succeed, fail) {
+  succeed(false);
+}
+
+function servedAnswer(id, text, succeed, fail) {
+  succeed({});
+}

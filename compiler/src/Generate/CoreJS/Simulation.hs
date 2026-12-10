@@ -103,6 +103,19 @@ engineText =
     setTimeout(run, 0);
   };
   var trace = [];
+  // Faults (§SM21): how many a run may still have, which a simulation sets
+  // when it starts (`Simulation.withFaults`). While one is left, each
+  // operation that can fail asks `fault`, a choice of two whose second option
+  // is the fault, so a bounded search tries the fewest faults first. None
+  // left, it asks nothing, and a run's choices are what they were without.
+  var faultsLeft = 0;
+  var fault = function (label) {
+    if (faultsLeft <= 0) return false;
+    if (choose(2) !== 1) return false;
+    faultsLeft--;
+    trace.push({ at: now, label: "a fault: " + label, of: 1 });
+    return true;
+  };
   var at = function (delay, fire, label) {
     var ev = { at: now + Math.max(0, delay), fire: fire, live: true, sequence: sequence++, label: label || "an event" };
     pending.push(ev);
@@ -131,13 +144,32 @@ engineText =
     else if (typeof process !== "undefined" && process[stream]) process[stream].write(text);
     else (stream === "stderr" ? console.error : console.log)(text);
   };
+  // The process's environment (§SM19): a runner's `environment` setting, or
+  // a small fixed one, so that a run repeats, with what the simulation adds
+  // (`Simulation.withEnvironment`). node's simulation reads it, and a child
+  // inherits it (§SM23).
+  var added = {};
+  var environment = function () {
+    return Object.assign({}, config.environment !== undefined ? config.environment : {
+      HOME: "/home/simulation",
+      LANG: "C.UTF-8",
+      PATH: "/usr/local/bin:/usr/bin:/bin",
+      PWD: "/home/simulation/work",
+      SHELL: "/bin/sh",
+      USER: "simulation",
+    }, added);
+  };
   var engine = {
     at: at,
+    environment: environment,
+    addEnvironment: function (variables) { added = Object.assign({}, added, variables); },
     timer: function (delay, fire, label) {
       var lateBy = choose(late + 1);
       return at(delay + lateBy, fire, (label || "a timer") + (lateBy > 0 ? " (" + lateBy + " ms late)" : ""));
     },
     choose: choose,
+    fault: fault,
+    allowFaults: function (n) { faultsLeft = n; },
     now: function () { return now; },
     start: start,
     entropy: function () { return [entropic(), entropic()]; },
