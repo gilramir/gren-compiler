@@ -336,7 +336,15 @@ and the word before it may change from one release to the next; only the
 makers and readers are promised. A `Bool` field is a tag, `geng_true` or
 `geng_false`, as it is at a row. A name two of them would spell the same,
 such as the reader of a field named `new`, is defined for neither, and the
-header says why. A custom type still crosses as a pointer nothing reads.
+header says why.
+
+A custom type whose module exposes its constructors has a constant per
+constructor, a `_tag` reader answering one, and per constructor a `_new`
+and a reader per field: `geng_Shapes_Shape_Rect_new`, and
+`geng_Shapes_Shape_Rect_w` for a constructor whose one field is a record, or
+`geng_Shapes_Shape_Circle_0` by position for another. An enumeration, a
+type whose constructors have no fields, is a tag and has only the constants:
+`geng_Win32_Icon_Shield`.
 
 *Below that, a `c` row is trusted.* Every Geng value that is a pointer is
 `void *` in the prototype, so passing a `String` where an `Array` was meant
