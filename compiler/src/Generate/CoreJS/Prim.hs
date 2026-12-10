@@ -1524,16 +1524,16 @@ function _TaskPrim_stepIn(proc) {
 |]
 
 -- | The export every program ends with: merge the program's @main@s into
--- @scope.Gren@, refusing a second @init@ under one module name. It was
+-- @scope.Geng@ (@scope.Gren@ until the rename, releasing.md §RL14.4), refusing a second @init@ under one module name. It was
 -- @_Platform_export@ in @core@'s kernel @Platform.js@, whose other half, JSON at
 -- the host boundary, left with @Sqlite@ (D284, D285).
 exportHelpers :: B.Builder
 exportHelpers =
   [r|
 function _Program_export(exports) {
-  scope["Gren"]
-    ? _Program_mergeExports("Gren", scope["Gren"], exports)
-    : (scope["Gren"] = exports);
+  scope["Geng"]
+    ? _Program_mergeExports("Geng", scope["Geng"], exports)
+    : (scope["Geng"] = exports);
 }
 
 function _Program_mergeExports(moduleName, obj, exports) {
@@ -1548,7 +1548,7 @@ function _Program_mergeExports(moduleName, obj, exports) {
 
 function _Program_duplicate(moduleName) {
   throw new Error(
-    "Your page is loading multiple Gren scripts with a module named " +
+    "Your page is loading multiple Geng scripts with a module named " +
       moduleName +
       ". Maybe a duplicate script is getting loaded accidentally? If not, rename one of them so I know which is which!",
   );

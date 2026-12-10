@@ -24,7 +24,7 @@ try {
         <> javascript
         <> [r|
 |]
-        <> [r|this.Gren.|]
+        <> [r|this.Geng.|]
         <> name
         <> [r|.init({});
 }

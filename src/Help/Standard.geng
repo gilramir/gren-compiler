@@ -11,10 +11,10 @@ packages =
     , { name = "beam", summary = "Geng on the BEAM: its platform, OTP wrappers, and processes" }
     , { name = "browser", summary = "Geng in the browser: HTML over a virtual DOM, and programs over tasks" }
     , { name = "civil-time", summary = "Calendar dates and clock times, with or without an offset from UTC" }
-    , { name = "compiler-common", summary = "Common functionality of the Gren compiler" }
-    , { name = "compiler-node", summary = "Node specific functionality of the Gren compiler" }
+    , { name = "compiler-common", summary = "Common functionality of the Geng compiler" }
+    , { name = "compiler-node", summary = "Node specific functionality of the Geng compiler" }
     , { name = "crypto", summary = "Keys, encryption, signatures, key derivation and digests over WebCrypto" }
-    , { name = "format", summary = "The Gren Formatter Library" }
+    , { name = "format", summary = "The Geng formatter library" }
     , { name = "log", summary = "Logging everywhere: OTP's logger on the BEAM, standard error elsewhere" }
     , { name = "node", summary = "Run Geng on Node.js" }
     , { name = "os", summary = "Geng as a native executable: its platform" }

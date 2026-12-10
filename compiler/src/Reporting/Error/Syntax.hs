@@ -734,8 +734,8 @@ toParseErrorReport source modul =
                               "  Html.text " <> D.dullyellow "\"Hello!\""
                             ],
                         D.reflow $
-                          "You should be able to copy those lines directly into your file. Check out the\
-                          \ examples at <https://github.com/gren-lang/example-projects> for more help getting started!",
+                          "You should be able to copy those lines directly into your file. `geng init` makes\
+                          \ a project to start from, and `geng help language` shows what a Geng program looks like.",
                         D.toSimpleNote $
                           "This can also happen when something is indented too much!"
                       ]

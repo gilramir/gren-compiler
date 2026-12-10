@@ -39,7 +39,7 @@ try {
         <> javascript
         <> [r|
 
-  Gren.|]
+  Geng.|]
         <> name
         <> [r|.init({});
 }
@@ -65,7 +65,7 @@ script :: Name.Name -> B.Builder -> B.Builder
 script moduleName javascript =
   javascript
     <> [r|
-this.Gren.|]
+this.Geng.|]
     <> Name.toBuilder moduleName
     <> [r|.init({});
 |]
