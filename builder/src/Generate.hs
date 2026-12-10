@@ -1182,11 +1182,21 @@ simulatedExternFiles target sources program =
             _ -> False
         simulation (pkg, short) =
           Map.lookup (N.fromChars ("Ext.Sim." ++ N.toChars short)) =<< Map.lookup pkg sources
+        -- A simulation that is there but never names a function the program
+        -- reaches, as a word of its text, is refused here too: that is the
+        -- function left out. One that names it and does not declare it is
+        -- found when the program loads ('Simulation.combined').
         missing =
           List.nub
-            [ (ModuleName._module home, name, "src/Ext/Sim/" ++ N.toChars short ++ ".js")
-            | (home, key@(_, short), _, name, True) <- reached,
-              Maybe.isNothing (simulation key)
+            [ (ModuleName._module home, name, problem)
+            | (home, key@(_, short), function, name, True) <- reached,
+              let simFile = "src/Ext/Sim/" ++ N.toChars short ++ ".js",
+              problem <-
+                case simulation key of
+                  Nothing -> [simFile ++ " is not in its package"]
+                  Just sim
+                    | namesWord (BSC.pack (N.toChars function)) sim -> []
+                    | otherwise -> [simFile ++ " does not declare " ++ N.toChars function]
             ]
         functions key wantTask =
           List.nub [f | (_, k, f, _, t) <- reached, k == key, t == wantTask]
@@ -1198,6 +1208,21 @@ simulatedExternFiles target sources program =
     case missing of
       [] -> return (Map.mapWithKey file real)
       problems -> Task.throw (Exit.GenerateExternUnsimulated problems)
+
+-- | Whether the text has the name as a word: not inside a longer
+-- identifier, so that @ring@ is not found in @string@.
+namesWord :: BS.ByteString -> BS.ByteString -> Bool
+namesWord name text =
+  let identifier c = c == '_' || c == '$' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      at i = if i < 0 || i >= BS.length text then Nothing else Just (BSC.index text i)
+      go from =
+        case BS.breakSubstring name (BS.drop from text) of
+          (_, after) | BS.null after -> False
+          (before, _) ->
+            let start = from + BS.length before
+                clear = maybe True (not . identifier) (at (start - 1)) && maybe True (not . identifier) (at (start + BS.length name))
+             in clear || go (start + 1)
+   in not (BS.null name) && go 0
 
 -- CHECK FOR DEBUG
 

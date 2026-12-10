@@ -1673,8 +1673,8 @@ data Generate
     GenerateCannotOptimizeDebugValues String [String]
   | GenerateExternUnimplemented [(ModuleName.Raw, N.Name, FilePath)]
   | -- | @--simulate@: the effectful externs with no simulation (geng-lang
-    -- @m4-simulation.md@ §SM12).
-    GenerateExternUnsimulated [(ModuleName.Raw, N.Name, FilePath)]
+    -- @m4-simulation.md@ §SM12), each with what is missing.
+    GenerateExternUnsimulated [(ModuleName.Raw, N.Name, String)]
   | GenerateSimulateNotJs Target.Target
   | GenerateTargetRefused Target.Target [Target.Refusal]
   | GenerateNoBackend Target.Target
@@ -1737,8 +1737,8 @@ toGenerateReport problem =
         "This is a simulation build, and the program uses these externs, which have effects and no simulation:"
         [ D.indent 4 $
             D.vcat
-              [ D.fromChars $ ModuleName.toChars m ++ "." ++ N.toChars name ++ ": " ++ path ++ " is not in its package"
-              | (m, name, path) <- List.sort problems
+              [ D.fromChars $ ModuleName.toChars m ++ "." ++ N.toChars name ++ ": " ++ lacking
+              | (m, name, lacking) <- List.sort problems
               ],
           D.reflow
             "A simulation build runs every effect on a virtual clock, in an order chosen by a\
