@@ -21,7 +21,9 @@ const budget = Number(budgetArg) * 1000;
 const late = Number(lateArg);
 const eventLimit = 100000;
 const source = fs.readFileSync(program, "utf8").replace(/^#!.*\n/, "");
-const load = new Function("console", "process", source);
+// The bundle gets `require`: an extern file sealed beside its simulation loads
+// node's modules at its top, which does nothing a run can see (§SM16).
+const load = new Function("console", "process", "require", source);
 
 // One run: the simulation's outcome, the choices it took and its trace.
 function runOnce(name, settings) {
@@ -48,7 +50,7 @@ function runOnce(name, settings) {
   // and a crash is thrown to this runner rather than ending node.
   const proc = { env: process.env, cpuUsage: function () { return process.cpuUsage(); }, exitCode: 0 };
   try {
-    load.call({}, quiet, proc);
+    load.call({}, quiet, proc, require);
   } catch (e) {
     crash = crash || e;
   }
