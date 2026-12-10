@@ -308,6 +308,36 @@ probe.native-build/geng_rows.h:14:20: error: conflicting types for 'probe_add_ta
 .../src/Ext/probe.c:6:13: note: previous definition is here
 ```
 
+*A record crosses as a pointer, which C reads through the header.* For each
+record a row takes or answers, anywhere in its type, `geng_rows.h` has a
+maker taking the fields in alphabetical order and a reader per field. A
+record is named by its alias, with its module, and one with no alias by its
+fields:
+
+```geng
+type alias Point =
+    { x : Int, y : Int }
+
+@externPure(c, "shapes_area")
+area : Point -> Int
+```
+
+```c
+#include "geng.h"
+#include "geng_rows.h"
+
+int32_t shapes_area(void *p) { return geng_Shapes_Point_x(p) * geng_Shapes_Point_y(p); }
+/* and geng_Shapes_Point_new(x, y) makes one */
+```
+
+The readers are `static inline`, so a read costs what the program's own
+does. The struct they read is in the header too, but its name, its order
+and the word before it may change from one release to the next; only the
+makers and readers are promised. A `Bool` field is a tag, `geng_true` or
+`geng_false`, as it is at a row. A name two of them would spell the same,
+such as the reader of a field named `new`, is defined for neither, and the
+header says why. A custom type still crosses as a pointer nothing reads.
+
 *Below that, a `c` row is trusted.* Every Geng value that is a pointer is
 `void *` in the prototype, so passing a `String` where an `Array` was meant
 compiles. A number where a pointer belongs is caught at the boundary and
