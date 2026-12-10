@@ -1,4 +1,4 @@
-module Main exposing (main)
+module Main exposing (main, serveBackend, start)
 
 import Bytes exposing (Bytes)
 import ChildProcess
@@ -66,7 +66,8 @@ main =
         |> Task.andThen
             (\request ->
                 if request == "" then
-                    Node.getEnvironment
+                    Terminal.BackendWorker.serveInProcess serveBackend
+                        |> Task.andThen (\_ -> Node.getEnvironment)
                         |> Task.andThen start
                         |> Task.andThen (\code -> Node.setExitCode (exitStatus code))
 

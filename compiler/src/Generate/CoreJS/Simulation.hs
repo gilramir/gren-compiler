@@ -144,8 +144,25 @@ engineText =
     else if (typeof process !== "undefined" && process[stream]) process[stream].write(text);
     else (stream === "stderr" ? console.error : console.log)(text);
   };
+  // The process's environment (§SM19): a runner's `environment` setting, or
+  // a small fixed one, so that a run repeats, with what the simulation adds
+  // (`Simulation.withEnvironment`). node's simulation reads it, and a child
+  // inherits it (§SM23).
+  var added = {};
+  var environment = function () {
+    return Object.assign({}, config.environment !== undefined ? config.environment : {
+      HOME: "/home/simulation",
+      LANG: "C.UTF-8",
+      PATH: "/usr/local/bin:/usr/bin:/bin",
+      PWD: "/home/simulation/work",
+      SHELL: "/bin/sh",
+      USER: "simulation",
+    }, added);
+  };
   var engine = {
     at: at,
+    environment: environment,
+    addEnvironment: function (variables) { added = Object.assign({}, added, variables); },
     timer: function (delay, fire, label) {
       var lateBy = choose(late + 1);
       return at(delay + lateBy, fire, (label || "a timer") + (lateBy > 0 ? " (" + lateBy + " ms late)" : ""));
