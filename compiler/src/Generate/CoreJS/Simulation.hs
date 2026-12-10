@@ -45,6 +45,11 @@ import Text.RawString.QQ (r)
 --     the engine runs them as soon as the program is idle.
 --   * @output@: a function the console's text goes to; otherwise the real
 --     stdout and stderr, which are written to and never waited on.
+--
+-- A runner (@geng simulate@'s, §SM14) also finds the engine as
+-- @globalThis.__gengSimulation.engine@, to step it and read its trace: each
+-- event that fired, at its virtual time, with what the extern that made it
+-- called it.
 engine :: B.Builder
 engine =
   B.byteString engineText
@@ -97,8 +102,9 @@ engineText =
     scheduled = true;
     setTimeout(run, 0);
   };
-  var at = function (delay, fire) {
-    var ev = { at: now + Math.max(0, delay), fire: fire, live: true, sequence: sequence++ };
+  var trace = [];
+  var at = function (delay, fire, label) {
+    var ev = { at: now + Math.max(0, delay), fire: fire, live: true, sequence: sequence++, label: label || "an event" };
     pending.push(ev);
     wake();
     return function () { ev.live = false; };
@@ -112,6 +118,7 @@ engineText =
     var ev = due[choose(due.length)];
     ev.live = false;
     now = t;
+    trace.push({ at: t, label: ev.label, of: due.length });
     ev.fire();
     return true;
   };
@@ -124,9 +131,12 @@ engineText =
     else if (typeof process !== "undefined" && process[stream]) process[stream].write(text);
     else (stream === "stderr" ? console.error : console.log)(text);
   };
-  return {
+  var engine = {
     at: at,
-    timer: function (delay, fire) { return at(delay + choose(late + 1), fire); },
+    timer: function (delay, fire, label) {
+      var lateBy = choose(late + 1);
+      return at(delay + lateBy, fire, (label || "a timer") + (lateBy > 0 ? " (" + lateBy + " ms late)" : ""));
+    },
     choose: choose,
     now: function () { return now; },
     start: start,
@@ -134,7 +144,11 @@ engineText =
     output: output,
     step: step,
     taken: taken,
+    trace: trace,
+    config: config,
   };
+  config.engine = engine;
+  return engine;
 }());
 |]
 
