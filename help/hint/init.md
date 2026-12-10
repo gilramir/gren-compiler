@@ -35,11 +35,18 @@ source-directories = ["src"]
   the versions chosen, and is committed with an application.
 - `[sources]` takes a package from a path, for one you are working on beside
   your project.
+- `source-directories` lists the directories, relative to `geng.toml`, that
+  an application's modules are found in; without it, `["src"]`. A second one
+  lets a project share modules with another, as a test project for an
+  application's pure modules does with `["src", "../../src"]`. A package's
+  modules are always in `src/`.
 
 ## `src/`
 
 Your modules go here, one file each, named as the module is: `Main` is
 `src/Main.geng` and `Json.Pretty` is `src/Json/Pretty.geng`.
+A link, to a file or a directory, is followed as if what it points at
+stood there; one that leads nowhere or loops back is an error that names it.
 
 ## Building
 

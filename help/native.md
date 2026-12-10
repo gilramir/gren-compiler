@@ -1,7 +1,8 @@
 # Running Geng natively
 
-A program built for `target = "native"` is a Linux executable, and this
-page says what it needs, what it costs and how it differs from the others.
+A program built for `target = "native"` is a Linux executable, or a
+Windows one built on Linux, and this page says what it needs, what it costs
+and how it differs from the others.
 
 A native program is built by a C compiler from the C that Geng writes. It
 means what the same program means on JavaScript and on
@@ -11,8 +12,9 @@ fails, and what it needs from the machine.
 The short version:
 
 1. You need a C compiler, clang by default, and Linux on x86-64.
-2. An executable runs on the machine that built it; the toolchain is not
-   yet set up to make one for another machine.
+2. An executable runs on the machine that built it, or, built with
+   `--platform=windows` by a mingw-w64 compiler, on Windows 10 and 11
+   (below).
 3. A program has a 1 GiB stack, and out of stack or out of memory it ends
    with exit status 1 and a message, as a crash does.
 4. The collector is conservative: a value can live longer than it should,
@@ -50,10 +52,61 @@ the compiler carries, so the machine needs no Boehm of its own. That is
 about 1.4 s of every `-O2` build; a one-line program takes about 4.4 s to
 build. The compiled collector is not cached yet.
 
-*Linux, x86-64.* Nothing else is supported: `darwin` and `windows` are
-platform names with no runtime behind them, and a library's stack switch
-is written for x86-64 alone. The `os` package starts and waits for children
+*Linux, x86-64.* A build runs on Linux, for Linux or for Windows; nothing
+else is supported: `darwin` is a platform name with no runtime behind it,
+and a library's stack switch is written for x86-64 alone. The `os` package starts and waits for children
 through pidfds, so it needs Linux 5.4 or later.
+
+## Building for Windows
+
+A Windows program is built on Linux, by a cross-compiler; Geng does not yet
+run on Windows itself.
+
+```
+geng make Main --platform=windows --output=app.exe
+```
+
+*The compiler.* A build for Windows runs `x86_64-w64-mingw32-clang`, or
+the compiler `GENG_CC` names, and its link needs a mingw-w64 runtime for
+the UCRT. With nix, the geng repository's `scripts/windows-toolchain.sh`
+builds nixpkgs' (`pkgsCross.ucrt64`) and prints the line that puts it on
+`PATH`:
+
+```
+eval "$(scripts/windows-toolchain.sh)"
+```
+
+Without the compiler, the build says so and names it. With mingw gcc
+instead of clang (`GENG_CC=x86_64-w64-mingw32-gcc`), every link asks for
+`-lmcfgthread`, and `GENG_LDFLAGS` must give its directory
+(`-L<mcfgthreads>/lib`); clang's link does not.
+
+*What it makes.* One `.exe` (`app.exe` when `--output` names nothing),
+linked statically: it imports only Windows' own DLLs and the UCRT's, which
+every Windows 10 and 11 machine has, so nothing is shipped beside it. Every
+program carries a manifest that makes it long-path aware, gives it UTF-8 as
+its ANSI code page, for a C library that takes narrow strings, and runs it
+with its caller's rights, so a program named "setup" or "update" is not
+taken for an installer.
+
+*`--platform`.* `linux` or `windows`; without it, the machine's. One
+`geng.lock` serves both. A package declares the platform it is for with
+`runtime = "linux"` or `runtime = "windows"` in its `[platform]`, and a
+build for the other refuses it by name; a package for `os` keeps its C for
+one platform in `src/Ext/linux/` or `src/Ext/windows/`, and the build
+compiles the one directory it is for.
+
+*System libraries and a window.* A package names the Windows libraries its
+C calls, and an application with a window is linked for the GUI subsystem,
+both in `[native]` (below: `libraries = ["user32"]`, `subsystem = "gui"`).
+
+*Testing it on Linux.* Wine runs a Windows program on Linux, and
+`geng test --platform=windows` is not there yet, so a test is a program
+run under it: `wine app.exe`. Wine answers for the C library, files,
+processes and the console's bytes. It does not answer for how a window or
+a dialog looks, a console's fonts, a real Windows file system's case and
+locking rules, or antivirus scanning a new `.exe`: those need a Windows
+machine.
 
 ## What a build makes
 
@@ -345,6 +398,71 @@ and a reader per field: `geng_Shapes_Shape_Rect_new`, and
 `geng_Shapes_Shape_Circle_0` by position for another. An enumeration, a
 type whose constructors have no fields, is a tag and has only the constants:
 `geng_Win32_Icon_Shield`.
+
+*Strings, bytes and arrays* are read and made with `geng.h`'s helpers,
+which are promised as the makers and readers are; the structs behind them
+are not:
+
+| | read | make |
+|---|---|---|
+| `Bytes` | `geng_bytes_length(b)`, `geng_bytes_data(b)` | `geng_bytes_from(data, length)` |
+| `String` | the same: its UTF-8 | `geng_string_from_utf8(data, length)`, NULL when not UTF-8; `geng_string_from_utf8_trusted` unchecked |
+| `Array` | `geng_array_length(a)`, `geng_array_items(a)` | `geng_array_of_pointers(n)` then `geng_array_set_pointer(a, i, v)` for each; `geng_array_of(n, size)` for numbers |
+
+A string's bytes are not NUL-terminated and may hold a NUL. An array's
+items are its element's C type: `int32_t` for an `Int`, `double` for a
+`Float`, `void *` for a `String` or a record. Every maker copies, so the
+row keeps what it passed. Two rules come from the collector, which may run
+whenever the row makes a value. It moves values, but not one the row is
+holding in a variable, so a value the row still uses stays where it is; a
+pointer into one, from `geng_bytes_data` or `geng_array_items`, is safe
+across making values only while the value itself is still used after it,
+and the simple rule is to copy out what you need first. And an array of
+pointers is filled only through `geng_array_set_pointer`, which tells the
+collector. A
+row that answers `Maybe String` uses `geng_rows.h`'s makers:
+`geng_Maybe_String_Just_new(s)` and `geng_Maybe_String_Nothing_new()`.
+
+*A resource a row owns*, a database connection or a library's context, is
+held in Geng as an `Extern.Handle`, wrapped in a type of the package's
+own. The collectors leave alone a pointer they did not allocate, so a row
+may answer a `malloc`'d one as it is. Nothing runs when Geng drops one,
+though: a resource is closed by a row the program calls, or it is leaked.
+The pattern is a box the collector does own around the pointer, emptied by
+`close`, so that a use after it fails instead of reading freed memory, and
+`Task.bracket`, so that it is closed however the work ends:
+
+```c
+typedef struct db_box { sqlite3 *db; } db_box;
+
+geng_cancel db_open(void *path, geng_wait *wait) {
+    sqlite3 *db = /* sqlite3_open_v2 ... */;
+    db_box *box = geng_alloc_atomic(sizeof *box, GENG_HEADER_RAW(sizeof *box));
+    box->db = db;
+    geng_succeed(wait, geng_slot_P(box));
+    return (geng_cancel) {0};
+}
+
+geng_cancel db_close(void *handle, geng_wait *wait) {
+    db_box *box = handle;
+    if (box->db != NULL) { sqlite3_close(box->db); box->db = NULL; }
+    geng_succeed(wait, geng_slot_U(0));
+    return (geng_cancel) {0};
+}
+```
+
+```geng
+type Database
+    = Database Extern.Handle
+
+withDatabase : String -> (Database -> Task Error a) -> Task Error a
+withDatabase path use =
+    Task.bracket (open path) close use
+```
+
+The box is atomic, since the pointer in it is not the collector's to
+follow, and it is freed with the last `Database` that holds it. A forgotten
+`close` leaks the connection and nothing else.
 
 *Below that, a `c` row is trusted.* Every Geng value that is a pointer is
 `void *` in the prototype, so passing a `String` where an `Array` was meant

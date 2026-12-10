@@ -86,10 +86,13 @@ toReport source (Error region name unimportedModules problem) =
                   D.indent 4 $
                     D.vcat $
                       map D.fromName (toSuggestions name unimportedModules),
-                D.toSimpleHint $
+                D.link
+                  "Hint"
                   "If it is not a typo, check the \"dependencies\" and \"source-directories\"\
-                  \ of your geng.toml to make sure all the packages you need are listed there.\
+                  \ of your geng.toml to make sure all the packages and directories you need are listed there.\
                   \ A standard package is never listed: a build includes it when a module imports it."
+                  "init"
+                  "describes both keys."
               ]
           )
     Ambiguous path _ pkg _ ->

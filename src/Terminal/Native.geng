@@ -70,7 +70,8 @@ directory of its own (`linux/`, `windows/`), and a build compiles the shared
 files and its platform's, with its platform's directory on the include path.
 A package's `src/Ext/linux/*.c` or `src/Ext/windows/*.c` is likewise compiled
 only for its platform, beside its `src/Ext/*.c` (D1078). A Windows build is a
-cross build: `GENG_CC` names the compiler, the program is `app.exe` unless
+cross build: `GENG_CC` names the compiler, else `x86_64-w64-mingw32-clang`
+(geng-lang Dnene147), the program is `app.exe` unless
 `--output` names it, it is linked statically (D1073), `String.toFloat`'s parse
 is mingw's (D1079), and `-fstack-clash-protection` is not passed, since a
 Windows stack is probed by `__chkstk` and clang refuses the flag for it.
@@ -285,10 +286,11 @@ sourceMaps toString project =
             project.packages
 
 
-{-| `GENG_CC`, else `clang`; `GENG_CFLAGS` and `GENG_LDFLAGS`, split on
+{-| `GENG_CC`, else `clang`, or `x86_64-w64-mingw32-clang` for a build for
+Windows, which is a cross-compile; `GENG_CFLAGS` and `GENG_LDFLAGS`, split on
 spaces; and `GENG_PKG_CONFIG`, else `pkg-config` (D890). -}
-toolchain : Dict String String -> Toolchain
-toolchain envVars =
+toolchain : Runtime.Runtime -> Dict String String -> Toolchain
+toolchain platform envVars =
     let
         words name =
             Dict.get name envVars
@@ -296,13 +298,22 @@ toolchain envVars =
                 |> String.split " "
                 |> Array.keepIf (\flag -> flag /= "")
     in
-    { cc = Maybe.withDefault "clang" (Dict.get "GENG_CC" envVars)
+    { cc = Maybe.withDefault (defaultCc platform) (Dict.get "GENG_CC" envVars)
     , pkgConfig = Maybe.withDefault "pkg-config" (Dict.get "GENG_PKG_CONFIG" envVars)
     , profdata = Maybe.withDefault "llvm-profdata" (Dict.get "GENG_LLVM_PROFDATA" envVars)
     , flags = words "GENG_CFLAGS"
     , linkFlags = words "GENG_LDFLAGS"
     , includes = []
     }
+
+
+defaultCc : Runtime.Runtime -> String
+defaultCc platform =
+    if platform == Runtime.Windows then
+        "x86_64-w64-mingw32-clang"
+
+    else
+        "clang"
 
 
 {-| The platform's name, as `--platform` and `geng.toml` write it, and the
@@ -1478,7 +1489,13 @@ cc config args =
                     (PP.verticalBlock
                         [ PP.words ("A build for the native target runs " ++ config.tools.cc ++ ", and I could not start it: " ++ err.errorCode ++ ".")
                         , PP.empty
-                        , PP.words "The C compiler is not part of this compiler. Put clang on your PATH, or tell me which compiler to run with the GENG_CC environment variable."
+                        , PP.words
+                            (if config.platform == Runtime.Windows then
+                                "A build for Windows is a cross-compile, by a mingw-w64 C compiler: put x86_64-w64-mingw32-clang on your PATH, or tell me which compiler to run with the GENG_CC environment variable. `geng help native` says what a build for Windows needs."
+
+                             else
+                                "The C compiler is not part of this compiler. Put clang on your PATH, or tell me which compiler to run with the GENG_CC environment variable."
+                            )
                         ]
                     )
             )

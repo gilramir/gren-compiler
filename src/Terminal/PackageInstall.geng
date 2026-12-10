@@ -1868,6 +1868,12 @@ outlineFindSourcesErrorToString err =
                 ++ Path.toPosixString path
                 ++ " does not contain a valid utf-8 encoded string!"
 
+        Outline.SourceLinkNotFollowed { link, reason } ->
+            "The link at "
+                ++ Path.toPosixString link
+                ++ " in a source directory cannot be followed: "
+                ++ reason
+
 
 -- OUTDATED
 

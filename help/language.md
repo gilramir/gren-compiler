@@ -82,7 +82,7 @@ A crash, such as `Debug.todo` reached, exits with status 1.
 | `Float32` | none | yes, beside `Float` |
 | `x // 0` | `Infinity` or a crash | `0`: arithmetic is total |
 | `nan == nan` | `False` | `True`, so a `Float` can key a `Dict` |
-| `number` | a built-in supertype | the classes `Num`, `Integral`, `Fractional`, `Bits` |
+| `number` | a built-in supertype | the classes `Num`, `Integral`, `Fractional` (in `Basics`) and `Bits` (in `Bitwise`) |
 
 A literal is an `Int` or a `Float` unless its place asks for another type:
 
@@ -259,8 +259,9 @@ what each operation costs.
 ## Finding your way
 
 - `geng doc` lists every package your project can reach; `geng doc Array`
-  shows a module, `geng doc Array.map` one name, and `geng doc --search fold`
-  finds names.
+  shows a module, `geng doc Array.map` one name, `geng doc Bits` a name
+  whose module you do not know (or the modules that have one of that name),
+  and `geng doc --search fold` finds names.
 - `geng help` lists the topics of this guide.
 - `geng help --llm` is what a language model should read first.
 - Each command takes `--help`.

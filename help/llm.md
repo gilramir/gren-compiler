@@ -79,7 +79,8 @@ largest items =
 ## Finding more
 
 - `geng doc Module` shows a module; `geng doc Module.name` one name, with its
-  signature, comment, refinements and targets. Look a function up before
+  signature, comment, refinements and targets; `geng doc name`, with no
+  module, finds it in whichever module has it. Look a function up before
   using it rather than guessing its name or argument order.
 - `geng doc --search word` finds a name in every package listed above.
 - `geng help language` is the full guide to what Geng changes; `geng help`

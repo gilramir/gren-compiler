@@ -710,40 +710,38 @@ lookup style scope packages name =
                 )
                 packages
 
+        -- A name with no module (`Bits`, `xor`) is looked for in every
+        -- module, so a class or a method is found without knowing its home.
         asEntry =
             when String.lastIndexOf "." name is
                 Nothing ->
-                    []
+                    entriesIn (\_ -> True) name
 
                 Just i ->
-                    let
-                        home =
-                            String.takeFirst i name
+                    entriesIn (\home -> home == String.takeFirst i name) (String.dropFirst (i + 1) name)
 
-                        short =
-                            String.dropFirst (i + 1) name
-                    in
+        entriesIn inHome short =
+            Array.mapAndFlatten
+                (\p ->
                     Array.mapAndFlatten
-                        (\p ->
-                            Array.mapAndFlatten
-                                (\m ->
-                                    if m.name == home then
-                                        Array.mapAndKeepJust
-                                            (\e ->
-                                                if e.name == short || Array.member short (Array.map (\x -> x.name) (methodsOf e)) then
-                                                    Just { package = p, module_ = m, entry = Just e }
+                        (\m ->
+                            if inHome m.name then
+                                Array.mapAndKeepJust
+                                    (\e ->
+                                        if e.name == short || Array.member short (Array.map (\x -> x.name) (methodsOf e)) then
+                                            Just { package = p, module_ = m, entry = Just e }
 
-                                                else
-                                                    Nothing
-                                            )
-                                            m.entries
+                                        else
+                                            Nothing
+                                    )
+                                    m.entries
 
-                                    else
-                                        []
-                                )
-                                p.modules
+                            else
+                                []
                         )
-                        packages
+                        p.modules
+                )
+                packages
 
         found =
             if Array.isEmpty asModule then
@@ -1396,19 +1394,76 @@ ambiguous style name found =
             }
 
         _ ->
+            let
+                packages =
+                    uniques (Array.map (\f -> f.package.name) found)
+
+                -- A name found in several modules is told apart by its
+                -- module, and by its package only when that differs too.
+                byModule =
+                    Array.length (uniques (Array.map (\f -> f.module_.name) found)) > 1
+
+                short =
+                    when String.lastIndexOf "." name is
+                        Just i ->
+                            String.dropFirst (i + 1) name
+
+                        Nothing ->
+                            name
+
+                command f =
+                    "geng doc "
+                        ++ (if Array.length packages > 1 then
+                                f.package.name ++ " "
+
+                            else
+                                ""
+                           )
+                        ++ (if byModule then
+                                f.module_.name ++ "." ++ short
+
+                            else
+                                name
+                           )
+
+                item f =
+                    if byModule then
+                        Item (f.module_.name ++ "." ++ short ++ " (" ++ f.package.name ++ ")\n      " ++ command f)
+
+                    else
+                        Item (f.package.name ++ " (" ++ placeName f.package.place ++ "): " ++ f.package.summary ++ "\n      " ++ command f)
+            in
             { output =
                 render style
                     ([ Heading ("AMBIGUOUS: " ++ name)
-                     , Text "More than one package exposes this module. I list them and do not choose:"
+                     , Text
+                        (if byModule then
+                            "More than one module exposes this name. I list them and do not choose:"
+
+                         else if Array.any (\f -> f.entry /= Nothing) found then
+                            "More than one package exposes this name. I list them and do not choose:"
+
+                         else
+                            "More than one package exposes this module. I list them and do not choose:"
+                        )
                      ]
-                        ++ Array.map
-                            (\f ->
-                                Item (f.package.name ++ " (" ++ placeName f.package.place ++ "): " ++ f.package.summary ++ "\n      geng doc " ++ f.package.name ++ " " ++ name)
-                            )
-                            found
+                        ++ Array.map item found
                     )
             , status = 2
             }
+
+
+uniques : Array String -> Array String
+uniques =
+    Array.foldl
+        (\x seen ->
+            if Array.member x seen then
+                seen
+
+            else
+                Array.pushLast x seen
+        )
+        []
 
 
 {-| What a lookup or a search that found nothing adds for each package whose
