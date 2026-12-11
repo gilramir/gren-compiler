@@ -1,6 +1,6 @@
 module Terminal.ChecksPage exposing (page)
 
-{-| The page `geng checks --html DIR` writes (geng-lang `m4-proof-report.md`
+{-| The page `geng report proofs --html DIR` writes (geng-lang `m4-proof-report.md`
 PR7, PR15): the prototype's `bench/proof-report/template.html`, its script
 rendering the report from `/*DATA*/null`, which `Terminal.Checks` replaces
 with the report's JSON. The page reads no file and loads nothing.
@@ -448,7 +448,7 @@ page =
     window.addEventListener("hashchange", () => { const m = DATA.modules.find((x) => mid(x.name) === location.hash.slice(1)); if (m) showModule(m.name, null, true); });
     document.title = `${DATA.program} Check Report`;
     $("title").textContent = `${DATA.program} Check Report`;
-    $("made").textContent = `Made by geng checks from ${DATA.program}. Line ranges of definitions are read from the source text. Compiler-written definitions (derived == and compare) are left out.`;
+    $("made").textContent = `Made by geng report proofs from ${DATA.program}. Line ranges of definitions are read from the source text. Compiler-written definitions (derived == and compare) are left out.`;
     render();
     </script>
     """

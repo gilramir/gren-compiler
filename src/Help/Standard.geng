@@ -18,7 +18,7 @@ packages =
     , { name = "log", summary = "Logging everywhere: OTP's logger on the BEAM, standard error elsewhere" }
     , { name = "node", summary = "Run Geng on Node.js" }
     , { name = "os", summary = "Geng as a native executable: its platform" }
-    , { name = "protobuf", summary = "The protobuf runtime that code from geng protobuf is written against" }
+    , { name = "protobuf", summary = "The protobuf runtime that code from geng generate protobuf is written against" }
     , { name = "stream", summary = "Web Streams: readable, writable and transforming streams of values" }
     , { name = "test", summary = "Write unit and fuzz tests for Geng code." }
     , { name = "test-runner-beam", summary = "For running geng-language/test suites on the BEAM" }

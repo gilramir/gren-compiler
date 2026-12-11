@@ -227,7 +227,7 @@ above floor x =
 
 A caller must show that `x` is at least `floor`, by a test or by what it
 already knows. `geng help refinements` explains what can be said and proved,
-and `geng checks` reports what the compiler proved about a program.
+and `geng report proofs` reports what the compiler proved about a program.
 
 ## Ownership
 

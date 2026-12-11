@@ -32,6 +32,7 @@ import Terminal.Color
 import Terminal.Beam
 import Terminal.Checks
 import Terminal.Decisions
+import Terminal.Unknown
 import Terminal.Doc
 import Terminal.Format
 import Terminal.Workspace
@@ -296,7 +297,7 @@ findCore fsPermission env envVars =
 
 {-| A command run in a workspace (geng-lang `workspaces.md` Dnene124).
 `--member=<dir>`, from the root or any member, runs it in that member's
-directory. At the root without one, `test`, `checks` and `fmt` with no paths
+directory. At the root without one, `test`, `report proofs` and `fmt` with no paths
 run in every member in turn, each under a heading, and fail if any fails;
 any other command that needs a project asks for a member. Each run is this
 program again, in the member's directory, so a member's command is the same
@@ -317,15 +318,29 @@ parseUserArgs context compilerPath =
                 { member = Nothing, rest = [] }
                 context.args
 
+        -- a group's command is its two words: `report proofs` (geng-lang
+        -- Dnene148)
+        words =
+            when Array.first rest is
+                Just group ->
+                    if Array.member group [ "generate", "package", "report" ] then
+                        2
+
+                    else
+                        1
+
+                Nothing ->
+                    1
+
         command =
-            Array.first rest |> Maybe.withDefault ""
+            Array.takeFirst words rest |> String.join " "
 
         positional =
-            Array.dropFirst 1 rest
+            Array.dropFirst words rest
                 |> Array.any (\arg -> Basics.not (String.startsWith "-" arg))
 
         everyMember =
-            Array.member command [ "test", "checks" ]
+            Array.member command [ "test", "report proofs" ]
                 || (command == "fmt" && Basics.not positional)
 
         needsMember =
@@ -340,13 +355,13 @@ parseUserArgs context compilerPath =
         rerun every directory =
             rerunWith every directory rest
 
-        -- `checks` over every member names an application's `Main` when the
-        -- command names no module, since an application's checks are of
-        -- what it builds
+        -- `report proofs` over every member names an application's `Main`
+        -- when the command names no module, since an application's proofs
+        -- are of what it builds
         rerunMember one =
             when one.outline is
                 Outline.App _ ->
-                    if command == "checks" && Basics.not positional then
+                    if command == "report proofs" && Basics.not positional then
                         rerunWith True one.path (Array.pushLast "Main" rest)
 
                     else
@@ -466,7 +481,8 @@ parseCommand context compilerPath =
     in
     when Cli.Parser.run CliParser.parser context.args is
         Cli.Parser.UnknownCommand commandName ->
-            endWithErrorString ("I don't recognize this command: " ++ commandName ++ "\n")
+            -- with the commands it may have meant (geng-lang Dnene148)
+            endWithErrorString (Terminal.Unknown.message context.args)
 
         Cli.Parser.BadFlags err ->
             err
@@ -523,7 +539,7 @@ parseCommand context compilerPath =
                     commandProfile context compilerPath opts
 
                 CliParser.Checks opts ->
-                    -- `geng checks` (geng-lang `m4-proof-report.md` PR15,
+                    -- `geng report proofs` (geng-lang `m4-proof-report.md` PR15,
                     -- Dnene34): `make`'s build held at the refinement cut, and
                     -- the checker's report of the program's own code.
                     resolveProject context
@@ -532,7 +548,7 @@ parseCommand context compilerPath =
                         |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
 
                 CliParser.Decisions opts ->
-                    -- `geng decisions` (geng-lang `m4-investigate.md` I3): two
+                    -- `geng report decisions` (geng-lang `m4-investigate.md` I3): two
                     -- `--debug-info` builds' accounts compared.
                     Terminal.Decisions.diff
                         { fs = context.fsPermission
@@ -823,7 +839,7 @@ versionsBackendIn context compilerPath refuseOwnership sources backendCommand =
         }
 
 
-{-| `geng package docs`'s two runs of the binary, each exposed function's ownership
+{-| `geng generate docs`'s two runs of the binary, each exposed function's ownership
 facts found between them (geng-lang `m4-own.md` §OW33, D972). -}
 docsBackendIn : Context -> Path -> Compiler.Backend.Command -> Task Report Int
 docsBackendIn context compilerPath backendCommand =
@@ -1609,7 +1625,7 @@ commandTest context compilerPath opts =
         |> Task.onError (endWithErrorReport (Report.Terminal printOpts))
 
 
-{-| `geng package docs`, as `parseUserArgs` dispatches it. -}
+{-| `geng generate docs`, as `parseUserArgs` dispatches it. -}
 commandDocs : Context -> Path -> CliParser.DocsFlags -> Task x Int
 commandDocs context compilerPath flags =
     let
@@ -2305,7 +2321,7 @@ nativeSources context resolved =
         }
 
 
-{-| `geng checks`: the program built as `make` builds it, with no output,
+{-| `geng report proofs`: the program built as `make` builds it, with no output,
 held at the refinement cut, and the report written from the checker's goals
 (geng-lang `m4-proof-report.md` PR15, Dnene34). The program's own code is
 the application and every package taken from a path inside the repository
@@ -2389,7 +2405,7 @@ checksCommand context compilerPath opts resolved =
 
 {-| The project's own packages (geng-lang `workspaces.md` Dnene126): each
 one taken from a path inside the repository the project is in, and not inside
-another repository within it, by where it really is, with the repository. `geng checks` reports on them, and a build
+another repository within it, by where it really is, with the repository. `geng report proofs` reports on them, and a build
 shows their errors as it shows the application's; a fetched package, a
 standard one and a path outside the repository are someone else's.
 -}

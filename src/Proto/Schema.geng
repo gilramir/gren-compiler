@@ -16,7 +16,7 @@ resolved to the full name of what it names (`m1b-protobuf.md` §Q17). This is
 what step 5's generator reads, and so it holds only what generation needs.
 
 `describe` writes it out one declaration a line. It is what
-`geng protobuf --describe` prints and what `harness/proto.py`'s accepted files
+`geng generate protobuf --describe` prints and what `harness/proto.py`'s accepted files
 are compared against.
 
 -}

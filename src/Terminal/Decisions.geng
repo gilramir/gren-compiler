@@ -1,6 +1,6 @@
 module Terminal.Decisions exposing (Config, diff)
 
-{-| `geng decisions OLD NEW` (geng-lang `m4-investigate.md` I3): what the
+{-| `geng report decisions OLD NEW` (geng-lang `m4-investigate.md` I3): what the
 compiler decided differently in two builds of a program. Each build is the
 directory a `--debug-info` build keeps (`geng profile`'s, or `geng make
 --debug-info`'s `<program>.native-build`), with the Inline pass's account

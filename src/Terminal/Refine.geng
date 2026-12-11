@@ -161,7 +161,7 @@ build config runHeld =
             )
 
 
-{-| `geng checks` (geng-lang `m4-proof-report.md` PR15, Dnene34): the
+{-| `geng report proofs` (geng-lang `m4-proof-report.md` PR15, Dnene34): the
 build held at the refinement cut as `build` holds it, with every module
 staged (`GENG_REFINE_EVERY_MODULE`), and the checker run over the modules
 outside `core` and the packages in `skip`, with every fallback asked about,

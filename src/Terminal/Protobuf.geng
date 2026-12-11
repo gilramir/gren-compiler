@@ -3,7 +3,7 @@ module Terminal.Protobuf exposing
     , run
     )
 
-{-| `geng protobuf` — Geng modules from proto3 files (K5, D185,
+{-| `geng generate protobuf` — Geng modules from proto3 files (K5, D185,
 `m1b-protobuf.md` §Q17, §Q18).
 
 Each file is parsed (`Proto.Parser`) and checked (`Proto.Check`), and every
@@ -42,10 +42,10 @@ type alias Config =
 run : Config -> Task String String
 run config =
     if Array.isEmpty config.paths then
-        Task.fail "geng protobuf: name at least one .proto file\n"
+        Task.fail "geng generate protobuf: name at least one .proto file\n"
 
     else if not config.describe && config.output == Nothing then
-        Task.fail "geng protobuf: name the directory to write the modules into with --output=DIR, or print what the files declare with --describe\n"
+        Task.fail "geng generate protobuf: name the directory to write the modules into with --output=DIR, or print what the files declare with --describe\n"
 
     else
         Array.foldl

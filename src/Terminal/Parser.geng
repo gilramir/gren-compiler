@@ -143,7 +143,7 @@ type alias ProfileOptions =
     }
 
 
-{-| `geng checks` (geng-lang `m4-proof-report.md` PR15, Dnene34): the
+{-| `geng report proofs` (geng-lang `m4-proof-report.md` PR15, Dnene34): the
 modules to build, as `make` takes them, and the report's files. -}
 type alias ChecksOptions =
     { entryPoints : Array ModuleName
@@ -172,7 +172,7 @@ type alias HelpOptions =
     }
 
 
-{-| `geng decisions OLD NEW` (geng-lang `m4-investigate.md` I3): two builds'
+{-| `geng report decisions OLD NEW` (geng-lang `m4-investigate.md` I3): two builds'
 kept directories, and how many functions and callees each table lists. -}
 type alias DecisionsOptions =
     { old : String
@@ -248,7 +248,7 @@ parser =
                 , commonDescription =
                     Just "Start a Geng project. It creates a starter geng.toml file."
                 , summary =
-                    "The `init` command helps start Geng project:"
+                    "The `init` command starts a Geng project:"
                 , example = 
                     PP.words
                         """
@@ -334,47 +334,6 @@ parser =
                     \args flags -> Format { paths = args, check = flags.check }
                 }
             |> Cli.Parser.withCommand
-                { word = "protobuf"
-                , arguments =
-                    Cli.Parser.zeroOrMoreArgs Cli.Parser.pathParser
-                , flags =
-                    Cli.Parser.initFlags
-                        (\describe protoPath output ->
-                            { describe = describe
-                            , protoPath = protoPath
-                            , output = output
-                            }
-                        )
-                        |> Cli.Parser.toggle "describe" "Print what each file declares, with every type name resolved, one declaration a line, and generate nothing."
-                        |> Cli.Parser.flag "proto-path" Cli.Parser.pathParser "The directory each file's module name is taken from, as protoc's --proto_path is: schema/geng/core/v7.proto below schema is the module Geng.Core.V7. The current directory when it is not given."
-                        |> Cli.Parser.flag "output" Cli.Parser.pathParser "The directory to write the modules into, each at the path its module name gives it."
-                , commonDescription = Nothing
-                , summary =
-                    "Generate Geng modules from proto3 files."
-                , example =
-                    PP.verticalBlock
-                        [ PP.words
-                            """
-                            Reads each .proto file and refuses what proto3 refuses, and what this
-                            compiler does not read yet (proto2, editions, imports, services), with the
-                            line and column of each. Then it writes one Geng module per file, with a
-                            type, a decoder and an encoder for every message and enum.
-                            """
-                        , PP.empty
-                        , PP.words "geng protobuf --proto-path=proto --output=src proto/shapes/demo.proto"
-                            |> PP.indent
-                            |> PP.color PP.Green
-                        , PP.empty
-                        , PP.words
-                            """
-                            This writes the module Shapes.Demo to src/Shapes/Demo.geng. With --describe
-                            it prints every message, enum and field the file declares instead.
-                            """
-                        ]
-                , builder =
-                    \args flags -> Protobuf { paths = args, describe = flags.describe, protoPath = flags.protoPath, output = flags.output }
-                }
-            |> Cli.Parser.withCommand
                 { word = "make"
                 , arguments =
                     Cli.Parser.zeroOrMoreArgs moduleNameParser
@@ -408,7 +367,7 @@ parser =
                 , commonDescription =
                     Nothing
                 , summary =
-                    "The `make` command compiles Geng code into JS, HTML or a BEAM program:"
+                    "The `make` command compiles Geng code into JS, HTML, a BEAM program or a native one:"
                 , example = 
                     PP.verticalBlock
                         [ PP.words "For example:"
@@ -598,38 +557,6 @@ parser =
                             }
                 }
             |> Cli.Parser.withCommand
-                { word = "decisions"
-                , arguments =
-                    Cli.Parser.twoArgs (\old new -> { old = old, new = new }) fileParser fileParser
-                , flags =
-                    Cli.Parser.initFlags (\top -> { top = top })
-                        |> Cli.Parser.flag "top" countParser "How many functions and callees each table lists. 20 without this."
-                , commonDescription =
-                    Nothing
-                , summary =
-                    "The `decisions` command says what the compiler decided differently in two builds of a program:"
-                , example =
-                    PP.verticalBlock
-                        [ PP.words "For example:"
-                        , PP.empty
-                        , PP.words "geng decisions before.native-build after.native-build"
-                            |> PP.indent
-                            |> PP.color PP.Green
-                        , PP.empty
-                        , PP.words
-                            """
-                            Each is the directory a native build with --debug-info keeps beside the program. It lists the functions whose updates went from in place to a copy, and why, the results that are no longer fresh first, since that is where copies start; and the callees the compiler now leaves calls in more places, and why.
-                            """
-                        ]
-                , builder =
-                    \args flags ->
-                        Decisions
-                            { old = args.old
-                            , new = args.new
-                            , top = flags.top
-                            }
-                }
-            |> Cli.Parser.withCommand
                 { word = "simulate"
                 , arguments =
                     Cli.Parser.oneArg moduleNameParser
@@ -722,51 +649,6 @@ parser =
                             }
                 }
             |> Cli.Parser.withCommand
-                { word = "checks"
-                , arguments =
-                    Cli.Parser.zeroOrMoreArgs moduleNameParser
-                , flags =
-                    Cli.Parser.initFlags
-                        (\json html baseline update ->
-                            { json = json
-                            , html = html
-                            , baseline = baseline
-                            , update = update
-                            }
-                        )
-                        |> Cli.Parser.flag "json" fileParser "Write the report as JSON too, to this file."
-                        |> Cli.Parser.flag "html" fileParser "Write the report as a page too, index.html in this directory: each fallback with the source around it, and each module's source with every check marked on its line."
-                        |> Cli.Parser.flag "baseline" fileParser "Hold the program to a list of its fallbacks that can run and its checks that are open, kept in this file: one not on the list fails the command, for a CI job. A file that is not there is written."
-                        |> Cli.Parser.toggle "update" "With --baseline, write the list again from this report."
-                , commonDescription =
-                    Nothing
-                , summary =
-                    "The `checks` command reports what the compiler proves about your program, and where it falls back to a default:"
-                , example =
-                    PP.verticalBlock
-                        [ PP.words "For example:"
-                        , PP.empty
-                        , PP.words "geng checks Main"
-                            |> PP.indent
-                            |> PP.color PP.Green
-                        , PP.empty
-                        , PP.words
-                            """
-                            This builds src/Main.geng as geng make does, up to the refinement checker, and has the checker go through all of your own code: the application, and each package it takes from a path inside the same repository. For each function it says what the compiler proved (a refined condition met, a sum that cannot wrap) and each fallback (a Nothing or Err branch, a _ after Just or Ok, a withDefault's default) that it showed never runs, or that can run, with values that reach it. Checks it could not prove are listed as open. Nothing is built.
-                            At a workspace's root it goes through every member in turn, an application's Main when no module is named.
-                            """
-                        ]
-                , builder =
-                    \args flags ->
-                        Checks
-                            { entryPoints = args
-                            , json = flags.json
-                            , html = flags.html
-                            , baseline = flags.baseline
-                            , update = flags.update
-                            }
-                }
-            |> Cli.Parser.withCommand
                 { word = "test"
                 , arguments =
                     Cli.Parser.zeroOrMoreArgs patternParser
@@ -852,8 +734,179 @@ parser =
                             }
                     )
                 }
+            |> Cli.Parser.withPrefix "generate" generateCommands
             |> Cli.Parser.withPrefix "package" packageCommands
+            |> Cli.Parser.withPrefix "report" reportCommands
     }
+
+
+{-| `geng generate`: what writes files from a schema or from the code
+(geng-lang Dnene148). -}
+generateCommands : Cli.Parser.GroupParser Command
+generateCommands =
+    Cli.Parser.defineGroup
+        |> Cli.Parser.withCommand
+            { word = "docs"
+            , arguments =
+                Cli.Parser.noArgs
+            , flags =
+                Cli.Parser.initFlags 
+                    (\output report ->
+                        { output = output
+                        , report = report
+                        }
+                    )
+                    |> Cli.Parser.flag "output" docsOutputParser "Specify the name of the resulting JSON file. For example --output=assets/docs.json to generate the JSON at assets/docs.json. You can also use --output=/dev/stdout to output the JSON to the terminal, or --output=/dev/null to verify that generating the documentation would work."
+                    |> Cli.Parser.flag "report" reportParser "You can say --report=json to get error messages as JSON. This is only really useful if you are an editor plugin. Humans should avoid it!"
+            , commonDescription =
+                Nothing
+            , summary =
+                "The `generate docs` command collects all documentation for a package in a JSON file:"
+            , example = 
+                PP.verticalBlock
+                    [ PP.words "For example:"
+                    , PP.empty
+                    , PP.words "geng generate docs"
+                        |> PP.indent
+                        |> PP.color PP.Green
+                    , PP.empty
+                    , PP.words
+                        """
+                        This collects all documentation for the current package and writes it to a
+                        docs.json file, if possible. It works in a package; an application has no
+                        docs.json. It refuses a package whose documentation has a gap: an exposed
+                        name left out of its module's @docs lines, an instance with no doc comment,
+                        or an abstract type that derives Ord without saying what order that is.
+                        """
+                    ]
+            , builder =
+                \_args flags -> Docs flags
+            }
+        |> Cli.Parser.withCommand
+            { word = "protobuf"
+            , arguments =
+                Cli.Parser.zeroOrMoreArgs Cli.Parser.pathParser
+            , flags =
+                Cli.Parser.initFlags
+                    (\describe protoPath output ->
+                        { describe = describe
+                        , protoPath = protoPath
+                        , output = output
+                        }
+                    )
+                    |> Cli.Parser.toggle "describe" "Print what each file declares, with every type name resolved, one declaration a line, and generate nothing."
+                    |> Cli.Parser.flag "proto-path" Cli.Parser.pathParser "The directory each file's module name is taken from, as protoc's --proto_path is: schema/geng/core/v7.proto below schema is the module Geng.Core.V7. The current directory when it is not given."
+                    |> Cli.Parser.flag "output" Cli.Parser.pathParser "The directory to write the modules into, each at the path its module name gives it."
+            , commonDescription = Nothing
+            , summary =
+                "The `generate protobuf` command writes Geng modules from proto3 files:"
+            , example =
+                PP.verticalBlock
+                    [ PP.words
+                        """
+                        Reads each .proto file and refuses what proto3 refuses, and what this
+                        compiler does not read yet (proto2, editions, imports, services), with the
+                        line and column of each. Then it writes one Geng module per file, with a
+                        type, a decoder and an encoder for every message and enum.
+                        """
+                    , PP.empty
+                    , PP.words "geng generate protobuf --proto-path=proto --output=src proto/shapes/demo.proto"
+                        |> PP.indent
+                        |> PP.color PP.Green
+                    , PP.empty
+                    , PP.words
+                        """
+                        This writes the module Shapes.Demo to src/Shapes/Demo.geng. With --describe
+                        it prints every message, enum and field the file declares instead.
+                        """
+                    ]
+            , builder =
+                \args flags -> Protobuf { paths = args, describe = flags.describe, protoPath = flags.protoPath, output = flags.output }
+            }
+
+
+{-| `geng report`: what the compiler concluded about a program, read
+without running it (geng-lang Dnene148). -}
+reportCommands : Cli.Parser.GroupParser Command
+reportCommands =
+    Cli.Parser.defineGroup
+        |> Cli.Parser.withCommand
+            { word = "proofs"
+            , arguments =
+                Cli.Parser.zeroOrMoreArgs moduleNameParser
+            , flags =
+                Cli.Parser.initFlags
+                    (\json html baseline update ->
+                        { json = json
+                        , html = html
+                        , baseline = baseline
+                        , update = update
+                        }
+                    )
+                    |> Cli.Parser.flag "json" fileParser "Write the report as JSON too, to this file."
+                    |> Cli.Parser.flag "html" fileParser "Write the report as a page too, index.html in this directory: each fallback with the source around it, and each module's source with every check marked on its line."
+                    |> Cli.Parser.flag "baseline" fileParser "Hold the program to a list of its fallbacks that can run and its checks that are open, kept in this file: one not on the list fails the command, for a CI job. A file that is not there is written."
+                    |> Cli.Parser.toggle "update" "With --baseline, write the list again from this report."
+            , commonDescription =
+                Nothing
+            , summary =
+                "The `report proofs` command reports what the compiler proves about your program, and where it falls back to a default:"
+            , example =
+                PP.verticalBlock
+                    [ PP.words "For example:"
+                    , PP.empty
+                    , PP.words "geng report proofs Main"
+                        |> PP.indent
+                        |> PP.color PP.Green
+                    , PP.empty
+                    , PP.words
+                        """
+                        This builds src/Main.geng as geng make does, up to the refinement checker, and has the checker go through all of your own code: the application, and each package it takes from a path inside the same repository. For each function it says what the compiler proved (a refined condition met, a sum that cannot wrap) and each fallback (a Nothing or Err branch, a _ after Just or Ok, a withDefault's default) that it showed never runs, or that can run, with values that reach it. Checks it could not prove are listed as open. Nothing is built.
+                        At a workspace's root it goes through every member in turn, an application's Main when no module is named.
+                        """
+                    ]
+            , builder =
+                \args flags ->
+                    Checks
+                        { entryPoints = args
+                        , json = flags.json
+                        , html = flags.html
+                        , baseline = flags.baseline
+                        , update = flags.update
+                        }
+            }
+        |> Cli.Parser.withCommand
+            { word = "decisions"
+            , arguments =
+                Cli.Parser.twoArgs (\old new -> { old = old, new = new }) fileParser fileParser
+            , flags =
+                Cli.Parser.initFlags (\top -> { top = top })
+                    |> Cli.Parser.flag "top" countParser "How many functions and callees each table lists. 20 without this."
+            , commonDescription =
+                Nothing
+            , summary =
+                "The `report decisions` command says what the compiler decided differently in two builds of a program:"
+            , example =
+                PP.verticalBlock
+                    [ PP.words "For example:"
+                    , PP.empty
+                    , PP.words "geng report decisions before.native-build after.native-build"
+                        |> PP.indent
+                        |> PP.color PP.Green
+                    , PP.empty
+                    , PP.words
+                        """
+                        Each is the directory a native build with --debug-info keeps beside the program. It lists the functions whose updates went from in place to a copy, and why, the results that are no longer fresh first, since that is where copies start; and the callees the compiler now leaves calls in more places, and why.
+                        """
+                    ]
+            , builder =
+                \args flags ->
+                    Decisions
+                        { old = args.old
+                        , new = args.new
+                        , top = flags.top
+                        }
+            }
 
 
 packageCommands : Cli.Parser.GroupParser Command
@@ -996,47 +1049,12 @@ packageCommands =
                     , PP.empty
                     , PP.words
                         """
-                        Once this command passes, geng package docs writes the package's
+                        Once this command passes, geng generate docs writes the package's
                         documentation, and geng doc reads it.
                         """
                     ]
             , builder =
                 \_args _flags -> PackageValidate
-            }
-        |> Cli.Parser.withCommand
-            { word = "docs"
-            , arguments =
-                Cli.Parser.noArgs
-            , flags =
-                Cli.Parser.initFlags 
-                    (\output report ->
-                        { output = output
-                        , report = report
-                        }
-                    )
-                    |> Cli.Parser.flag "output" docsOutputParser "Specify the name of the resulting JSON file. For example --output=assets/docs.json to generate the JSON at assets/docs.json. You can also use --output=/dev/stdout to output the JSON to the terminal, or --output=/dev/null to verify that generating the documentation would work."
-                    |> Cli.Parser.flag "report" reportParser "You can say --report=json to get error messages as JSON. This is only really useful if you are an editor plugin. Humans should avoid it!"
-            , commonDescription =
-                Nothing
-            , summary =
-                "The `docs` command collects all documentation for a package in a JSON file:"
-            , example = 
-                PP.verticalBlock
-                    [ PP.words "For example:"
-                    , PP.words "geng package docs"
-                        |> PP.indent
-                        |> PP.color PP.Green
-                    , PP.words
-                        """
-                        This collects all documentation for the current package and writes it to a
-                        docs.json file, if possible. It refuses a package whose documentation has a
-                        gap: an exposed name left out of its module's @docs lines, an instance with
-                        no doc comment, or an abstract type that derives Ord without saying what
-                        order that is.
-                        """
-                    ]
-            , builder =
-                \_args flags -> Docs flags
             }
         |> Cli.Parser.withCommand
             { word = "bump"

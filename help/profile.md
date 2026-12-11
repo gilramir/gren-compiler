@@ -147,11 +147,11 @@ read. `--top 40` lists more of each table.
 ## What two builds decided differently
 
 When a change makes a program slower and the profile shows only where the
-time went (`memmove`, say), `geng decisions` says what the compiler did
+time went (`memmove`, say), `geng report decisions` says what the compiler did
 differently:
 
 ```
-geng decisions before.native-build after.native-build
+geng report decisions before.native-build after.native-build
 ```
 
 Each is the directory a native build with `--debug-info` keeps beside the
