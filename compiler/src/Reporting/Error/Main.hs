@@ -99,5 +99,5 @@ toReport localizer source err =
             D.reflow $
               "A C, Go or Python program loads it and calls the values this module exposes,\
               \ each by its name, and nothing runs a `main`. Expose the functions to call and\
-              \ remove `main`, or build a program with runtime = \"os\" (m3-embed.md D619)."
+              \ remove `main`, or build a program with runtime = \"os\"."
           )

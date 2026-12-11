@@ -168,7 +168,7 @@ changesToChunk localizer (name, changes@(ModuleChanges unions aliases values bin
               [ changesToDoc "Added" unionAdd aliasAdd valueAdd binopAdd,
                 changesToDoc "Removed" unionRemove aliasRemove valueRemove binopRemove,
                 changesToDoc "Changed" unionChange aliasChange valueChange binopChange,
-                targetsDoc "No longer builds for" "A program that uses this module and is built for one of these is now refused (geng-doc.md Dgmk49)." lost,
+                targetsDoc "No longer builds for" "A program that uses this module and is built for one of these is now refused." lost,
                 targetsDoc "Now builds for" "A program that uses this module can now be built for these too." gained
               ]
 

@@ -491,7 +491,7 @@ toReport source err =
           ( D.reflow $
               "`" ++ Name.toChars name ++ "` is a refined type alias, and " ++ placeText place ++ ":",
             D.reflow $
-              "A refined alias goes where a signature names a value, an argument or the result of a value's signature, top-level or in a `let`, or a field of a record there or of a type alias's record, as the whole argument of a variant, or as the element of an `Array`, an `Array.Builder` or a `Set`, the payload of a `Maybe` or a `Result`'s `Ok`, or the key or value of a `Dict` there, since its predicate is about that value (D869, Dnene14, Dnene17, Dnene21, Dgmk25, Dgmk29, Dgmk35)."
+              "A refined alias goes where a signature names a value, an argument or the result of a value's signature, top-level or in a `let`, or a field of a record there or of a type alias's record, as the whole argument of a variant, or as the element of an `Array`, an `Array.Builder` or a `Set`, the payload of a `Maybe` or a `Result`'s `Ok`, or the key or value of a `Dict` there, since its predicate is about that value."
           )
     FieldRefinementMisplaced region place ->
       Report.Report "MISPLACED REFINEMENT" region [] $
@@ -502,7 +502,7 @@ toReport source err =
           ( D.reflow $
               "This record has a refinement on a field, and " ++ placeText place ++ ":",
             D.reflow $
-              "A record with refined fields goes where a refined alias may go: a type alias's body or a field of its record, an argument or the result of a value's signature, top-level or in a `let`, or the whole argument of a variant, since its predicate is about that value (D869, Dnene15, Dnene17, Dnene21)."
+              "A record with refined fields goes where a refined alias may go: a type alias's body or a field of its record, an argument or the result of a value's signature, top-level or in a `let`, or the whole argument of a variant, since its predicate is about that value."
           )
     FieldRefinementExtensible region ->
       Report.Report "MISPLACED REFINEMENT" region [] $
@@ -512,7 +512,7 @@ toReport source err =
           Nothing
           ( D.reflow "This extensible record has a refinement on a field:",
             D.reflow
-              "A refined field goes in a closed record, `{ items : Array Int, index : Int where index < Array.length items }`; an extensible one waits until programs show it is wanted (Dnene15)."
+              "A refined field goes in a closed record, `{ items : Array Int, index : Int where index < Array.length items }`; an extensible one waits until programs show it is wanted."
           )
     FieldRefinementUnknown region name fields ->
       Report.Report "UNKNOWN NAME IN REFINEMENT" region [] $
@@ -525,7 +525,7 @@ toReport source err =
             D.reflow $
               "A field's predicate names the record's fields, "
                 ++ commaList (map (\f -> "`" ++ Name.toChars f ++ "`") fields)
-                ++ ", and measures of them; one that reads an argument goes on the whole record, `(r : { ... } where r.index < n)` (Dnene15)."
+                ++ ", and measures of them; one that reads an argument goes on the whole record, `(r : { ... } where r.index < n)`."
           )
     TakenMisplaced region place ->
       Report.Report "MISPLACED TAKEN" region [] $
@@ -1673,7 +1673,7 @@ toReport source err =
               \ and put the constraint on the Geng function around it, as in\
               \ `call : Inbound reply => Server req reply -> req -> Task x reply`, whose body\
               \ applies `inbound` to the handle. The check is then made at the type each\
-              \ caller asks for (D419, D421, D422)."
+              \ caller asks for."
           )
     ExternErlangFunction region function ->
       Report.Report "EXTERN FUNCTION NAME" region [] $
@@ -2278,10 +2278,10 @@ placeText place =
 placeHint :: RefinementPlace -> String
 placeHint place =
   case place of
-    InAlias -> "and a type alias is refined only as the whole of its body, `type alias Nat = (n : Int where 0 <= n)` (D867)."
-    InRecordField -> "and a record's field is refined by a predicate after its type, `index : Int where 0 <= index` (Dnene15)."
-    InAnnotation -> "and a refined expression annotation waits until programs show it is wanted (D816)."
-    InTypeArgument -> "where it names a value the function takes or gives; an argument of a type is no such value, but for an `Array`'s, an `Array.Builder`'s or a `Set`'s element, a `Maybe`'s payload, a `Result`'s `Ok` or a `Dict`'s key or value at a signature's argument or result, `Array (c : Int where 0 <= c)`, or at a field of a record alias with no parameters (Dgmk28, Dgmk29, Dgmk35)."
+    InAlias -> "and a type alias is refined only as the whole of its body, `type alias Nat = (n : Int where 0 <= n)`."
+    InRecordField -> "and a record's field is refined by a predicate after its type, `index : Int where 0 <= index`."
+    InAnnotation -> "and a refined expression annotation waits until programs show it is wanted."
+    InTypeArgument -> "where it names a value the function takes or gives; an argument of a type is no such value, but for an `Array`'s, an `Array.Builder`'s or a `Set`'s element, a `Maybe`'s payload, a `Result`'s `Ok` or a `Dict`'s key or value at a signature's argument or result, `Array (c : Int where 0 <= c)`, or at a field of a record alias with no parameters."
     _ -> "and this is not one."
 
 commaList :: [String] -> String
