@@ -1722,7 +1722,7 @@ prettifyError error =
                         )
                     , PP.empty
                     , PP.words
-                        "A package declares the most general runtime it works on, and a project can use it when the project's runtime is that one or below it: any is above browser, node, beam, os and host, and os is above linux, darwin and windows (D24)."
+                        "A package declares the most general runtime it works on, and a project can use it when the project's runtime is that one or below it: any is above browser, node, beam, os and host, and os is above linux, darwin and windows."
                     ]
                 )
 
@@ -1798,7 +1798,7 @@ prettifyError error =
                         ++ Runtime.builtNames
                         ++ ", so it cannot build it as the project. It can still be a dependency of a project whose runtime is "
                         ++ Runtime.toString runtime
-                        ++ " or below it, once a compiler builds for one (D319)."
+                        ++ " or below it, once a compiler builds for one."
                     )
                 )
 
