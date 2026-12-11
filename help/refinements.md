@@ -244,8 +244,9 @@ What is inside a `Just` is said by refining the payload,
 `Maybe.map`'s or `andThen`'s callback made is the default or what the
 callback made. A `Result`'s `Ok` is refined the same way,
 `Result String (d : Int where 0 <= d && d < 10)`, and read through
-`Result.map`, `andThen`, `withDefault`, `toMaybe`, `fromMaybe` and
-`mapError`; its error is not refined.
+`Result.map`, `andThen`, `withDefault`, `withDefaultLazy`, `toMaybe`,
+`fromMaybe`, `mapError` and `onError`; its error is not refined. A `Maybe`'s
+`withDefaultLazy` is read as its `withDefault` is.
 
 ### Refined type aliases
 
@@ -458,8 +459,10 @@ An array's elements may be refined: `Array (x : Int where 0 <= x && x <
 signature's arguments and result and at a record alias's field. What each
 element is, is known wherever one is read and asked wherever an array is
 given, a table saying what `core`'s array functions do with elements
-(`set`, `pushLast`, a literal, what the callback of `map`, `initialize`,
-`update`, `mapAndKeepJust` or `mapAndFlatten` makes). What `reverse`,
+(`set`, `pushLast`, a literal, `flatten`, what the callback of `map`,
+`initialize`, `update`, `mapAndKeepJust` or `mapAndFlatten` makes, and the
+payloads of `first`, `minimum`, `maximum`, `popFirst` and `popLast`). An
+empty array, `Set` or `Dict` meets any refinement of its elements. What `reverse`,
 `keepIf`, `slice` and the other functions that keep some of an array's
 elements return is known to hold only the original's, so an element read
 out of it is `Array.member` of the original. A lambda given to `core`'s
@@ -487,6 +490,10 @@ whose other fields are refined are read the same way. A record alias's
 field's element may also be written as a refined alias, `cells : Array
 Byte` for `type alias Byte = (b : Int where 0 <= b && b < 256)`, and means
 what `cells : Array (b : Int where 0 <= b && b < 256)` does.
+
+An element that is a record may be refined by its fields, `Array (r : Point
+where 0 <= r.x)`: a record read out is known to meet it, and an array given
+where it is asked, written out or not, is asked to.
 
 An element that is itself a container may be refined by its own measure,
 `Array (q : Array Int where Array.length q == 64)`: a table of 64 read out
