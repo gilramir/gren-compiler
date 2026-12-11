@@ -932,7 +932,11 @@ The checker reads what it can see, and each `+` once. `min`, `max` and
 `clamp` on `Int` are understood, and so is a value chosen by an `if`:
 `let mid = if width < len - lo then lo + width else len` is known to be one
 of the two, and a record or an array chosen by one, field by field. A
-`when` over more cases does not merge `Int`s. A `Bool` is followed too:
+`when` is read the same way up to 32 branches: `x = when c is Red -> 1;
+Green -> 2; Blue -> 3` is known to be 1 when `c` is `Red`, and so on. Past
+32, as in a lookup table, an `Int` or an array's length and elements are
+known to be one of the branches', but not which branch gives which, and a
+record or a custom type chosen by one is not known. A `Bool` is followed too:
 `if wrap && x < cols - 1` knows `x < cols - 1` inside, whatever `wrap` is.
 `f <| x` and `x |> f` are the call `f x`.
 
