@@ -189,7 +189,10 @@ makeOne config handOver projectOutline =
     in
     Task.await made <| \_ ->
     Task.await findSources <| \sources ->
-    Task.await (fromResult (testModules sources)) <| \modules ->
+    -- `findSourceFiles` returns a module's externs too (`Ext/Sound.js`), which
+    -- the build needs and which have no Geng header to read (releasing.md
+    -- §RL17.9).
+    Task.await (fromResult (testModules (Array.keepIf (\source -> source.path.extension == "geng") sources))) <| \modules ->
         let
             generated =
                 projectOutline.projectPath
