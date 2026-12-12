@@ -111,6 +111,18 @@ them. A package with no such table is compiled with the program, as before.
 search path is the environment's (`PKG_CONFIG_PATH`). A module it does not
 know is a report naming the package and the module.
 
+**A package may be C++** (geng-lang `ffi.md` F9, Dgmk70). Its `src/Ext/*.cpp`,
+`*.cc` and `*.cxx` are compiled by `GENG_CXX`, else `clang++` (or
+`x86_64-w64-mingw32-clang++` for Windows), each to an object of its own, with
+the C's flags but `-std=c++17` for `-std=c11`, then `GENG_CXXFLAGS`; the C is
+compiled by the C compiler, each file to an object, and the objects linked by
+the C++ compiler, so that the C++ runtime is linked as it links it. A library
+with C++ exports `<name>_*` alone, by a version script. A
+`[native]` table's `include-directories`, `library-directories`, `c-flags`,
+`cxx-flags` and `link-flags` reach that package's C and C++ and the link
+(`Compiler.Outline.NativeFlags`), and such a package is compiled apart, as one
+with `pkg-config` modules is.
+
 -}
 
 import Bytes
@@ -155,7 +167,9 @@ type alias Plan =
 
 type alias Toolchain =
     { cc : String
+    , cxx : String
     , flags : Array String
+    , cxxFlags : Array String
     , linkFlags : Array String
     , pkgConfig : String
     , profdata : String
@@ -173,13 +187,15 @@ type Profile
     | Use Path
 
 
-{-| A package whose `[native]` table names `pkg-config` modules (D890): its
-name, which a report gives, its root and the modules. -}
+{-| A package with a `[native]` table (D890, Dnene36, Dgmk70): its name,
+which a report gives, its root, its `pkg-config` modules, its system
+libraries and its flags. -}
 type alias Linked =
     { name : String
     , root : Path
     , modules : Array String
     , libraries : Array String
+    , flags : Outline.NativeFlags
     }
 
 
@@ -287,8 +303,10 @@ sourceMaps toString project =
 
 
 {-| `GENG_CC`, else `clang`, or `x86_64-w64-mingw32-clang` for a build for
-Windows, which is a cross-compile; `GENG_CFLAGS` and `GENG_LDFLAGS`, split on
-spaces; and `GENG_PKG_CONFIG`, else `pkg-config` (D890). -}
+Windows, which is a cross-compile; `GENG_CXX` likewise, `clang++` or
+`x86_64-w64-mingw32-clang++` (Dgmk70); `GENG_CFLAGS`, `GENG_CXXFLAGS` and
+`GENG_LDFLAGS`, split on spaces; and `GENG_PKG_CONFIG`, else `pkg-config`
+(D890). -}
 toolchain : Runtime.Runtime -> Dict String String -> Toolchain
 toolchain platform envVars =
     let
@@ -299,9 +317,11 @@ toolchain platform envVars =
                 |> Array.keepIf (\flag -> flag /= "")
     in
     { cc = Maybe.withDefault (defaultCc platform) (Dict.get "GENG_CC" envVars)
+    , cxx = Maybe.withDefault (defaultCc platform ++ "++") (Dict.get "GENG_CXX" envVars)
     , pkgConfig = Maybe.withDefault "pkg-config" (Dict.get "GENG_PKG_CONFIG" envVars)
     , profdata = Maybe.withDefault "llvm-profdata" (Dict.get "GENG_LLVM_PROFDATA" envVars)
     , flags = words "GENG_CFLAGS"
+    , cxxFlags = words "GENG_CXXFLAGS"
     , linkFlags = words "GENG_LDFLAGS"
     , includes = []
     }
@@ -959,7 +979,7 @@ write fs directory files =
 
 
 {-| Every `src/Ext/*.c` a package of this build has (`ffi.md` F1), and its
-`src/Ext/<platform>/*.c` (D1078), each once. -}
+`src/Ext/<platform>/*.c` (D1078), each once, with its C++ (Dgmk70). -}
 externSources : Config -> Task Report (Array Path)
 externSources config =
     config.packages
@@ -1001,7 +1021,8 @@ externIncludes config =
 
 
 {-| A package's `src/Ext/*.c` and then its `src/Ext/<platform>/*.c`, each
-sorted, or none where there is no such directory. -}
+sorted, or none where there is no such directory, with its C++ among them
+(`*.cpp`, `*.cc`, `*.cxx`, Dgmk70). -}
 extFiles : Config -> Path -> Task Report (Array Path)
 extFiles config root =
     let
@@ -1023,20 +1044,35 @@ cFiles config directory =
             (\entries ->
                 entries
                     |> Array.map (\entry -> Path.filenameWithExtension entry.path)
-                    |> Array.keepIf (String.endsWith ".c")
+                    |> Array.keepIf (\name -> String.endsWith ".c" name || isCxxName name)
                     |> Array.sort
                     |> Array.map (\name -> Path.append (Path.fromPosixString name) directory)
             )
         |> Task.onError (\_ -> Task.succeed [])
 
 
+{-| Whether a file is C++ by its name (Dgmk70). -}
+isCxxName : String -> Bool
+isCxxName name =
+    String.endsWith ".cpp" name || String.endsWith ".cc" name || String.endsWith ".cxx" name
+
+
+isCxx : Path -> Bool
+isCxx path =
+    isCxxName (Path.filenameWithExtension path)
+
+
 {-| What a build's C is, once D890's packages are compiled apart: the C still
 compiled with the program, the objects those packages made, and their modules'
-`--libs`, in the order the packages came. -}
+`--libs`, in the order the packages came; the link flags of their `[native]`
+tables (Dgmk70); and whether any object is C++, which has the program linked
+by the C++ compiler. -}
 type alias Compiled =
     { sources : Array Path
     , objects : Array String
     , libraries : Array String
+    , linkFlags : Array String
+    , cxx : Bool
     }
 
 
@@ -1076,7 +1112,14 @@ checkRows config thePlan externs =
             (\index file ->
                 let
                     name =
-                        "geng_row_check_" ++ String.fromInt index ++ ".c"
+                        "geng_row_check_"
+                            ++ String.fromInt index
+                            ++ (if isCxx file then
+                                    ".cpp"
+
+                                else
+                                    ".c"
+                               )
 
                     wrapper =
                         Path.append (Path.fromPosixString name) thePlan.work
@@ -1104,52 +1147,123 @@ compileApart config thePlan flags externs checked =
         through file =
             Dict.get (config.toString file) checked
                 |> Maybe.withDefault file
+
+        under root dir =
+            config.toString (Path.prepend root dir)
+
+        object prefix file =
+            config.toString
+                (Path.append
+                    (Path.fromPosixString (prefix ++ "-" ++ Path.filenameWithExtension file ++ ".o"))
+                    thePlan.work
+                )
+
+        -- a file by its language: C by the C compiler with the C's flags,
+        -- C++ by the C++ compiler with them as C++ takes them (Dgmk70)
+        compileOne prefix own file =
+            let
+                out =
+                    object prefix file
+            in
+            if isCxx file then
+                cxx config ([ "-c" ] ++ cxxFlagsOf config flags ++ own.cxx ++ [ "-o", out, config.toString (through file) ])
+                    |> Task.map (\_ -> out)
+
+            else
+                cc config ([ "-c" ] ++ flags ++ own.c ++ [ "-o", out, config.toString (through file) ])
+                    |> Task.map (\_ -> out)
+
+        asked linked kind =
+            if Array.isEmpty linked.modules then
+                Task.succeed []
+
+            else
+                pkgConfig config linked kind
     in
     config.linked
-        |> Array.keepIf (\linked -> not (Array.isEmpty linked.modules))
+        |> Array.keepIf (\linked -> not (Array.isEmpty linked.modules) || linked.flags /= Outline.noNativeFlags)
         |> Array.indexedMap
             (\index linked ->
-                pkgConfig config linked "--cflags"
+                asked linked "--cflags"
                     |> Task.andThen
                         (\cflags ->
-                            pkgConfig config linked "--libs"
+                            asked linked "--libs"
                                 |> Task.andThen
                                     (\libs ->
                                         extFiles config linked.root
                                             |> Task.andThen
                                                 (\files ->
+                                                    let
+                                                        includes =
+                                                            Array.mapAndFlatten (\dir -> [ "-I", under linked.root dir ]) linked.flags.includeDirectories
+
+                                                        own =
+                                                            { c = cflags ++ includes ++ linked.flags.cFlags
+                                                            , cxx = cflags ++ includes ++ linked.flags.cxxFlags
+                                                            }
+                                                    in
                                                     files
-                                                        |> Array.map
-                                                            (\file ->
-                                                                let
-                                                                    object =
-                                                                        config.toString
-                                                                            (Path.append
-                                                                                (Path.fromPosixString ("linked-" ++ String.fromInt index ++ "-" ++ String.dropLast 2 (Path.filenameWithExtension file) ++ ".o"))
-                                                                                thePlan.work
-                                                                            )
-                                                                in
-                                                                cc config ([ "-c" ] ++ flags ++ cflags ++ [ "-o", object, config.toString (through file) ])
-                                                                    |> Task.map (\_ -> object)
-                                                            )
+                                                        |> Array.map (compileOne ("linked-" ++ String.fromInt index) own)
                                                         |> Task.sequence
-                                                        |> Task.map (\objects -> { files = files, objects = objects, libs = libs })
+                                                        |> Task.map
+                                                            (\objects ->
+                                                                { files = files
+                                                                , objects = objects
+                                                                , libs = libs
+                                                                , linkFlags =
+                                                                    Array.map (\dir -> "-L" ++ under linked.root dir) linked.flags.libraryDirectories
+                                                                        ++ linked.flags.linkFlags
+                                                                }
+                                                            )
                                                 )
                                     )
                         )
             )
         |> Task.sequence
-        |> Task.map
+        |> Task.andThen
             (\done ->
                 let
                     apart =
                         Array.mapAndFlatten .files done
+
+                    rest =
+                        Array.keepIf (\file -> not (Array.member file apart)) externs
+
+                    -- C++ of a package with no [native] table: an object
+                    -- of its own all the same, since the program's command
+                    -- compiles C (Dgmk70)
+                    restCxx =
+                        Array.keepIf isCxx rest
                 in
-                { sources = Array.keepIf (\file -> not (Array.member file apart)) externs |> Array.map through
-                , objects = Array.mapAndFlatten .objects done
-                , libraries = Array.mapAndFlatten .libs done
-                }
+                restCxx
+                    |> Array.indexedMap (\index file -> compileOne ("cxx-" ++ String.fromInt index) { c = [], cxx = [] } file)
+                    |> Task.sequence
+                    |> Task.map
+                        (\cxxObjects ->
+                            { sources = Array.keepIf (\file -> not (isCxx file)) rest |> Array.map through
+                            , objects = Array.mapAndFlatten .objects done ++ cxxObjects
+                            , libraries = Array.mapAndFlatten .libs done
+                            , linkFlags = Array.mapAndFlatten .linkFlags done
+                            , cxx = Array.any isCxx externs
+                            }
+                        )
             )
+
+
+{-| The C's flags as the C++ compiler takes them (Dgmk70): C++17 for C11,
+then `GENG_CXXFLAGS`. -}
+cxxFlagsOf : Config -> Array String -> Array String
+cxxFlagsOf config flags =
+    Array.map
+        (\flag ->
+            if flag == "-std=c11" then
+                "-std=c++17"
+
+            else
+                flag
+        )
+        flags
+        ++ config.tools.cxxFlags
 
 
 {-| `pkg-config` asked for one kind of flag for a package's modules, split on
@@ -1277,16 +1391,19 @@ compile config thePlan compiled =
         boehm file =
             config.toString (Path.append (Path.fromPosixString file) (boehmDirectory thePlan))
 
-        args =
-            executableFlags config thePlan
-                ++ [ "-o", config.toString thePlan.exe ]
-                ++ [ in_ "program.c", in_ "geng.c", in_ "geng_rt.c", in_ (platformName config.platform ++ "/geng_sys.c"), boehm "gc.o" ]
-                ++ Array.map config.toString compiled.sources
-                ++ compiled.objects
-                ++ compiled.libraries
-                ++ systemLibraries config
-                ++ config.tools.linkFlags
-                ++ (if config.platform == Runtime.Windows then
+        theSteps =
+            steps config
+                thePlan
+                compiled
+                (executableFlags config thePlan)
+                ([ in_ "program.c", in_ "geng.c", in_ "geng_rt.c", in_ (platformName config.platform ++ "/geng_sys.c") ] ++ Array.map config.toString compiled.sources)
+                ([ boehm "gc.o" ]
+                    ++ compiled.objects
+                    ++ compiled.libraries
+                    ++ compiled.linkFlags
+                    ++ systemLibraries config
+                    ++ config.tools.linkFlags
+                    ++ (if config.platform == Runtime.Windows then
                         -- ws2_32: os's connections (geng-lang Dnene41)
                         [ "-static", "-lws2_32", "-lm" ]
                             ++ (if config.subsystem == "gui" then
@@ -1301,10 +1418,69 @@ compile config thePlan compiled =
                         -- RHEL8's 2.28 keeps it in libdl (puritty
                         -- docs/rhel8-etx.md RE4)
                         [ "-lpthread", "-ldl", "-lm" ]
-                   )
+                       )
+                )
     in
-    keepCommand config thePlan args
-        |> Task.andThen (\_ -> cc config args)
+    keepCommand config thePlan theSteps
+        |> Task.andThen (\_ -> runSteps config theSteps)
+
+
+{-| One run of a compiler: the C one or the C++ one (Dgmk70). -}
+type alias Step =
+    { cxx : Bool
+    , args : Array String
+    }
+
+
+{-| The program's C compiled and linked, with `flags`, `sources` and then
+`after`, the objects and libraries: by the C compiler in one command, as
+since §NA25; or, where a package has C++ (Dgmk70), each C source compiled
+to an object by the C compiler, with the flags less the link's own, and the
+objects linked by the C++ compiler, so that its runtime is linked as it
+links it. The C is not handed to the C++ compiler, whose C may be another
+compiler's (mingw's g++ beside clang) and which reads `-x c` as g++ and
+clang++ do not agree on. -}
+steps : Config -> Plan -> Compiled -> Array String -> Array String -> Array String -> Array Step
+steps config thePlan compiled flags sources after =
+    let
+        exe =
+            [ "-o", config.toString thePlan.exe ]
+    in
+    if compiled.cxx then
+        let
+            objectOf index source =
+                config.toString
+                    (Path.append
+                        (Path.fromPosixString ("program-" ++ String.fromInt index ++ "-" ++ Path.filenameWithExtension (Path.fromPosixString source) ++ ".o"))
+                        thePlan.work
+                    )
+
+            objects =
+                Array.indexedMap objectOf sources
+        in
+        Array.indexedMap (\index source -> { cxx = False, args = [ "-c" ] ++ Array.keepIf (\flag -> not (linkOnly flag)) flags ++ [ "-o", objectOf index source, source ] }) sources
+            |> Array.pushLast { cxx = True, args = cxxFlagsOf config flags ++ exe ++ objects ++ after }
+
+    else
+        [ { cxx = False, args = flags ++ exe ++ sources ++ after } ]
+
+
+runSteps : Config -> Array Step -> Task Report {}
+runSteps config theSteps =
+    Array.foldl
+        (\step acc ->
+            acc
+                |> Task.andThen
+                    (\_ ->
+                        if step.cxx then
+                            cxx config step.args
+
+                        else
+                            cc config step.args
+                    )
+        )
+        (Task.succeed {})
+        theSteps
 
 
 {-| Each `[native]` table's system libraries (Dnene36), `-l` each, in the
@@ -1326,44 +1502,82 @@ build put it, with any FLAGs after the build's own, from wherever the
 directory is, so that a copy of it edited by hand or by a script is compiled
 as the build compiled it. A path in the build directory is written as one in
 the directory the script is in. -}
-keepCommand : Config -> Plan -> Array String -> Task Report {}
-keepCommand config thePlan args =
+keepCommand : Config -> Plan -> Array Step -> Task Report {}
+keepCommand config thePlan theSteps =
     if config.debugInfo then
         let
             work =
                 config.toString thePlan.work
 
-            quote s =
-                "'" ++ String.replace "'" "'\\''" s ++ "'"
+            quote str =
+                "'" ++ String.replace "'" "'\\''" str ++ "'"
 
-            inWork s =
-                String.split work s
+            inWork str =
+                String.split work str
                     |> Array.map quote
                     |> String.join "\"$D\""
 
-            step arg acc =
-                if acc.output then
-                    { output = False, words = Array.pushLast "\"$OUT\"" acc.words }
+            -- the output of the last step, the link, is OUT; a compile's
+            -- object stays where the build put it
+            words last args =
+                (Array.foldl
+                    (\arg acc ->
+                        if acc.output && last then
+                            { output = False, words = Array.pushLast "\"$OUT\"" acc.words }
 
-                else
-                    { output = arg == "-o", words = Array.pushLast (inWork arg) acc.words }
+                        else
+                            { output = arg == "-o", words = Array.pushLast (inWork arg) acc.words }
+                    )
+                    { output = False, words = [] }
+                    args
+                ).words
 
-            words =
-                (Array.foldl step { output = False, words = [] } args).words
+            count =
+                Array.length theSteps
+
+            line index step =
+                let
+                    last =
+                        index == count - 1
+
+                    tool =
+                        if step.cxx then
+                            config.tools.cxx
+
+                        else
+                            config.tools.cc
+                in
+                (if last then
+                    "NIX_HARDENING_ENABLE= exec "
+
+                 else
+                    "NIX_HARDENING_ENABLE= "
+                )
+                    ++ quote tool
+                    ++ " "
+                    ++ String.join " " (words last step.args)
+                    ++ (if last then
+                            " \"$@\""
+
+                        else
+                            " \"$@\" || exit 1"
+                       )
 
             script =
                 String.join "\n"
-                    [ "#!/bin/sh"
-                    , "# The C compiler's command for this build, as geng make ran it: `sh compile.sh"
-                    , "# [OUTPUT [FLAG...]]` compiles this directory's C again, into OUTPUT or where"
-                    , "# the build put it, with any FLAGs after the build's own (geng-lang"
-                    , "# m4-profile.md D1002)."
-                    , "D=$(cd \"$(dirname \"$0\")\" && pwd)"
-                    , "OUT=${1:-" ++ quote (config.toString thePlan.exe) ++ "}"
-                    , "[ $# -gt 0 ] && shift"
-                    , "NIX_HARDENING_ENABLE= exec " ++ quote config.tools.cc ++ " " ++ String.join " " words ++ " \"$@\""
-                    , ""
-                    ]
+                    ([ "#!/bin/sh"
+                     , "# The C compiler's command for this build, as geng make ran it: `sh compile.sh"
+                     , "# [OUTPUT [FLAG...]]` compiles this directory's C again, into OUTPUT or where"
+                     , "# the build put it, with any FLAGs after the build's own (geng-lang"
+                     , "# m4-profile.md D1002). A build with C++ compiles each C file and then links"
+                     , "# with the C++ compiler, each a command of its own (Dgmk70)."
+                     , "D=$(cd \"$(dirname \"$0\")\" && pwd)"
+                     , "OUT=${1:-" ++ quote (config.toString thePlan.exe) ++ "}"
+                     , "[ $# -gt 0 ] && shift"
+                     ]
+                        ++ Array.indexedMap line theSteps
+                        ++ [ "" ]
+                    )
         in
         write config.fs thePlan.work [ { name = "compile.sh", text = script } ]
 
@@ -1429,8 +1643,8 @@ compileBoehm config thePlan defines =
 
 
 {-| Every flag the library is built with but its sources and output. A package's
-C compiled apart is given them less the two that are the link's, `-shared`
-and `-z nodelete` (D890). -}
+C compiled apart is given them less those that are the link's, `-shared` and
+every `-Wl,` (D890, Dgmk70). -}
 libraryFlags : Config -> Plan -> String -> Array String
 libraryFlags config thePlan name =
     let
@@ -1446,7 +1660,7 @@ libraryFlags config thePlan name =
 
 linkOnly : String -> Bool
 linkOnly flag =
-    flag == "-shared" || flag == "-Wl,-z,nodelete"
+    flag == "-shared" || String.startsWith "-Wl," flag
 
 
 {-| The library: the program and the runtime with the boundary, under its name,
@@ -1461,40 +1675,73 @@ compileLibrary config thePlan name compiled =
         boehm file =
             config.toString (Path.append (Path.fromPosixString file) (boehmDirectory thePlan))
     in
-    cc config
-        (libraryFlags config thePlan name
-            ++ [ "-o", config.toString thePlan.exe ]
-            ++ [ in_ "program.c", in_ "geng.c", in_ "geng_rt.c", in_ (platformName config.platform ++ "/geng_sys.c"), in_ "geng_embed.c", boehm "gc.o" ]
-            ++ Array.map config.toString compiled.sources
-            ++ compiled.objects
-            ++ compiled.libraries
-            ++ systemLibraries config
+    exports config thePlan name compiled
+        |> Task.andThen
+            (\versionScript ->
+                runSteps config <|
+                    steps config
+                        thePlan
+                        compiled
+                        (libraryFlags config thePlan name ++ versionScript)
+            ([ in_ "program.c", in_ "geng.c", in_ "geng_rt.c", in_ (platformName config.platform ++ "/geng_sys.c"), in_ "geng_embed.c" ] ++ Array.map config.toString compiled.sources)
+            ([ boehm "gc.o" ]
+                ++ compiled.objects
+                ++ compiled.libraries
+                ++ compiled.linkFlags
+                ++ systemLibraries config
             ++ config.tools.linkFlags
             ++ (if config.platform == Runtime.Windows then [ "-lws2_32", "-lm" ] else [ "-ldl", "-lm" ])
         )
+            )
+
+
+{-| A library with C++ (Dgmk70) is linked with a version script that exports
+its own names alone, `<name>_*`: the C++ library's headers give namespace
+`std` default visibility, so a template a package's C++ instantiates, a
+`std::vector`'s, is exported past `-fvisibility=hidden` (measured, libstdc++
+13 and 15), and a host's own would bind to it. Without C++ the visibility is
+enough, and the link is as it was. -}
+exports : Config -> Plan -> String -> Compiled -> Task Report (Array String)
+exports config thePlan name compiled =
+    if compiled.cxx then
+        write config.fs thePlan.work [ { name = "exports.map", text = "{\n  global: " ++ name ++ "_*;\n  local: *;\n};\n" } ]
+            |> Task.map (\_ -> [ "-Wl,--version-script=" ++ config.toString (Path.append (Path.fromPosixString "exports.map") thePlan.work) ])
+
+    else
+        Task.succeed []
 
 
 cc : Config -> Array String -> Task Report {}
 cc config args =
+    compiler config { tool = config.tools.cc, variable = "GENG_CC", language = "C", default = defaultCc config.platform } args
+
+
+cxx : Config -> Array String -> Task Report {}
+cxx config args =
+    compiler config { tool = config.tools.cxx, variable = "GENG_CXX", language = "C++", default = defaultCc config.platform ++ "++" } args
+
+
+compiler : Config -> { tool : String, variable : String, language : String, default : String } -> Array String -> Task Report {}
+compiler config which args =
     { (ChildProcess.defaultSpawnOptions ChildProcess.Integrated)
         | shell = ChildProcess.NoShell
         , environmentVariables = ChildProcess.MergeWithEnvironmentVariables (Dict.singleton "NIX_HARDENING_ENABLE" "")
     }
-        |> ChildProcess.spawn config.cp config.tools.cc args
+        |> ChildProcess.spawn config.cp which.tool args
         |> Task.mapError
             (\err ->
                 Report.create
-                    "I CANNOT RUN THE C COMPILER"
+                    ("I CANNOT RUN THE " ++ which.language ++ " COMPILER")
                     Nothing
                     (PP.verticalBlock
-                        [ PP.words ("A build for the native target runs " ++ config.tools.cc ++ ", and I could not start it: " ++ err.errorCode ++ ".")
+                        [ PP.words ("A build for the native target runs " ++ which.tool ++ ", and I could not start it: " ++ err.errorCode ++ ".")
                         , PP.empty
                         , PP.words
                             (if config.platform == Runtime.Windows then
-                                "A build for Windows is a cross-compile, by a mingw-w64 C compiler: put x86_64-w64-mingw32-clang on your PATH, or tell me which compiler to run with the GENG_CC environment variable. `geng help native` says what a build for Windows needs."
+                                "A build for Windows is a cross-compile, by a mingw-w64 " ++ which.language ++ " compiler: put " ++ which.default ++ " on your PATH, or tell me which compiler to run with the " ++ which.variable ++ " environment variable. `geng help native` says what a build for Windows needs."
 
                              else
-                                "The C compiler is not part of this compiler. Put clang on your PATH, or tell me which compiler to run with the GENG_CC environment variable."
+                                "The " ++ which.language ++ " compiler is not part of this compiler. Put " ++ which.default ++ " on your PATH, or tell me which compiler to run with the " ++ which.variable ++ " environment variable."
                             )
                         ]
                     )
@@ -1508,12 +1755,12 @@ cc config args =
                 else
                     Task.fail <|
                         Report.create
-                            "THE C COMPILER REFUSED THIS PROGRAM"
+                            ("THE " ++ which.language ++ " COMPILER REFUSED THIS PROGRAM")
                             Nothing
                             (PP.verticalBlock
-                                [ PP.words (config.tools.cc ++ " " ++ ChildProcess.describeEnding ending ++ ", and what it printed is above.")
+                                [ PP.words (which.tool ++ " " ++ ChildProcess.describeEnding ending ++ ", and what it printed is above.")
                                 , PP.empty
-                                , PP.words "What is left for it to refuse once the backend has printed every binding is a src/Ext/*.c file of one of your packages, or a defect in the backend."
+                                , PP.words ("What is left for it to refuse once the backend has printed every binding is " ++ (if which.language == "C" then "a src/Ext/*.c file" else "a C++ file in src/Ext") ++ " of one of your packages, or a defect in the backend.")
                                 ]
                             )
             )

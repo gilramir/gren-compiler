@@ -36,7 +36,11 @@ The C compiler is not part of this compiler. Put clang on your PATH, or tell
 me which compiler to run with the GENG_CC environment variable.
 ```
 
-clang 21 is the default, and gcc 15 is tested to give the same output.
+clang 21 is the default. The test gates run every program with gcc too,
+the machine's own: gcc 13.3 on Ubuntu 24.04 when this was written. Other
+versions are not tested; gcc 11.5 has been seen to build and run a program.
+A package's C++ is compiled by `clang++`, or the compiler `GENG_CXX` names,
+and then the program is linked by it (see *C++* below).
 Every build passes `-ffp-contract=off -fno-fast-math
 -fstack-clash-protection` whatever else is asked, since the math
 functions' bit-for-bit results depend on them, and the target is x86-64's
@@ -331,6 +335,27 @@ Windows' `gdi32` or `user32`, is named under `libraries`, and linked as
 libraries = ["gdi32", "user32", "imm32"]
 ```
 
+*A package's own flags* go in the same table: directories relative to its
+`geng.toml`, passed as `-I` and `-L` with the package's directory in front,
+and flags passed as they are. `c-flags` reach the package's C,
+`cxx-flags` its C++, both after every flag of the build's own, and
+`link-flags` the link, after every object:
+
+```toml
+[native]
+include-directories = ["vendor/sdk/include"]
+library-directories = ["vendor/sdk/lib"]
+libraries = ["sdk"]
+c-flags = ["-DSDK_STATIC"]
+cxx-flags = ["-std=c++20"]
+link-flags = ["-Wl,--as-needed"]
+```
+
+Each flag is one argument, so `-isystem` and its directory are two. A
+directory outside the package, `/opt/sdk/include`, is refused under
+`include-directories`, since a package is wherever it was fetched to; it
+goes in `c-flags` as `-I/opt/sdk/include`.
+
 *A Windows program with a window* is built for the GUI subsystem, so that
 Windows opens no console beside it when it is started from the desktop. An
 application says so; a package cannot, since it is linked into a program:
@@ -463,6 +488,49 @@ withDatabase path use =
 The box is atomic, since the pointer in it is not the collector's to
 follow, and it is freed with the last `Database` that holds it. A forgotten
 `close` leaks the connection and nothing else.
+
+*C++.* A package's `src/Ext/*.cpp`, `*.cc` and `*.cxx` are C++, compiled
+by `clang++`, or `GENG_CXX`, as C++17 unless `cxx-flags` says otherwise,
+with the flags the C has and then `GENG_CXXFLAGS`. The C is compiled by the
+C compiler as always, and a program with any C++ is linked by the C++
+compiler, so its runtime library comes with it. A library with C++ exports
+its own names alone. `geng.h` and `geng_rows.h` are C++ as well as C, so a
+row reads and makes records, strings and arrays as the C above does. Each
+row is `extern "C"`, and three rules are C++'s own:
+
+```cpp
+#include <stdexcept>
+#include <string>
+#include "geng.h"
+#include "geng_rows.h"
+
+extern "C" geng_cancel catalog_parse_count(void *text, geng_wait *wait) {
+    try {
+        std::string s(reinterpret_cast<const char *>(geng_bytes_data(text)), geng_bytes_length(text));
+        geng_succeed(wait, geng_slot_I4(std::stoi(s)));
+    } catch (const std::exception &) {
+        const char why[] = "not a count";
+        geng_fail(wait, geng_slot_P(geng_string_from_utf8(why, sizeof why - 1)));
+    }
+    return geng_cancel{};
+}
+```
+
+- *No exception leaves a row.* One that reaches Geng's C ends the program
+  (C++ calls `std::terminate`). Catch it in the row: a `Task` row answers it
+  with `geng_fail`, a pure one with a value its type has room for.
+- *No Geng value in a C++ container across making another.* A
+  `std::vector<void *>` is memory the collector does not look at, and a
+  value it holds may move or be freed when the row makes the next one. Make
+  Geng values straight into a Geng array (`geng_array_of_pointers`, then
+  `geng_array_set_pointer`), walking the C++ structure that holds your
+  library's own data.
+- *`geng_cancel{}`*, not C's `(geng_cancel) {0}`, answers "nothing to
+  cancel".
+
+A row defined without `extern "C"`, in a file that does not include
+`geng_rows.h` first, does not compile: the header declares every row
+`extern "C"` after the file, and C++ refuses the two linkages.
 
 *Below that, a `c` row is trusted.* Every Geng value that is a pointer is
 `void *` in the prototype, so passing a `String` where an `Array` was meant
