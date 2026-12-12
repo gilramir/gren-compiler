@@ -293,6 +293,7 @@ testProject packagePath pkg runtime =
             , supervisor = Nothing
             , pkgConfig = []
             , libraries = []
+            , nativeFlags = Outline.noNativeFlags
             , subsystem = "console"
             , gengVersion = pkg.gengVersion
             , allowNewer = []

@@ -124,7 +124,7 @@ type PackageInstallError
     | PackageInstallIncompatibleRuntime { package : PackageName, rootRuntime : Runtime, packageRuntime : Runtime }
     | PackageInstallStandardLibrary StandardLibrary.Error
     | PackageInstallCoreNotFound { path : Path, error : FileSystem.Error }
-    | PackageInstallStandardListed { package : String, listedBy : Maybe PackageName }
+    | PackageInstallStandardListed { package : String, listedBy : Maybe PackageName, standard : Maybe (Array String) }
 
 
 {-| Resolve a project's dependencies, load them, and write `geng.lock` if what it
@@ -445,9 +445,9 @@ resolve config ({ projectPath, outline } as options) =
                 Outline.Pkg pkgOutline ->
                     pkgOutline.dependencies
     in
-    when standardListed rootDeps is
+    (when standardListed rootDeps is
         Just package ->
-            Task.fail (PackageInstallStandardListed { package = package, listedBy = Nothing })
+            Task.fail (PackageInstallStandardListed { package = package, listedBy = Nothing, standard = Nothing })
 
         Nothing ->
             setup config options
@@ -461,6 +461,31 @@ resolve config ({ projectPath, outline } as options) =
                             }
                             |> Task.andThen (finish env options isCore)
                     )
+    )
+        |> Task.onError (withStandardNames config)
+
+
+{-| A standard package listed, with the names of the toolchain's standard
+packages, which are the directory `core` is in: a bare name that is none of
+them is a mistake of another kind, and its report says so rather than that
+it comes with the toolchain. They are read only once there is such a report
+to make. -}
+withStandardNames : Config -> PackageInstallError -> Task PackageInstallError a
+withStandardNames config error =
+    when error is
+        PackageInstallStandardListed listed ->
+            when Path.parentPath config.corePath is
+                Just stdPath ->
+                    FileSystem.listDirectory config.fsPermission stdPath
+                        |> Task.map (\entries -> entries |> Array.map (\entry -> Path.toPosixString entry.path) |> Array.keepIf (\name -> not (String.startsWith "." name)) |> Array.sort |> Just)
+                        |> Task.onError (\_ -> Task.succeed Nothing)
+                        |> Task.andThen (\names -> Task.fail (PackageInstallStandardListed { listed | standard = names }))
+
+                Nothing ->
+                    Task.fail error
+
+        _ ->
+            Task.fail error
 
 
 {-| What the project's workspace's members ask for (Dnene124), which its
@@ -586,7 +611,7 @@ addLoaded loaded pinned state =
             state.graph
     in
     if standardListed loaded.outline.dependencies /= Nothing then
-        Task.fail (PackageInstallStandardListed { package = Maybe.withDefault "" (standardListed loaded.outline.dependencies), listedBy = Just loaded.name })
+        Task.fail (PackageInstallStandardListed { package = Maybe.withDefault "" (standardListed loaded.outline.dependencies), listedBy = Just loaded.name, standard = Nothing })
 
     else
         Task.succeed
@@ -1822,9 +1847,18 @@ prettifyError error =
                     ]
                 )
 
-        PackageInstallStandardListed { package, listedBy } ->
+        PackageInstallStandardListed { package, listedBy, standard } ->
+            let
+                isOne =
+                    Maybe.withDefault True (Maybe.map (Array.member package) standard)
+            in
             Report.create
-                "STANDARD PACKAGE LISTED"
+                (if isOne then
+                    "STANDARD PACKAGE LISTED"
+
+                 else
+                    "NO SUCH STANDARD PACKAGE"
+                )
                 (when listedBy is
                     Nothing ->
                         Just (Path.fromPosixString Outline.fileName)
@@ -1845,7 +1879,11 @@ prettifyError error =
                                 , PP.words ("lists " ++ package ++ " as a dependency.")
                                 ]
                     , PP.empty
-                    , PP.words (package ++ " comes with the toolchain, in its standard library, and every project is built against the one this toolchain has: a build includes it when a module imports it. A manifest never lists it, so there is no version of it to ask for. Delete this line from the dependencies.")
+                    , if isOne then
+                        PP.words (package ++ " comes with the toolchain, in its standard library, and every project is built against the one this toolchain has: a build includes it when a module imports it. A manifest never lists it, so there is no version of it to ask for. Delete this line from the dependencies.")
+
+                      else
+                        PP.words ("A name with no / in it is a standard package's, and this toolchain's standard library has no " ++ package ++ ". A package from anywhere else is named by where it lives, as github.com/someone/" ++ package ++ " is. The standard packages, which a manifest never lists, are " ++ String.join ", " (Maybe.withDefault [] standard) ++ ".")
                     ]
                 )
 

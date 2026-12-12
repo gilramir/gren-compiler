@@ -1814,6 +1814,7 @@ withLookup context compilerPath json respond =
                                                 , supervisor = Nothing
                                                 , pkgConfig = []
                                                 , libraries = []
+                                                , nativeFlags = Outline.noNativeFlags
                                                 , subsystem = "console"
                                                 , gengVersion = SemanticVersionRange.atLeast { major = Meta.version.major, minor = Meta.version.minor, patch = 0 }
                                                 , allowNewer = []
@@ -2285,24 +2286,24 @@ coreUnlessResolved context resolved =
 
 
 {-| The packages of a native build whose `[native]` table names `pkg-config`
-modules (geng-lang D890) or system libraries (Dnene36), the application among
-them (D891), which a report calls "This application". -}
+modules (geng-lang D890), system libraries (Dnene36) or flags (Dgmk70), the
+application among them (D891), which a report calls "This application". -}
 nativeLinked : Terminal.PackageInstall.PackageResolution -> Array Terminal.Native.Linked
 nativeLinked resolved =
     let
         own =
             when resolved.outline is
                 Outline.App app ->
-                    [ { name = "This application", root = resolved.projectPath, modules = app.pkgConfig, libraries = app.libraries } ]
+                    [ { name = "This application", root = resolved.projectPath, modules = app.pkgConfig, libraries = app.libraries, flags = app.nativeFlags } ]
 
                 Outline.Pkg pkg ->
-                    [ { name = PackageName.toString pkg.name, root = resolved.projectPath, modules = pkg.pkgConfig, libraries = pkg.libraries } ]
+                    [ { name = PackageName.toString pkg.name, root = resolved.projectPath, modules = pkg.pkgConfig, libraries = pkg.libraries, flags = pkg.nativeFlags } ]
     in
     Dict.foldl
-        (\name dependency acc -> Array.pushLast { name = name, root = dependency.path, modules = dependency.outline.pkgConfig, libraries = dependency.outline.libraries } acc)
+        (\name dependency acc -> Array.pushLast { name = name, root = dependency.path, modules = dependency.outline.pkgConfig, libraries = dependency.outline.libraries, flags = dependency.outline.nativeFlags } acc)
         own
         resolved.dependencies
-        |> Array.keepIf (\linked -> not (Array.isEmpty linked.modules) || not (Array.isEmpty linked.libraries))
+        |> Array.keepIf (\linked -> not (Array.isEmpty linked.modules) || not (Array.isEmpty linked.libraries) || linked.flags /= Outline.noNativeFlags)
 
 
 {-| Where the files a native program's `#line`s name are on this machine
