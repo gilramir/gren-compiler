@@ -1,6 +1,6 @@
 # Documentation
 
-What `geng package docs` asks of a package's documentation, and how to
+What `geng generate docs` asks of a package's documentation, and how to
 write it so `geng doc` shows something useful.
 
 A package's exposed modules are documented in their source. `geng package

@@ -1,0 +1,211 @@
+module Terminal.Unknown exposing (message)
+
+{-| What `geng` says to a command it does not know (geng-lang Dnene148):
+the commands it may have meant, by spelling and by what the words are taken
+to mean. `geng docs` names both `geng doc` and `geng generate docs`; `geng
+checks`, the command's old name, names `geng report proofs`; `geng mkae`
+names `geng make`.
+-}
+
+
+{-| Every command, as a user types it after `geng`. -}
+commands : Array String
+commands =
+    [ "doc"
+    , "fmt"
+    , "generate docs"
+    , "generate protobuf"
+    , "help"
+    , "init"
+    , "make"
+    , "package bump"
+    , "package diff"
+    , "package install"
+    , "package outdated"
+    , "package uninstall"
+    , "package validate"
+    , "paths"
+    , "profile"
+    , "release"
+    , "report decisions"
+    , "report proofs"
+    , "run"
+    , "simulate"
+    , "test"
+    ]
+
+
+{-| Words a user reaches for that name another command: other tools'
+names, and the commands' own names before Dnene148. -}
+meanings : Array { typed : String, names : Array String }
+meanings =
+    [ { typed = "docs", names = [ "doc", "generate docs" ] }
+    , { typed = "package docs", names = [ "generate docs", "doc" ] }
+    , { typed = "package doc", names = [ "generate docs", "doc" ] }
+    , { typed = "check", names = [ "report proofs" ] }
+    , { typed = "checks", names = [ "report proofs" ] }
+    , { typed = "proofs", names = [ "report proofs" ] }
+    , { typed = "prove", names = [ "report proofs" ] }
+    , { typed = "decisions", names = [ "report decisions" ] }
+    , { typed = "protobuf", names = [ "generate protobuf" ] }
+    , { typed = "proto", names = [ "generate protobuf" ] }
+    , { typed = "build", names = [ "make" ] }
+    , { typed = "compile", names = [ "make" ] }
+    , { typed = "format", names = [ "fmt" ] }
+    , { typed = "install", names = [ "package install" ] }
+    , { typed = "uninstall", names = [ "package uninstall" ] }
+    , { typed = "outdated", names = [ "package outdated" ] }
+    , { typed = "bump", names = [ "package bump" ] }
+    , { typed = "diff", names = [ "package diff" ] }
+    , { typed = "validate", names = [ "package validate" ] }
+    ]
+
+
+groups : Array String
+groups =
+    [ "generate", "package", "report" ]
+
+
+{-| The message for the command line `args`, whose command the parser did
+not know.
+-}
+message : Array String -> String
+message args =
+    let
+        words =
+            Array.keepIf (\arg -> Basics.not (String.startsWith "-" arg)) args
+
+        first =
+            Array.first words |> Maybe.withDefault ""
+
+        typed =
+            if Array.member first groups then
+                Array.takeFirst 2 words |> String.join " "
+
+            else
+                first
+
+        -- a group's name misspelled: `geng reprot proofs`
+        twoWords =
+            Array.takeFirst 2 words |> String.join " "
+
+        byMeaning =
+            Array.findFirst (\m -> m.typed == typed || m.typed == first) meanings
+                |> Maybe.map (\found -> found.value.names)
+                |> Maybe.withDefault []
+
+        bySpelling =
+            commands
+                |> Array.keepIf (\c -> Basics.not (Array.member c byMeaning) && (close typed c || close twoWords c))
+
+        inGroup =
+            if Array.member first groups && Array.isEmpty byMeaning && Array.isEmpty bySpelling then
+                Array.keepIf (\c -> String.startsWith (first ++ " ") c) commands
+
+            else
+                []
+
+        suggested =
+            byMeaning ++ bySpelling ++ inGroup
+    in
+    "I don't recognize this command: geng "
+        ++ typed
+        ++ "\n"
+        ++ (when suggested is
+                [] ->
+                    "\ngeng --help lists every command.\n"
+
+                [ one ] ->
+                    "\nDid you mean geng " ++ one ++ "?\n"
+
+                _ ->
+                    "\nDid you mean one of these?\n\n"
+                        ++ String.join "" (Array.map (\c -> "    geng " ++ c ++ "\n") suggested)
+           )
+
+
+{-| Whether two commands are a typo apart: an edit or two, one for a word
+of four letters or fewer, or two neighboring letters swapped (`mkae`).
+-}
+close : String -> String -> Bool
+close a b =
+    let
+        most =
+            if String.count a <= 4 then
+                1
+
+            else
+                2
+    in
+    a /= b && (distance a b <= most || swapped a b)
+
+
+{-| Whether `b` is `a` with two neighboring letters swapped. -}
+swapped : String -> String -> Bool
+swapped a b =
+    let
+        xs =
+            String.toArray a
+
+        ys =
+            String.toArray b
+
+        differ =
+            Array.range 0 (Array.length xs - 1)
+                |> Array.keepIf (\i -> Array.get i xs /= Array.get i ys)
+    in
+    Array.length xs == Array.length ys
+        && (when differ is
+                [ i, j ] ->
+                    j == i + 1
+                        && Array.get i xs == Array.get j ys
+                        && Array.get j xs == Array.get i ys
+
+                _ ->
+                    False
+           )
+
+
+{-| Levenshtein's distance, a row at a time. -}
+distance : String -> String -> Int
+distance a b =
+    let
+        bs =
+            String.toArray b
+
+        firstRow =
+            Array.range 0 (Array.length bs)
+
+        step ca { row, i } =
+            let
+                next =
+                    Array.indexedFoldl
+                        (\j cb acc ->
+                            let
+                                above =
+                                    Array.get (j + 1) row |> Maybe.withDefault 0
+
+                                diagonal =
+                                    Array.get j row |> Maybe.withDefault 0
+
+                                left =
+                                    Array.last acc |> Maybe.withDefault 0
+
+                                cost =
+                                    if ca == cb then
+                                        0
+
+                                    else
+                                        1
+                            in
+                            Array.pushLast (min (min (above + 1) (left + 1)) (diagonal + cost)) acc
+                        )
+                        [ i ]
+                        bs
+            in
+            { row = next, i = i + 1 }
+    in
+    String.foldl step { row = firstRow, i = 1 } a
+        |> .row
+        |> Array.last
+        |> Maybe.withDefault 0

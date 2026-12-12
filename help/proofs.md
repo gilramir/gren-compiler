@@ -1,12 +1,12 @@
-# What the compiler proves: `geng checks`
+# What the compiler proves: `geng report proofs`
 
-`geng checks` says, function by function, what the compiler proved about
+`geng report proofs` says, function by function, what the compiler proved about
 your program and where the program falls back to a default.
 
 It is for anyone reviewing a Geng program, their own or one an LLM wrote.
 
 ```
-geng checks Main
+geng report proofs Main
 ```
 
 It builds `src/Main.geng` as `geng make` does, up to the refinement checker,
@@ -19,7 +19,7 @@ not report on them.
 ## What it says
 
 ```
-geng checks: fallbacks/app
+geng report proofs: fallbacks/app
 
   0 checks hold    2 fallbacks never run    4 can run    1 open
 
@@ -57,7 +57,7 @@ Every line is one of four things:
 The compiler works out for itself what stays true from one turn of a loop
 to the next, such as `0 <= i` for a counter that starts at 0 and only goes
 up. It keeps such a fact only if no sum the loop relies on to show it can
-wrap. When one can, the fact is not known, and `geng checks` says where,
+wrap. When one can, the fact is not known, and `geng report proofs` says where,
 why and what was lost:
 
 ```
@@ -148,7 +148,7 @@ compiler tests, and never turns a check off:
 - a marked fallback the compiler shows never runs is `STALE`;
 - a constructor of a reason type that no `meant` uses is `UNUSED`;
 
-and either one fails `geng checks`, with or without a baseline, every time.
+and either one fails `geng report proofs`, with or without a baseline, every time.
 Nothing records them to pass: take out the stale `meant` (and the fallback,
 if nothing reaches it), or the reason nobody uses.
 

@@ -746,8 +746,8 @@ adds 2 while `i < Array.length a` does not keep `0 <= i`: at the largest
 `Int`, `i + 2` wraps negative, and the loop goes on below 0. The checker
 leaves such a fact out, and an error in the loop says which sum it was.
 When nothing in the loop needed the fact, the build takes it, and
-`geng checks` shows the sum as open, with the values that wrap it and what
-the loop lost (`geng help checks`). A loop whose test is `Array.get`'s
+`geng report proofs` shows the sum as open, with the values that wrap it and what
+the loop lost (`geng help proofs`). A loop whose test is `Array.get`'s
 `Nothing` needs no refinement and owes nothing.
 
 ### Remainders
@@ -1338,7 +1338,7 @@ module named, the build you run in a package, proves every goal its
 modules owe, and refuses the package with the errors above when one is not
 proved. `geng package validate` does the same before it compares versions,
 a first release included, so a package whose goals are not proved cannot
-be validated for publishing. `geng package docs` does not check; it only
+be validated for publishing. `geng generate docs` does not check; it only
 writes documentation.
 
 An application checks every package it uses on every build, whether or not

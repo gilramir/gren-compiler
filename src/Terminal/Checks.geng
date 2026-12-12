@@ -1,6 +1,6 @@
 module Terminal.Checks exposing (Config, report)
 
-{-| `geng checks` (geng-lang `m4-proof-report.md` PR15, Dnene34): what the
+{-| `geng report proofs` (geng-lang `m4-proof-report.md` PR15, Dnene34): what the
 refinement checker shows of a program's own code, from the goals
 `Terminal.Refine.checks` gives it.
 
@@ -277,7 +277,7 @@ report config goals =
         |> Task.andThen (\_ -> holdMeant items)
 
 
-{-| A `meant` the checker shows false fails `geng checks` every time, with
+{-| A `meant` the checker shows false fails `geng report proofs` every time, with
 or without a baseline, and nothing records it to pass (geng-lang
 `m4-refine-next.md` Dnene55): a meant fallback that never runs, or a reason
 no `meant` uses. -}
@@ -404,7 +404,7 @@ render program items =
                 byModule
     in
     String.join "\n"
-        ([ "geng checks: " ++ program
+        ([ "geng report proofs: " ++ program
          , ""
          , "  "
             ++ String.fromInt t.held
@@ -1155,7 +1155,7 @@ ratchet config items =
                 write =
                     writeFile config
                         path
-                        (Dict.foldl (\key n acc -> acc ++ String.fromInt n ++ "\t" ++ key ++ "\n") "# count\tmodule\tdefinition\twhat (geng checks --baseline)\n" now)
+                        (Dict.foldl (\key n acc -> acc ++ String.fromInt n ++ "\t" ++ key ++ "\n") "# count\tmodule\tdefinition\twhat (geng report proofs --baseline)\n" now)
                         |> Task.andThen (\_ -> say config ("Recorded " ++ String.fromInt (total now) ++ " entries in " ++ file ++ ".\n"))
             in
             FileSystem.readFile config.fs path

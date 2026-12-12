@@ -1110,24 +1110,40 @@ moduleBlocks m =
 firstSentence : String -> String
 firstSentence comment =
     let
-        -- the first paragraph only: a heading or an example after it is not
-        -- part of the sentence
+        -- the first paragraph of prose: a heading, an `@docs` line or an
+        -- example before it is passed over, and one after it ends it
         flat =
             String.trim comment
                 |> String.lines
-                |> Array.map String.trim
                 |> Array.foldl
-                    (\line acc ->
-                        if acc.done || line == "" then
-                            { lines = acc.lines, done = acc.done || not (Array.isEmpty acc.lines) }
+                    (\raw acc ->
+                        let
+                            line =
+                                String.trim raw
+
+                            fence =
+                                String.startsWith "```" line
+                        in
+                        if acc.done then
+                            acc
+
+                        else if fence then
+                            { lines = acc.lines, done = not (Array.isEmpty acc.lines), inFence = not acc.inFence }
+
+                        else if acc.inFence || String.startsWith "    " raw && Array.isEmpty acc.lines then
+                            acc
+
+                        else if line == "" || String.startsWith "#" line || String.startsWith "@docs" line then
+                            { lines = acc.lines, done = not (Array.isEmpty acc.lines), inFence = False }
 
                         else
-                            { lines = Array.pushLast line acc.lines, done = False }
+                            { lines = Array.pushLast line acc.lines, done = False, inFence = False }
                     )
-                    { lines = [], done = False }
+                    { lines = [], done = False, inFence = False }
                 |> (\paragraph -> paragraph.lines)
                 |> Array.takeFirst 4
                 |> String.join " "
+                |> withoutLinks
     in
     when String.firstIndexOf ". " flat is
         Just i ->
@@ -1139,6 +1155,23 @@ firstSentence comment =
 
             else
                 flat
+
+
+{-| Markdown's links, `[text](target)`, as their text: a summary is read as
+plain text, and one cut to its length must not end inside a link. -}
+withoutLinks : String -> String
+withoutLinks text =
+    when String.firstIndexOf "](" text is
+        Nothing ->
+            text
+
+        Just middle ->
+            when { open = String.lastIndexOf "[" (String.takeFirst middle text), close = String.firstIndexOfFrom (middle + 2) ")" text } is
+                { open = Just open, close = Just close } ->
+                    String.takeFirst open text ++ String.slice (open + 1) middle text ++ withoutLinks (String.dropFirst (close + 1) text)
+
+                _ ->
+                    String.takeFirst (middle + 2) text ++ withoutLinks (String.dropFirst (middle + 2) text)
 
 
 placeName : Place -> String

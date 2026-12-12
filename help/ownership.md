@@ -345,7 +345,7 @@ off its body the same way.
 
 **Nothing about this is written.** Whether a function keeps the function
 you give it, and whether it answers a borrow of an argument, are read off
-its body. `geng package docs` writes both into the documentation, and
+its body. `geng generate docs` writes both into the documentation, and
 `geng package diff` compares them between versions (see "In a package"
 below). So `rowAt`'s signature above is all you write, and the first time
 you try to write the row it answers, the error says it is a borrow of `s`.
@@ -370,7 +370,7 @@ Array.findFirst (\row -> Builder.length (Builder.pushLast 0 row) > 80) rows
 ```
 
 Which a function does is read off its body, like the rest, and written into
-the documentation by `geng package docs`.
+the documentation by `geng generate docs`.
 
 `Array.map` and `Array.foldl` lend each element too, since the array they
 read still holds it. So `Array.map Builder.toArray rows` on an
@@ -513,7 +513,7 @@ that gains one is MAJOR and one that loses it is MINOR:
 | a callback may run more than once | ``may call `fn` more than once`` |
 | a type is `@affine` | the type, printed `@affine type Token` |
 
-`geng package docs` writes them into `docs.json`, beside each value's
+`geng generate docs` writes them into `docs.json`, beside each value's
 signature, as an `ownership` list naming each parameter by its index and
 its name; a function none of them holds of has no list. `geng package diff`
 prints them under each signature it shows, and says why a change has its

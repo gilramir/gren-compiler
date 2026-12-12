@@ -29,7 +29,7 @@ Everything carries the position it was written at, because every refusal
 the file gives them, since a generated module follows it and an error about the
 second of two things should point at the second.
 
-The tree is wider than what `geng protobuf` accepts. A `service`, an `extend`,
+The tree is wider than what `geng generate protobuf` accepts. A `service`, an `extend`,
 a `required` field and a group are all parsed, so that the file's shape is
 known, and then refused with a reason by `Proto.Check` rather than as a syntax
 error.
