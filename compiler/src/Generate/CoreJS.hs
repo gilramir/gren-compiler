@@ -85,9 +85,22 @@ generate mode program kernels exts =
           _sourceMap = SourceMap.wrap (JS._mappings builder)
         }
 
+-- | The program's opening: its scope, strict mode, the runtime's floor, and
+-- the currying helpers.
 prelude :: B.Builder
 prelude =
-  "(function(scope){\n'use strict';" <> Functions.functions
+  "(function(scope){\n'use strict';\n" <> runtimeFloor <> Functions.functions
+
+-- | The oldest JavaScript a program runs on, checked before anything else
+-- runs (m1a-js-on-core.md §J19). The newest thing the runtime uses is
+-- @String.prototype.isWellFormed@: an extern's @String@ is checked with it
+-- and `Json`'s strings are made whole with @toWellFormed@. Node 20 has it, and
+-- Chrome 111, Firefox 119 and Safari 16.4. Without the check a program on Node
+-- 18 got as far as its first extern and stopped with @v.isWellFormed is not
+-- a function@, which says nothing about why.
+runtimeFloor :: B.Builder
+runtimeFloor =
+  "if (typeof String.prototype.isWellFormed !== 'function') throw new Error('This program was built with Geng and needs Node.js 20 or later, or Chrome 111, Firefox 119, Safari 16.4 or later. This JavaScript runtime is older: it has no String.prototype.isWellFormed.');\n"
 
 firstGeneratedLineNumber :: Int
 firstGeneratedLineNumber =

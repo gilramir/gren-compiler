@@ -244,8 +244,9 @@ What is inside a `Just` is said by refining the payload,
 `Maybe.map`'s or `andThen`'s callback made is the default or what the
 callback made. A `Result`'s `Ok` is refined the same way,
 `Result String (d : Int where 0 <= d && d < 10)`, and read through
-`Result.map`, `andThen`, `withDefault`, `toMaybe`, `fromMaybe` and
-`mapError`; its error is not refined.
+`Result.map`, `andThen`, `withDefault`, `withDefaultLazy`, `toMaybe`,
+`fromMaybe`, `mapError` and `onError`; its error is not refined. A `Maybe`'s
+`withDefaultLazy` is read as its `withDefault` is.
 
 ### Refined type aliases
 
@@ -458,8 +459,10 @@ An array's elements may be refined: `Array (x : Int where 0 <= x && x <
 signature's arguments and result and at a record alias's field. What each
 element is, is known wherever one is read and asked wherever an array is
 given, a table saying what `core`'s array functions do with elements
-(`set`, `pushLast`, a literal, what the callback of `map`, `initialize`,
-`update`, `mapAndKeepJust` or `mapAndFlatten` makes). What `reverse`,
+(`set`, `pushLast`, a literal, `flatten`, what the callback of `map`,
+`initialize`, `update`, `mapAndKeepJust` or `mapAndFlatten` makes, and the
+payloads of `first`, `minimum`, `maximum`, `popFirst` and `popLast`). An
+empty array, `Set` or `Dict` meets any refinement of its elements. What `reverse`,
 `keepIf`, `slice` and the other functions that keep some of an array's
 elements return is known to hold only the original's, so an element read
 out of it is `Array.member` of the original. A lambda given to `core`'s
@@ -487,6 +490,10 @@ whose other fields are refined are read the same way. A record alias's
 field's element may also be written as a refined alias, `cells : Array
 Byte` for `type alias Byte = (b : Int where 0 <= b && b < 256)`, and means
 what `cells : Array (b : Int where 0 <= b && b < 256)` does.
+
+An element that is a record may be refined by its fields, `Array (r : Point
+where 0 <= r.x)`: a record read out is known to meet it, and an array given
+where it is asked, written out or not, is asked to.
 
 An element that is itself a container may be refined by its own measure,
 `Array (q : Array Int where Array.length q == 64)`: a table of 64 read out
@@ -925,7 +932,11 @@ The checker reads what it can see, and each `+` once. `min`, `max` and
 `clamp` on `Int` are understood, and so is a value chosen by an `if`:
 `let mid = if width < len - lo then lo + width else len` is known to be one
 of the two, and a record or an array chosen by one, field by field. A
-`when` over more cases does not merge `Int`s. A `Bool` is followed too:
+`when` is read the same way up to 32 branches: `x = when c is Red -> 1;
+Green -> 2; Blue -> 3` is known to be 1 when `c` is `Red`, and so on. Past
+32, as in a lookup table, an `Int` or an array's length and elements are
+known to be one of the branches', but not which branch gives which, and a
+record or a custom type chosen by one is not known. A `Bool` is followed too:
 `if wrap && x < cols - 1` knows `x < cols - 1` inside, whatever `wrap` is.
 `f <| x` and `x |> f` are the call `f x`.
 

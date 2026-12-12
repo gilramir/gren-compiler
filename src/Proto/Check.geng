@@ -127,19 +127,19 @@ fileErrors file =
             when Array.first file.statements is
                 Just (Syntax.Syntax s) ->
                     if s.keyword == "edition" then
-                        [ errorAt s.at ("this file is written in edition " ++ s.value ++ ", and geng generate protobuf reads proto3 only; editions are not supported yet (D178)") ]
+                        [ errorAt s.at ("this file is written in edition " ++ s.value ++ ", and geng generate protobuf reads proto3 only; editions are not supported yet") ]
 
                     else if s.value == "proto3" then
                         []
 
                     else if s.value == "proto2" then
-                        [ errorAt s.at "this file is proto2, and geng generate protobuf reads proto3 only (D178)" ]
+                        [ errorAt s.at "this file is proto2, and geng generate protobuf reads proto3 only" ]
 
                     else
                         [ errorAt s.at ("`" ++ s.value ++ "` is not a syntax protobuf has; the syntax is \"proto3\"") ]
 
                 _ ->
-                    [ errorAt { row = 1, col = 1 } "the file does not start with `syntax = \"proto3\";`, and a file without it is proto2, which geng generate protobuf does not read (D178)" ]
+                    [ errorAt { row = 1, col = 1 } "the file does not start with `syntax = \"proto3\";`, and a file without it is proto2, which geng generate protobuf does not read" ]
 
         rest =
             Array.dropFirst 1 file.statements
@@ -180,13 +180,13 @@ fileErrors file =
                 (\s ->
                     when s is
                         Syntax.Import i ->
-                            [ errorAt i.at ("`import \"" ++ i.path ++ "\"` is not supported yet: geng generate protobuf reads one file on its own (D186)") ]
+                            [ errorAt i.at ("`import \"" ++ i.path ++ "\"` is not supported yet: geng generate protobuf reads one file on its own") ]
 
                         Syntax.Service service ->
-                            [ errorAt service.at ("the service `" ++ service.name ++ "` is not supported: geng generate protobuf generates messages and enums, not services (D178)") ]
+                            [ errorAt service.at ("the service `" ++ service.name ++ "` is not supported: geng generate protobuf generates messages and enums, not services") ]
 
                         Syntax.Extend e ->
-                            [ errorAt e.at ("`extend " ++ e.extendee ++ "` is proto2's extensions, which proto3 allows only for custom options, and those need an import (D186)") ]
+                            [ errorAt e.at ("`extend " ++ e.extendee ++ "` is proto2's extensions, which proto3 allows only for custom options, and those need an import") ]
 
                         Syntax.FileOption o ->
                             optionErrors FileScope [ o ]
@@ -708,10 +708,10 @@ messageErrors symbols scope (Syntax.Message m) =
                             optionErrors MessageScope [ o ]
 
                         Syntax.Extensions at ->
-                            [ errorAt at "`extensions` is proto2; proto3 has no extension ranges (D178)" ]
+                            [ errorAt at "`extensions` is proto2; proto3 has no extension ranges" ]
 
                         Syntax.NestedExtend at ->
-                            [ errorAt at "`extend` is proto2's extensions, which proto3 allows only for custom options, and those need an import (D186)" ]
+                            [ errorAt at "`extend` is proto2's extensions, which proto3 allows only for custom options, and those need an import" ]
 
                         Syntax.Group g ->
                             [ errorAt g.at ("the group `" ++ g.name ++ "` is proto2; proto3 has no groups, and a nested message does the same") ]
@@ -1308,7 +1308,7 @@ knownOption scope name =
                     Just BoolOption
 
                 "features" ->
-                    Just (Refused "`features` belongs to editions, which geng generate protobuf does not read (D178)")
+                    Just (Refused "`features` belongs to editions, which geng generate protobuf does not read")
 
                 _ ->
                     Nothing
@@ -1409,7 +1409,7 @@ knownOption scope name =
                             Just BoolOption
 
                         "weak" ->
-                            Just (Refused "a weak field needs a weak import, and geng generate protobuf reads one file on its own (D186)")
+                            Just (Refused "a weak field needs a weak import, and geng generate protobuf reads one file on its own")
 
                         "json_name" ->
                             Just StringOption
@@ -1538,13 +1538,13 @@ optionError scope option =
                                             [ errorAt option.at "`packed` applies to a repeated number, `bool` or enum, and this field is not one" ]
 
                                         else if option.value == Syntax.Identifier "false" then
-                                            [ errorAt option.at "`packed = false` is not supported yet: geng generate protobuf writes every repeated number packed (D181)" ]
+                                            [ errorAt option.at "`packed = false` is not supported yet: geng generate protobuf writes every repeated number packed" ]
 
                                         else
                                             []
 
                                     { name = "allow_alias", value = Syntax.Identifier "true" } ->
-                                        [ errorAt option.at "`allow_alias` is not supported yet: an enum with two names for one number would need a rule for which constructor a decoded number becomes (D176)" ]
+                                        [ errorAt option.at "`allow_alias` is not supported yet: an enum with two names for one number would need a rule for which constructor a decoded number becomes" ]
 
                                     _ ->
                                         []
@@ -1553,12 +1553,12 @@ optionError scope option =
 
         parts ->
             if Array.any isExtension parts then
-                [ errorAt option.at ("the custom option `" ++ optionText parts ++ "` is not supported yet: a custom option is declared in an imported file, and geng generate protobuf reads one file on its own (D186)") ]
+                [ errorAt option.at ("the custom option `" ++ optionText parts ++ "` is not supported yet: a custom option is declared in an imported file, and geng generate protobuf reads one file on its own") ]
 
             else
                 when Array.first parts is
                     Just (Syntax.Simple "features") ->
-                        [ errorAt option.at "the option `features` is not supported: `features` belongs to editions, which geng generate protobuf does not read (D178)" ]
+                        [ errorAt option.at "the option `features` is not supported: `features` belongs to editions, which geng generate protobuf does not read" ]
 
                     _ ->
                         [ errorAt option.at ("`" ++ optionText parts ++ "` is not an option protobuf has for " ++ scopeName scope) ]

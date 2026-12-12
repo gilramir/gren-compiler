@@ -126,9 +126,6 @@ checked and erased:
 setLine : (i : Int where 0 <= i && i < Builder.length b) -> Line -> (taken b : Builder Line) -> (r : Builder Line where Builder.length r == Builder.length b)
 ```
 
-This signature does not compile yet: `Builder.length` is not a measure a
-refinement outside `core` may read.
-
 `taken` is written on an argument of a function's own signature, top-level
 or in a `let`, and nowhere else: not on the result, which is the function's
 to give, and not on a callback's argument, which is worked out from the

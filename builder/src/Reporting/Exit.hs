@@ -962,7 +962,7 @@ targetDriftReport (TargetUndeclared pkg runtime implied derived refused) =
                \ target = "
                  ++ targetsToToml derived
                  ++ " under [platform], so that it says what the externs serve and has it checked\
-                    \ (geng-doc.md Dgmk48, packaging.md K3)."
+                    \."
            ]
     )
 targetDriftReport (TargetDrift pkg declared derived refused) =
@@ -990,7 +990,7 @@ targetDriftReport (TargetDrift pkg declared derived refused) =
                "The target is derived from the externs, so writing it down only has it checked. Write\
                \ target = "
                  ++ targetsToToml derived
-                 ++ ", or leave it out (packaging.md K3, D50, D318)."
+                 ++ ", or leave it out."
            ]
     )
 
@@ -1003,7 +1003,7 @@ wasmThroughJs derived =
   [ D.reflow
       "Its JavaScript externs serve wasm as well as js: a WebAssembly build reaches\
       \ its host through a JavaScript import object, and the src/Ext/*.js files are that\
-      \ object (D77). So they cover both."
+      \ object. So they cover both."
   | Set.member Target.Js derived && Set.member Target.Wasm derived
   ]
 
@@ -1238,7 +1238,7 @@ makeToReport make =
           D.reflow
             "Name one of them, and the others' exposed values can be built beside it: a\
             \ module with no `main` is a library, whose exposed values are exported for Erlang\
-            \ to call (m2-interop.md D399)."
+            \ to call."
         ]
     MakeBeamNothingToCall m ms ->
       Help.report
@@ -1250,7 +1250,7 @@ makeToReport make =
           D.reflow
             "Add the values Erlang is to call to the module's `exposing`, or a `main`, or\
             \ switch to --output=/dev/null to check that it compiles without building\
-            \ anything (m2-interop.md D399)."
+            \ anything."
         ]
     MakeHostManyModules m1 m2 ms ->
       Help.report
@@ -1262,7 +1262,7 @@ makeToReport make =
           D.reflow
             "Name one of them. A module the library needs is built with it whatever it\
             \ exposes; what the one named module exposes is what C, Go or Python may call\
-            \ (m3-embed.md D619)."
+            \."
         ]
     MakeHostNothingToExport m ->
       Help.report
@@ -1274,7 +1274,7 @@ makeToReport make =
           D.reflow
             "Add the functions C, Go or Python is to call to the module's `exposing`, or\
             \ switch to --output=/dev/null to check that it compiles without building\
-            \ anything (m3-embed.md D619)."
+            \ anything."
         ]
     MakeMultipleFiles ->
       Help.report
@@ -1728,7 +1728,7 @@ toGenerateReport problem =
           D.reflow
             "A `js` extern is implemented by a plain script, `src/Ext/<Module>.js` in the\
             \ package that declares it, which declares the function the attribute names\
-            \ (m1b-extern.md §H15, D198)."
+            \."
         ]
     GenerateExternUnsimulated problems ->
       Help.report
@@ -1768,7 +1768,7 @@ toGenerateReport problem =
           D.reflow
             "An extern serves the targets of the languages it has rows for: js serves js and\
             \ wasm, erlang serves beam, and c serves native. One with a Geng body as well serves\
-            \ every target (ffi.md F1, D77, D222)."
+            \ every target."
         ]
     GenerateRefinementsUnchecked ->
       Help.report
@@ -1814,7 +1814,7 @@ toGenerateReport problem =
             \ is a copy of its own, and the value itself wants the class's methods handed to\
             \ it, which nothing outside Geng can build. Expose a wrapper at one type instead,\
             \ such as `sumInts : Array Int -> Int` for `sumAll : Num a => Array a -> a`, and\
-            \ leave the constrained value out of the module's `exposing` (m2-interop.md D400)."
+            \ leave the constrained value out of the module's `exposing`."
         ]
     GenerateExportsDoNotCross problems ->
       Help.report
@@ -1833,7 +1833,7 @@ toGenerateReport problem =
             \ and no constraint: expose a wrapper at one type instead, such as\
             \ `sumInts : Array Int -> Int` for `sumAll : Num a => Array a -> a`. And a library\
             \ runs no scheduler, so no Task, Source or Process.Id crosses: the host acts, and\
-            \ Geng computes (m3-embed.md D619, D620). Nor is anything the host gives refined,\
+            \ Geng computes. Nor is anything the host gives refined,\
             \ since nothing checks its value against the predicate: take the plain type, test\
             \ it, and answer a Maybe or a Result."
         ]

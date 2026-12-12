@@ -157,7 +157,7 @@ releaseIdentity outline =
                     (PP.verticalBlock
                         [ PP.words why
                         , PP.empty
-                        , PP.words "Give the application both in geng.toml's [application] table, as name = \"grid\" and version = \"1.0.0\": the name is the release's and its application's, and the version is what an upgrade goes from and to (m2-otp-app.md D432, D437)."
+                        , PP.words "Give the application both in geng.toml's [application] table, as name = \"grid\" and version = \"1.0.0\": the name is the release's and its application's, and the version is what an upgrade goes from and to."
                         ]
                     )
     in
@@ -205,7 +205,7 @@ release config thePlan directory =
                             (PP.verticalBlock
                                 [ PP.words "The application is built, and its release could not be made, as the lines above say."
                                 , PP.empty
-                                , PP.words "geng release uses OTP's own systools, so what it refuses is what an Erlang release of the same applications would be refused for (m2-otp-app.md D437)."
+                                , PP.words "geng release uses OTP's own systools, so what it refuses is what an Erlang release of the same applications would be refused for."
                                 ]
                             )
                     )
@@ -946,7 +946,7 @@ distinctExterns config externs =
                     , PP.empty
                     , PP.verticalBlock (Array.map PP.text (Array.flatten clashes))
                     , PP.empty
-                    , PP.words "Name each package's modules for the package, as `core`'s are geng_core_console and geng_core_time (D387)."
+                    , PP.words "Name each package's modules for the package, as `core`'s are geng_core_console and geng_core_time."
                     ]
                 )
 
@@ -1009,7 +1009,7 @@ checkExterns config thePlan externs calls =
                             (PP.verticalBlock
                                 [ PP.words "The program is compiled, and its `erlang` externs do not all call what they name, as the lines above say."
                                 , PP.empty
-                                , PP.words "An `erlang` row names a module of a package's `src/Ext`, or of Erlang/OTP, and a function it exports at the row's arity; a `src/Ext` module may not take the name of one of Erlang/OTP's (ffi.md F1, D387, D413)."
+                                , PP.words "An `erlang` row names a module of a package's `src/Ext`, or of Erlang/OTP, and a function it exports at the row's arity; a `src/Ext` module may not take the name of one of Erlang/OTP's."
                                 ]
                             )
                     )
@@ -1051,7 +1051,7 @@ requireLibraries config =
                                     , PP.empty
                                     , PP.indent (PP.verticalBlock (Array.map (\path -> PP.words (config.toString path)) missing))
                                     , PP.empty
-                                    , PP.words "Each is a directory of OTP applications, as ERL_LIBS has them, such as rebar3's _build/default/lib once rebar3 has fetched and compiled them (m2-interop.md D418)."
+                                    , PP.words "Each is a directory of OTP applications, as ERL_LIBS has them, such as rebar3's _build/default/lib once rebar3 has fetched and compiled them."
                                     ]
                                 )
                             )
@@ -1113,7 +1113,7 @@ application config thePlan start =
                             (PP.verticalBlock
                                 [ PP.words "The program is compiled, and its OTP application resource file could not be written, as the lines above say."
                                 , PP.empty
-                                , PP.words "A beam build is one OTP application, named by geng.toml's [application] name, or after --output when it has none (m2-otp-app.md D432, D433)."
+                                , PP.words "A beam build is one OTP application, named by geng.toml's [application] name, or after --output when it has none."
                                 ]
                             )
                     )
